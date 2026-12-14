@@ -55,6 +55,23 @@ export class RNG {
   fork() { return new RNG(Math.floor(this.next() * 4294967296)); }
 }
 
+// The Park-Miller minimal standard generator the level kit measured in its source game:
+//   seed = seed * 16807 % 2147483647;  float = ((seed & 0x3fffffff) % 10007) / 10007;  int(n) = (seed & 0x3fffffff) % n
+// The level generator draws every random choice from one of these, so a seed always rebuilds the same level.
+// Same API as RNG (int is inclusive here too).
+export class ParkMiller extends RNG {
+  constructor(seed) { super(1); this.s = (Math.abs(Math.floor(seed)) % 2147483646) + 1; }
+  raw() { this.s = (this.s * 16807) % 2147483647; return this.s & 0x3fffffff; }   // exact: < 2^53
+  next() { return (this.raw() % 10007) / 10007; }
+  int(a, b) { return b < a ? a : a + (this.raw() % (b - a + 1)); }
+  pick(arr) { return arr[this.raw() % arr.length]; }
+  shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) { const j = this.raw() % (i + 1); const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
+    return arr;
+  }
+  fork() { return new ParkMiller(this.raw()); }
+}
+
 export function hash2(x, y, seed = 0) {
   let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
   h = (h ^ (h >>> 13)) * 1274126177;

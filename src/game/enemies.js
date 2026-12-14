@@ -287,7 +287,7 @@ export class Enemy {
     if (p.perks.has('scavenger')) brass *= 1.35;
     if (hasAffix(item, 'gilded')) brass *= 1.5;
     dropBrass(g, this.x, this.y - this.h / 2, Math.round(brass));
-    const res = this.elite ? 5 + this.tier : def.boss ? 0 : Math.random() < (def.res ?? 0.16) ? 1 : 0;
+    const res = this.elite ? 5 + Math.round(this.tier) : def.boss ? 0 : Math.random() < (def.res ?? 0.16) ? 1 : 0;
     if (res) dropResonance(g, this.x, this.y - this.h / 2, res);
     if (!def.boss && Math.random() < 0.035) g.pickups.push({ type: 'food', x: this.x, y: this.y, t: 0 });
     const col = def.blood || '#9de8d8';

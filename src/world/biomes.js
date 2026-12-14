@@ -1,31 +1,37 @@
-// The world: a fixed graph of biomes, each with its own blueprint (how its level graph is
-// grown), palette, enemy roster and reward quotas. Levels inside a biome are different every
+// The world: a fixed graph of biomes, each with its own script (the roguevania level kit's shape:
+// see struct.js for what the numbers mean), palette and enemy roster.
+//   script.combat       combat rooms spread along the spine (addRooms)
+//   script.kinds        template kinds that play combat, cross and teleporter rooms on the main path
+//   script.branchKinds  the same off the main path
+//   script.*Constraint  which side the parent may join a room from (kit constraint names)
+//   script.rewards      reward rooms; op defaults to branchOrAddBetween (inline 2/3, dead end 1/3)
+//   script.eliteRoom    chance of an elite room; eliteWander the chance of a wandering elite instead
+//   script.density      enemy density (0.55-1.2 in the kit); extraTiers the tier gained by the far end
+//   roster              rows in order, signature enemy first; qf is the quantity factor Levels inside a biome are different every
 // run; the route between biomes is fixed, and some exits need a permanent sigil.
-
-const ANY = { R: 2, L: 2, U: 2, D: 2 };
 
 export const BIOMES = {
   undercroft: {
     id: 'undercroft', name: 'The Undercroft', blurb: 'Where the drowned are shelved.', tier: 1,
-    spine: { len: [5, 6], kinds: { hall: 6, shaft: 1.4, arena: 1 }, link: { R: 5, D: 1.6, U: 1, L: 0.25 } },
-    branch: { kinds: { hall: 3, shaft: 2 }, link: ANY },
-    exits: [{ to: 'rookery' }, { to: 'sump', gate: 'rootcall', path: [1, 2], zone: [0.35, 0.9] }],
-    rewards: [
-      { role: 'treasure', path: [0, 1], zone: [0.15, 0.7] },
-      { role: 'vault', path: [0, 1], count: 2 },
-      { role: 'shop', path: [0, 0], zone: [0.4, 1] },
-      { role: 'cursed', path: [0, 1], chance: 0.2, optional: true },
-    ],
-    secrets: [1, 2], tilesPerEnemy: 13, doorChance: 0.5,
+    // first biome: ~6 combat rooms, a shop, a chest and two scroll vaults, inline 2/3 of the time
+    script: {
+      combat: [6, 7], kinds: { hall: 6, shaft: 1.4, arena: 1 }, branchKinds: { hall: 3, shaft: 2 },
+      mainConstraint: 'NeverLeft',
+      rewards: [
+        { type: 'treasure', minDist: 2 }, { type: 'treasure', chance: 0.05 },
+        { type: 'shop' }, { type: 'vault', count: 2 }, { type: 'cursed', chance: 0.1, minDist: 2 },
+      ],
+      eliteRoom: 0.05, eliteWander: 0.25, density: 0.8, extraTiers: 0.5,
+    },
+    exits: [{ to: 'rookery' }, { to: 'sump', gate: 'rootcall' }],
+    secrets: [1, 2], doorChance: 0.5,
     roster: [
-      { type: 'husk', w: 6, spots: 'eh' },
-      { type: 'archer', w: 4, spots: 'a', maxPerRoom: 2 },
-      { type: 'archer', w: 1, spots: 'e', maxPerRoom: 2, late: true },
-      { type: 'skitter', w: 3, spots: 'g' },
-      { type: 'skitter', w: 0.8, spots: 'e', cost: 0.6 },
-      { type: 'warden', w: 1.5, spots: 'h', maxPerRoom: 1, late: true, cost: 1.6 },
-      { type: 'gloomwing', w: 2, spots: 'f' },
-      { type: 'spitter', w: 2, spots: 'i' },
+      { type: 'husk', qf: 6 },
+      { type: 'archer', qf: 5, maxPerRoom: 2 },
+      { type: 'skitter', qf: 3.8 },
+      { type: 'gloomwing', qf: 2 },
+      { type: 'spitter', qf: 2 },
+      { type: 'warden', qf: 1.5, maxPerRoom: 1, late: true },
     ],
     elite: 'husk',
     palette: {
@@ -38,28 +44,27 @@ export const BIOMES = {
 
   rookery: {
     id: 'rookery', name: 'Rookery Heights', blurb: 'The wall-walks, and what nests on them.', tier: 2, outdoor: true,
-    spine: { len: [6, 7], kinds: { span: 1 }, link: { R: 1 } },
-    branch: { kinds: { hall: 2, shaft: 3 }, link: { R: 2, L: 2, D: 2.5, U: 0.4 }, firstLink: { D: 1 } },
+    // outdoor: the spine runs right along the skyline; every reward hangs on a dead end below it
+    script: {
+      combat: [7, 8], branchKinds: { hall: 2, shaft: 3 },
+      mainConstraint: 'HorizontalLevelDirOnly',
+      rewards: [
+        { type: 'treasure', op: 'branchBetween' }, { type: 'vault', count: 2, op: 'branchBetween' },
+        { type: 'shop', op: 'branchBetween' }, { type: 'cursed', chance: 0.35, op: 'branchBetween', minDist: 2 },
+      ],
+      eliteRoom: 1, density: 0.9, extraTiers: 0.75,
+    },
     exits: [{ to: 'founder' }],
-    rewards: [
-      { role: 'treasure', path: [0, 1], zone: [0.1, 0.6] },
-      { role: 'vault', path: [0, 1], count: 2 },
-      { role: 'shop', path: [0, 0], zone: [0.3, 0.9] },
-      { role: 'elite', path: [0, 1], zone: [0.5, 1] },
-      { role: 'cursed', path: [0, 1], chance: 0.35, optional: true },
-    ],
-    secrets: [1, 2], tilesPerEnemy: 11, doorChance: 0.4,
+    secrets: [1, 2], doorChance: 0.4,
     roster: [
-      { type: 'archer', w: 5, spots: 'a', maxPerRoom: 2 },
-      { type: 'archer', w: 2, spots: 'e', maxPerRoom: 2 },
-      { type: 'lunger', w: 4, spots: 'eh' },
-      { type: 'husk', w: 2, spots: 'e' },
-      { type: 'gloomwing', w: 5, spots: 'f' },
-      { type: 'gloomwing', w: 1.5, spots: 'a' },
-      { type: 'tallow', w: 2.5, spots: 'a', maxPerRoom: 1 },
-      { type: 'warden', w: 3, spots: 'h', maxPerRoom: 1, cost: 1.6 },
-      { type: 'skitter', w: 3, spots: 'g' },
-      { type: 'spitter', w: 2, spots: 'i' },
+      { type: 'archer', qf: 7, maxPerRoom: 2 },
+      { type: 'gloomwing', qf: 6.5 },
+      { type: 'lunger', qf: 4 },
+      { type: 'skitter', qf: 3 },
+      { type: 'warden', qf: 3, maxPerRoom: 1 },
+      { type: 'tallow', qf: 2.5, maxPerRoom: 1 },
+      { type: 'husk', qf: 2 },
+      { type: 'spitter', qf: 2 },
     ],
     elite: 'warden', guardianSigil: 'rootcall',
     palette: {
@@ -72,27 +77,27 @@ export const BIOMES = {
 
   sump: {
     id: 'sump', name: 'The Sump', blurb: 'Everything the city forgot drains here.', tier: 2,
-    spine: { len: [6, 8], kinds: { hall: 5, shaft: 3, arena: 0.6 }, link: { D: 3, R: 2.5, L: 2.5, U: 0.3 } },
-    branch: { kinds: { hall: 3, shaft: 2 }, link: ANY },
+    // it drains downward: the spine never climbs
+    script: {
+      combat: [8, 10], kinds: { hall: 5, shaft: 3, arena: 0.6 }, branchKinds: { hall: 3, shaft: 2 },
+      mainConstraint: 'NeverUp',
+      rewards: [
+        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
+        { type: 'cursed', chance: 0.6, minDist: 2 },
+      ],
+      eliteRoom: 1, density: 1, extraTiers: 0.75,
+    },
     exits: [{ to: 'founder' }],
-    rewards: [
-      { role: 'treasure', path: [1, 2], zone: [0.1, 0.6] },
-      { role: 'vault', path: [0, 2], count: 3 },
-      { role: 'shop', path: [0, 1], zone: [0.3, 0.9] },
-      { role: 'elite', path: [0, 1], zone: [0.5, 1] },
-      { role: 'cursed', path: [0, 1], chance: 0.6, optional: true },
-    ],
-    secrets: [2, 3], tilesPerEnemy: 10, doorChance: 0.35,
+    secrets: [2, 3], doorChance: 0.35,
     roster: [
-      { type: 'husk', w: 4, spots: 'eh' },
-      { type: 'spitter', w: 6, spots: 'i' },
-      { type: 'skitter', w: 5, spots: 'g' },
-      { type: 'skitter', w: 2, spots: 'e', cost: 0.6 },
-      { type: 'tallow', w: 4, spots: 'a', maxPerRoom: 1 },
-      { type: 'chanter', w: 2.5, spots: 'a', maxPerRoom: 1, late: true },
-      { type: 'lunger', w: 2, spots: 'e' },
-      { type: 'warden', w: 2, spots: 'h', maxPerRoom: 1, cost: 1.6 },
-      { type: 'gloomwing', w: 2, spots: 'f' },
+      { type: 'spitter', qf: 6 },
+      { type: 'skitter', qf: 6 },
+      { type: 'husk', qf: 4 },
+      { type: 'tallow', qf: 4, maxPerRoom: 1 },
+      { type: 'chanter', qf: 2.5, maxPerRoom: 1, late: true },
+      { type: 'lunger', qf: 2 },
+      { type: 'warden', qf: 2, maxPerRoom: 1 },
+      { type: 'gloomwing', qf: 2 },
     ],
     elite: 'tallow', guardianSigil: 'breaker',
     palette: {
@@ -110,7 +115,7 @@ export const BIOMES = {
       { role: 'boss', kinds: ['boss'], link: { R: 1 } },
     ],
     exits: [{ to: 'foundry' }, { to: 'reliquary', gate: 'breaker' }],
-    rewards: [], roster: [], tilesPerEnemy: 99,
+    roster: [],
     palette: {
       sky: ['#2e081a', '#a01c2e', '#ff6c3a'], layers: ['#d84a2a', '#8c1c22', '#521018'], shaft: '#ffb070', haze: '#ff7a48', kit: 'forge',
       wall: '#48101c', wallHi: '#641828', wallLo: '#320b15', deep: '#150508',
@@ -121,27 +126,28 @@ export const BIOMES = {
 
   foundry: {
     id: 'foundry', name: 'The Foundry', blurb: 'Brass does not rest. Neither do its makers.', tier: 4,
-    spine: { len: [6, 7], kinds: { shaft: 5, hall: 3, arena: 0.8 }, link: { U: 5, R: 1.6, L: 1.6 }, exitLink: { U: 2, R: 2, L: 2 } },
-    branch: { kinds: { hall: 4, shaft: 1 }, link: { R: 3, L: 3, U: 1, D: 1 } },
+    // it climbs: the spine never drops
+    script: {
+      combat: [8, 9], kinds: { shaft: 5, hall: 3, arena: 0.8 }, branchKinds: { hall: 4, shaft: 1 },
+      mainConstraint: 'NeverDown',
+      rewards: [
+        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
+        { type: 'cursed', chance: 0.5, minDist: 2 },
+      ],
+      eliteRoom: 0.7, eliteWander: 0.6, density: 1.05, extraTiers: 0.75,
+    },
     exits: [{ to: 'crown' }],
-    rewards: [
-      { role: 'treasure', path: [0, 1], zone: [0.1, 0.6] },
-      { role: 'vault', path: [0, 1], count: 3 },
-      { role: 'shop', path: [0, 1], zone: [0.3, 0.9] },
-      { role: 'elite', path: [0, 1], zone: [0.4, 1], chance: 0.7, optional: true },
-      { role: 'cursed', path: [0, 1], chance: 0.5, optional: true },
-    ],
-    secrets: [1, 2], tilesPerEnemy: 9, doorChance: 0.4,
+    secrets: [1, 2], doorChance: 0.4,
     roster: [
-      { type: 'thrall', w: 3, spots: 'h', maxPerRoom: 1, cost: 2 },
-      { type: 'lunger', w: 5, spots: 'e' },
-      { type: 'husk', w: 2, spots: 'e' },
-      { type: 'tallow', w: 4, spots: 'a', maxPerRoom: 2 },
-      { type: 'archer', w: 3, spots: 'a', maxPerRoom: 2 },
-      { type: 'gloomwing', w: 4, spots: 'f' },
-      { type: 'warden', w: 3, spots: 'eh', maxPerRoom: 1, cost: 1.6 },
-      { type: 'skitter', w: 3, spots: 'g' },
-      { type: 'spitter', w: 3, spots: 'i' },
+      { type: 'lunger', qf: 5 },
+      { type: 'tallow', qf: 4, maxPerRoom: 2 },
+      { type: 'gloomwing', qf: 4 },
+      { type: 'thrall', qf: 3, maxPerRoom: 1 },
+      { type: 'archer', qf: 3, maxPerRoom: 2 },
+      { type: 'warden', qf: 3, maxPerRoom: 1 },
+      { type: 'skitter', qf: 3 },
+      { type: 'spitter', qf: 3 },
+      { type: 'husk', qf: 2 },
     ],
     elite: 'thrall',
     palette: {
@@ -154,27 +160,26 @@ export const BIOMES = {
 
   reliquary: {
     id: 'reliquary', name: 'The Reliquary', blurb: 'Saints under glass, and their keepers.', tier: 4,
-    spine: { len: [7, 8], kinds: { hall: 6, shaft: 2, arena: 1.2 }, link: { R: 3, L: 1.2, U: 1.5, D: 1.5 } },
-    branch: { kinds: { hall: 3, shaft: 2 }, link: ANY },
+    script: {
+      combat: [9, 11], kinds: { hall: 6, shaft: 2, arena: 1.2 }, branchKinds: { hall: 3, shaft: 2 },
+      rewards: [
+        { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop', count: 2 },
+        { type: 'cursed', chance: 0.8, minDist: 2 },
+      ],
+      eliteRoom: 0.7, eliteWander: 0.6, density: 1.1, extraTiers: 0.75,
+    },
     exits: [{ to: 'crown' }],
-    rewards: [
-      { role: 'treasure', path: [1, 2], zone: [0.1, 0.6], count: 2 },
-      { role: 'vault', path: [0, 2], count: 3 },
-      { role: 'shop', path: [0, 1], zone: [0.3, 0.9] },
-      { role: 'elite', path: [0, 1], zone: [0.4, 1], chance: 0.7, optional: true },
-      { role: 'cursed', path: [0, 1], chance: 0.8, optional: true },
-    ],
-    secrets: [3, 4], tilesPerEnemy: 9, doorChance: 0.6,
+    secrets: [3, 4], doorChance: 0.6,
     roster: [
-      { type: 'chanter', w: 5, spots: 'a', maxPerRoom: 1 },
-      { type: 'warden', w: 4, spots: 'eh', maxPerRoom: 2, cost: 1.6 },
-      { type: 'husk', w: 3, spots: 'e' },
-      { type: 'archer', w: 4, spots: 'a', maxPerRoom: 2 },
-      { type: 'skitter', w: 5, spots: 'g' },
-      { type: 'lunger', w: 3, spots: 'e' },
-      { type: 'thrall', w: 2, spots: 'h', maxPerRoom: 1, cost: 2 },
-      { type: 'gloomwing', w: 3, spots: 'f' },
-      { type: 'spitter', w: 2, spots: 'i' },
+      { type: 'chanter', qf: 5, maxPerRoom: 1 },
+      { type: 'skitter', qf: 5 },
+      { type: 'warden', qf: 4, maxPerRoom: 2 },
+      { type: 'archer', qf: 4, maxPerRoom: 2 },
+      { type: 'husk', qf: 3 },
+      { type: 'lunger', qf: 3 },
+      { type: 'gloomwing', qf: 3 },
+      { type: 'thrall', qf: 2, maxPerRoom: 1 },
+      { type: 'spitter', qf: 2 },
     ],
     elite: 'chanter',
     palette: {
@@ -192,7 +197,7 @@ export const BIOMES = {
       { role: 'boss', kinds: ['boss'], link: { R: 1 } },
     ],
     exits: [{ to: 'victory' }],
-    rewards: [], roster: [], tilesPerEnemy: 99,
+    roster: [],
     palette: {
       sky: ['#05153a', '#0e5a8c', '#5cd4da'], layers: ['#3a9cba', '#16627e', '#0c3c56'], shaft: '#c4faff', haze: '#84e2ea', kit: 'ruins', orb: '#eaffff', stars: true,
       wall: '#0e3552', wallHi: '#174a6c', wallLo: '#0a253a', deep: '#04101c',
@@ -205,7 +210,7 @@ export const BIOMES = {
     id: 'lull', name: 'The Lull', blurb: 'Between tolls, the bell is quiet.', tier: 0, rest: true,
     fixed: [{ role: 'lull', kinds: ['lull'] }],
     exits: [{ to: null }, { to: null }],
-    rewards: [], roster: [], tilesPerEnemy: 99,
+    roster: [],
     palette: {
       sky: ['#0a2e40', '#1c808a', '#8ee2ba'], layers: ['#4ab2a2', '#1e6e76', '#104852'], shaft: '#d4ffea', haze: '#94eaca', kit: 'hall',
       wall: '#103d4a', wallHi: '#195464', wallLo: '#0a2b36', deep: '#04151a',

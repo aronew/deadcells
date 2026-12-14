@@ -77,23 +77,35 @@ moves by sub-pixels so nothing shimmers.
 
 ## How levels are built
 
-The generator follows the "handcrafted pieces, procedural assembly" method:
+The generator follows the roguevania level kit: hand-made rooms, stitched together by a seeded script.
 
-1. A fixed **world graph** of biomes with gated edges (`src/world/biomes.js`).
-2. Each biome has a **blueprint**: how long its main path is, how much it climbs or sprawls, how many side
-   branches there are and what they hold (treasure, shop, elite, cursed chest, secret closets).
-3. Rooms come from **73 hand-drawn templates** (`src/world/templates.js`) with a door contract, so any two rooms
-   that should connect do. Templates are mirrored for variety and weighted toward the biome they were drawn for.
-4. A backtracking layout places the rooms, then enemies are budgeted by floor area and matched to the kind of
-   ground they need (open floor, ledges, ceilings, open air).
-5. A **movement search using the real player physics** proves that the exit, every door and every piece of loot
-   can be reached with the abilities you hold. Levels that fail are thrown away.
+1. A fixed **world graph** of biomes with gated edges (`src/world/biomes.js`), a rest stop (the Lull) between
+   biomes, and boss levels as chokepoints.
+2. Each biome has a **script** (`src/world/struct.js`) that builds a room tree before any geometry exists: a spine
+   of entrance, crossing and exits (a gated exit is its own gate), combat rooms spread along it, and reward rooms
+   (chest, scroll vault, shop, cursed chest) placed inline two times in three and on a dead end one time in three.
+   Then an optional elite room, and teleporters, so that no room is ever more than 2 rooms from one.
+3. Rooms come from **77 hand-drawn templates** (`src/world/templates.js`) with a door contract, mirrored for
+   variety. Some combat rooms carry **random blocks** (`+` solid that may appear, `-` solid that may vanish), each
+   applied with 50%. The **stitcher** places the tree breadth first: each room tries combinations of its free doors
+   for its children, each child takes a template whose door faces its parent's, no two rooms overlap, and each
+   reuse of a template costs 200 points. A dead end restarts the map, up to 2048 tries, and the best of 5 maps
+   (fewest repeated rooms) wins.
+4. The rooms are merged into one grid with a 15-cell border; unused doors are walled over and secret closets hang
+   behind breakable walls.
+5. **Enemies** stand on floor runs of 4+ cells in combat rooms, within budgets per platform, per room and per level
+   set by the biome's density. Each biome's roster lists its signature enemy first. Tiers rise from the entrance to
+   the far end of the level, and a level has either an elite room or, sometimes, a wandering elite.
+6. One seeded Park–Miller generator drives every choice, so a seed always rebuilds the same level.
+7. A **movement search using the real player physics** proves that the exit, every door and every piece of loot
+   can be reached with the abilities you hold, and checks the teleporter rule.
 
 ```bash
 npm test
 ```
 
-runs the template checks and generates levels for every biome through that proof.
+runs the template checks (every room with its random blocks all off and all on) and generates levels for every
+biome through that proof. `node tests/gen.mjs all` builds 60 levels per biome and prints room and enemy counts.
 
 ## Combat feel
 

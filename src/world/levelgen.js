@@ -1,16 +1,22 @@
-// Level generation: a hybrid of hand-made rooms and a per-biome graph script.
+// Level generation, following the roguevania level kit (decoded from a shipped game):
 //
-//   1. graph   - the biome blueprint grows a tree: entrance -> spine -> exit, then extra exits,
-//                reward branches and filler combat rooms. Link rules (which way a child may
-//                attach) give each biome its shape.
-//   2. layout  - every node is matched to a hand-authored template whose doors fit, placed so
-//                the doors line up, with backtracking on overlap. Nothing is carved at random.
-//   3. compile - rooms are stamped into one tile grid, used doors become connectors, unused
-//                doors are sealed, secret closets are hung behind breakable walls.
-//   4. populate- enemies come from a budget per combat room, rewards from fixed quotas.
+//   1. script  - the biome script grows a room tree: entrance -> cross -> exits, combat rooms spread
+//                along the spine, reward rooms inline 2/3 of the time and on a dead end 1/3, an
+//                optional elite room, then teleporters so no room is more than 2 rooms from one
+//                (struct.js).
+//   2. stitch  - breadth first, every node gets a hand-authored template whose door matches a free
+//                door of its parent; rooms may not overlap; -200 per reused template; a dead end
+//                restarts the map (up to 2048 tries); the best of 5 maps (fewest repeats) is kept.
+//   3. merge   - rooms are stamped into one grid with a 15-cell border, each random block applies
+//                with 50%, unused doors are walled over, secret closets hang behind breakable walls.
+//   4. fill    - enemies stand on platforms of 4+ cells within budgets per platform, room and
+//                level, with tiers rising with depth (mobs.js); rewards come from the room markers.
 //
+// One seeded Park-Miller generator drives every choice, so a seed always rebuilds the same level.
 // Pure data in, pure data out (no DOM), so it runs in Node for the validator.
-import { RNG } from '../core/util.js';
+import { ParkMiller } from '../core/util.js';
+import { buildTree } from './struct.js';
+import { placeEnemies } from './mobs.js';
 import {
   T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, SPIKE, BREAKABLE, CRACKED,
   isSolidTile, isOneWayTile, isLadderTile, F_BACK, F_SECRET, F_LIQUID, F_VINE, GLYPH_TILE,
@@ -36,7 +42,11 @@ export function parseTemplate(def, flipped = false) {
     for (let x = 0; x < w; x++) {
       const c = rows[y][x];
       const i = y * w + x;
-      if (c in GLYPH_TILE) {
+      if (c === '+' || c === '-') {
+        // random block cells: '+' is solid that may appear, '-' is solid that may vanish
+        tiles[i] = c === '+' ? EMPTY : SOLID;
+        if (!def.open) flags[i] |= F_BACK;
+      } else if (c in GLYPH_TILE) {
         tiles[i] = GLYPH_TILE[c];
         if (c === '.' || c === '=' || c === 'H' || c === '^' || c === '~') flags[i] |= F_BACK;
         if (c === '~') flags[i] |= F_LIQUID;
@@ -86,11 +96,40 @@ export function parseTemplate(def, flipped = false) {
       if (!ok) throw new Error(`template ${def.id}: door glyph ${c} off the border at ${x},${y}`);
     }
   }
+  // random blocks: each 4-connected run of '+' (add) or '-' (del) cells is one block, applied with 50%
+  const blocks = [];
+  const seen = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const g = rows[y][x];
+    if ((g !== '+' && g !== '-') || seen[y * w + x]) continue;
+    const cells = [], st = [[x, y]];
+    seen[y * w + x] = 1;
+    while (st.length) {
+      const [cx, cy] = st.pop();
+      cells.push(cy * w + cx);
+      for (const [nx, ny] of [[cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]]) {
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h || seen[ny * w + nx] || rows[ny][nx] !== g) continue;
+        seen[ny * w + nx] = 1; st.push([nx, ny]);
+      }
+    }
+    blocks.push({ kind: g === '+' ? 'add' : 'del', cells });
+  }
   return {
-    id: def.id + (flipped ? '~' : ''), base: def.id, flipped, kind: def.kind, w, h, tiles, flags, markers, doors,
+    id: def.id + (flipped ? '~' : ''), base: def.id, flipped, kind: def.kind, w, h, tiles, flags, markers, doors, blocks,
     open: !!def.open, weight: def.weight ?? 1, biomes: def.biomes || null, gate: def.gate || null,
     outdoorOnly: !!def.outdoorOnly, bossOnly: !!def.bossOnly, rows,
   };
+}
+
+// The template with a chosen set of its random blocks applied (mask(i) -> true applies block i).
+export function applyBlocks(t, mask) {
+  if (!t.blocks.length) return t;
+  const tiles = Uint8Array.from(t.tiles);
+  t.blocks.forEach((b, bi) => {
+    if (!mask(bi)) return;
+    for (const i of b.cells) tiles[i] = b.kind === 'add' ? SOLID : EMPTY;
+  });
+  return { ...t, tiles };
 }
 
 let LIB = null;
@@ -104,89 +143,28 @@ export function templateLibrary() {
   return LIB;
 }
 
-function poolFor(biome, node) {
-  const lib = templateLibrary();
-  return lib.filter((t) => {
-    if (!node.kinds.includes(t.kind)) return false;
-    if (t.biomes && !t.biomes.includes(biome.id)) return false;
-    if (t.bossOnly !== !!(biome.boss && node.role === 'entrance')) return false;
-    if (t.open && !biome.outdoor) return false;
-    if (t.outdoorOnly && !biome.outdoor) return false;
-    if (biome.outdoor && (node.role === 'entrance' || (node.role === 'exit' && node.main)) && !t.open) return false;
-    if ((node.gate || null) !== t.gate) return false;
-    return true;
-  });
-}
+// ------------------------------------------------------------------ layout (the stitcher)
+// The kit's measured placer (reference/level-generation.md):
+//   * the entrance gets a random template; then breadth first, every placed room tries the n-of-m
+//     subsets of its free doors (plus each subset reversed, shuffled) for its n children
+//   * a child takes a template of its kinds with a door on the opposite side, the doors line up, and
+//     its rectangle (plus the sky an open room keeps above it) may not overlap anything placed
+//   * candidates are scored -200 per earlier use of the template, minus a penalty for growing the map
+//     past 90 cells; the best wins. A failed child undoes its siblings and tries the next combination;
+//     a room whose children fit no combination fails the whole try, which restarts from the root
+//   * up to 2048 tries per map; 5 maps from the same tree, and the one with the fewest repeated
+//     templates wins
+// Optional dead-end counts by room and children, for tuning a biome script: collectStats(true).
+let STATS = null;
+export function collectStats(on) { STATS = on ? {} : null; return STATS; }
+export const MAX_TRIES = 2048, GENMAP_TRY = 5, BORDER = 15;
+const USE_PENALTY = 200, REPEAT_PENALTY = 25000, SPREAD = 90, SKY = 1000;
+const CONSTRAINT = {
+  All: () => true, NeverDown: (s) => s !== 'D', NeverUp: (s) => s !== 'U', NeverLeft: (s) => s !== 'L', NeverRight: (s) => s !== 'R',
+  HorizontalOnly: (s) => s === 'L' || s === 'R', VerticalOnly: (s) => s === 'U' || s === 'D', HorizontalLevelDirOnly: (s) => s === 'R',
+  RightOnly: (s) => s === 'R', LeftOnly: (s) => s === 'L', UpOnly: (s) => s === 'U', DownOnly: (s) => s === 'D',
+};
 
-// ------------------------------------------------------------------ graph
-function buildGraph(biome, rng) {
-  const nodes = [];
-  const add = (role, kinds, parent, extra = {}) => {
-    const n = { id: nodes.length, role, kinds, parent: parent ? parent.id : -1, children: [], main: false, depth: parent ? parent.depth + 1 : 0, link: null, ...extra };
-    nodes.push(n);
-    if (parent) parent.children.push(n.id);
-    return n;
-  };
-  if (biome.fixed) {                    // boss levels and the rest area: a fixed handful of rooms
-    let prev = null;
-    for (const step of biome.fixed) prev = add(step.role, step.kinds, prev, { main: true, link: step.link || { R: 1 } });
-    return nodes;
-  }
-  const sp = biome.spine;
-  const pickKind = (prevKind, i, n) => {
-    const opts = Object.entries(sp.kinds).map(([k, w]) => ({ k, w: (k === prevKind && k !== 'hall' && k !== 'span') ? w * 0.25 : w }));
-    return rng.weighted(opts).k;
-  };
-  // --- phase 1: the spine
-  const entrance = add('entrance', ['entrance'], null, { main: true });
-  const len = rng.int(sp.len[0], sp.len[1]);
-  let prev = entrance, prevKind = '';
-  const spine = [entrance];
-  let arenaUsed = false;
-  for (let i = 0; i < len; i++) {
-    let k = pickKind(prevKind, i, len);
-    if (k === 'arena' && (arenaUsed || i < 2)) k = sp.kinds.span ? 'span' : 'hall';
-    if (k === 'arena') arenaUsed = true;
-    prevKind = k;
-    prev = add('path', [k], prev, { main: true, link: sp.link });
-    spine.push(prev);
-  }
-  const exit0 = biome.exits[0];
-  const exitNode = add('exit', ['exit'], prev, { main: true, link: sp.exitLink || sp.link, exit: 0, gate: exit0.gate || null });
-  // --- phase 2: branches (extra exits first, then rewards, then filler)
-  const br = biome.branch;
-  const load = new Map();             // branches already hanging off a spine node
-  const attachPoint = (zone) => {
-    // zone: [from,to] fractions along the spine. Prefer nodes with no branch yet.
-    const a = Math.max(1, Math.floor(zone[0] * (spine.length - 1))), b = Math.max(a, Math.round(zone[1] * (spine.length - 1)));
-    const cand = [];
-    for (let i = a; i <= b && i < spine.length; i++) cand.push(spine[i]);
-    return rng.weighted(cand, (n) => 1 / (1 + 4 * (load.get(n.id) || 0)));
-  };
-  const grow = (from, pathLen, endRole, endKinds, extra = {}) => {
-    load.set(from.id, (load.get(from.id) || 0) + 1);
-    let p = from;
-    for (let i = 0; i < pathLen; i++) {
-      const k = rng.weighted(Object.entries(br.kinds).map(([k2, w]) => ({ k: k2, w }))).k;
-      p = add('path', [k], p, { link: i === 0 ? (br.firstLink || br.link) : br.link });
-    }
-    return add(endRole, endKinds, p, { link: pathLen === 0 ? (br.firstLink || br.link) : br.link, ...extra });
-  };
-  for (let e = 1; e < biome.exits.length; e++) {
-    const ex = biome.exits[e];
-    grow(attachPoint(ex.zone || [0.4, 0.9]), rng.int(ex.path[0], ex.path[1]), 'exit', ['exit'], { exit: e, gate: ex.gate || null });
-  }
-  for (const b of biome.rewards) {
-    const count = Array.isArray(b.count) ? rng.int(b.count[0], b.count[1]) : (b.count ?? 1);
-    for (let c = 0; c < count; c++) {
-      if (b.chance !== undefined && !rng.chance(b.chance)) continue;
-      grow(attachPoint(b.zone || [0.1, 1]), rng.int(b.path[0], b.path[1]), b.role, [b.role], { optional: !!b.optional });
-    }
-  }
-  return nodes;
-}
-
-// ------------------------------------------------------------------ layout
 function rectsHit(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
 
 function doorWorld(room, d) {           // top-left cell of the door in level coordinates
@@ -196,124 +174,200 @@ function doorWorld(room, d) {           // top-left cell of the door in level co
   return { x: room.x + d.pos, y: room.y + room.h - 1 };
 }
 
-// Can the free doors serve every child of this node (each child needs its own door in a
-// direction its link rule allows)?
-function canServe(freeDirs, childLinks) {
-  if (childLinks.length === 0) return true;
-  const used = new Array(freeDirs.length).fill(false);
-  const order = childLinks.slice().sort((a, b) => Object.keys(a).length - Object.keys(b).length);
-  const rec = (i) => {
-    if (i === order.length) return true;
-    for (let d = 0; d < freeDirs.length; d++) {
-      if (used[d] || !(order[i][freeDirs[d]] > 0)) continue;
-      used[d] = true;
-      if (rec(i + 1)) return true;
-      used[d] = false;
-    }
-    return false;
-  };
-  return rec(0);
+// every n-of-m subset of the indices (a bitmask walk), plus each subset reversed
+function exitCombos(idx, n) {
+  const m = idx.length, out = [];
+  if (n === 0) return [[]];
+  if (n > m) return out;
+  for (let v = 0; v < (1 << m); v++) {
+    let bits = 0;
+    for (let k = v; k; k &= k - 1) bits++;
+    if (bits !== n) continue;
+    const c = [];
+    for (let i = 0; i < m; i++) if (v & (1 << i)) c.push(idx[i]);
+    out.push(c);
+    if (c.length >= 2) out.push(c.slice().reverse());
+  }
+  return out;
 }
 
-function tryLayout(biome, nodes, rng) {
-  const rooms = new Array(nodes.length).fill(null);
-  const placed = [];
-  const useCount = new Map();
-  let budget = 6000;
+// The tree, flattened breadth first (the kit numbers nodes breadth first from the root), with what
+// the placer needs to know about each node: which template kinds can play it and which side its
+// parent may join it from.
+function flattenTree(biome, s) {
+  const main = s.mainPath(), outside = biome.outdoor ? s.outsidePath() : new Set();
+  const sc = biome.script || {};
+  const order = [], q = [s.root];
+  while (q.length) { const n = q.shift(); order.push(n); q.push(...n.children); }
+  const ix = new Map(order.map((n, i) => [n, i]));
+  return order.map((n, i) => {
+    const parent = n.parent ? ix.get(n.parent) : -1;
+    const onMain = main.has(n), out = outside.has(n);
+    let kinds;
+    if (n.type === 'combat' || n.type === 'cross' || n.type === 'teleport') kinds = out ? { span: 1 } : (onMain ? sc.kinds : sc.branchKinds || sc.kinds);
+    else kinds = { [n.type]: 1 };
+    let constraint = 'All';
+    if (parent >= 0) {
+      if (biome.fixed) constraint = 'HorizontalOnly';
+      else if (biome.outdoor && !out) constraint = outside.has(n.parent) ? 'DownOnly' : 'NeverUp';
+      else constraint = onMain ? (sc.mainConstraint || 'All') : (sc.branchConstraint || 'All');
+    }
+    return {
+      id: i, role: n.type, parent, children: n.children.map((c) => ix.get(c)), main: onMain || !!biome.fixed, outside: out,
+      depth: n.depth(), exit: n.exit, gate: n.gate, kinds, constraint,
+    };
+  });
+}
 
-  const fits = (r) => {
-    for (const o of placed) {
-      if (rectsHit(r, o)) return false;
-      // never stack a room on top of an open-air room: it would roof over the sky
-      const overlapX = r.x < o.x + o.w && r.x + r.w > o.x;
-      if (overlapX && ((o.tpl.open && r.y + r.h <= o.y) || (r.tpl.open && o.y + o.h <= r.y))) return false;
+function poolFor(biome, node) {
+  return templateLibrary().filter((t) => {
+    if (!(t.kind in node.kinds)) return false;
+    if (t.biomes && !t.biomes.includes(biome.id)) return false;
+    if (t.bossOnly !== !!(biome.boss && node.role === 'entrance')) return false;
+    if (t.open && !biome.outdoor) return false;
+    if (t.outdoorOnly && !biome.outdoor) return false;
+    if (biome.outdoor && (node.role === 'entrance' || (node.role === 'exit' && node.outside)) && !t.open) return false;
+    if (t.open && !node.outside && node.role !== 'entrance') return false;
+    if ((node.gate || null) !== t.gate) return false;
+    return true;
+  });
+}
+
+// Taste: among templates the reuse penalty treats alike, the biome's own and the heavier-weighted
+// come first. Kept far below the reuse penalty so it never outweighs it.
+function taste(t, node, rng) {
+  const w = t.weight * (node.kinds[t.kind] || 1) * (t.biomes ? 2.4 : 1);
+  return 4 * Math.pow(rng.next(), 1 / w);
+}
+
+function tryMap(biome, nodes, pools, rng) {
+  const rooms = new Array(nodes.length).fill(null);
+  const rects = [];                    // { x, y, w, h, node } rooms and the sky kept above open rooms
+  const use = new Map();               // template base -> times used
+  let arenas = 0;
+  let box = null;
+  const reserve = (r) => {
+    const out = [{ x: r.x, y: r.y, w: r.w, h: r.h, node: r.node }];
+    if (r.tpl.open) out.push({ x: r.x, y: r.y - SKY, w: r.w, h: SKY, node: r.node });
+    return out;
+  };
+  const free = (r) => {
+    for (const a of reserve(r)) for (const o of rects) {
+      if (!rectsHit(a, o)) continue;
+      // two open rooms may share sky
+      if (a.h === SKY && o.h === SKY) continue;
+      return false;
     }
     return true;
   };
+  const put = (r) => {
+    rooms[r.node] = r; rects.push(...reserve(r));
+    use.set(r.tpl.base, (use.get(r.tpl.base) || 0) + 1);
+    if (r.tpl.kind === 'arena') arenas++;
+    box = box ? { x0: Math.min(box.x0, r.x), y0: Math.min(box.y0, r.y), x1: Math.max(box.x1, r.x + r.w), y1: Math.max(box.y1, r.y + r.h) }
+      : { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h };
+  };
+  const undo = (id) => {
+    const r = rooms[id];
+    rooms[id] = null;
+    for (let i = rects.length - 1; i >= 0; i--) if (rects[i].node === id) rects.splice(i, 1);
+    use.set(r.tpl.base, use.get(r.tpl.base) - 1);
+    if (r.tpl.kind === 'arena') arenas--;
+    const P = rooms[nodes[id].parent];
+    if (P) P.use[r.pdoor] = -1;
+    // the box only ever grows within a try; a little slack after an undo is harmless
+  };
 
-  const candidatesFor = (node) => {
-    const pool = poolFor(biome, node);
-    const childLinks = node.children.map((c) => nodes[c].link);
-    const out = [];
-    if (node.parent < 0) {
-      for (const t of pool) {
-        if (!canServe(t.doors.map((d) => d.dir), childLinks)) continue;
-        out.push({ t, x: 0, y: 0, entry: -1, pdoor: -1, w: t.weight });
-      }
-      return out;
+  // root
+  const root = nodes[0];
+  const rootPool = pools[0].filter((t) => t.doors.length >= root.children.length
+    && root.children.every((c) => t.doors.some((d) => CONSTRAINT[nodes[c].constraint](d.dir))));
+  if (!rootPool.length) return null;
+  const rt = rng.pick(rootPool);
+  put({ node: 0, tpl: rt, x: 0, y: 0, w: rt.w, h: rt.h, use: rt.doors.map(() => -1), entry: -1, pdoor: -1 });
+
+  const placeChild = (cid, P, pdi) => {
+    const node = nodes[cid], pd = P.tpl.doors[pdi];
+    if (!CONSTRAINT[node.constraint](pd.dir)) return false;
+    const want = OPP[pd.dir], pw = doorWorld(P, pd);
+    const cands = [];
+    for (const t of pools[cid]) {
+      if (t.doors.length < node.children.length + 1) continue;
+      t.doors.forEach((cd, ci) => {
+        if (cd.dir !== want) return;
+        let x, y;
+        if (pd.dir === 'R') { x = P.x + P.w; y = pw.y - cd.pos; }
+        else if (pd.dir === 'L') { x = P.x - t.w; y = pw.y - cd.pos; }
+        else if (pd.dir === 'D') { x = pw.x - cd.pos; y = P.y + P.h; }
+        else { x = pw.x - cd.pos; y = P.y - t.h; }
+        const r = { node: cid, tpl: t, x, y, w: t.w, h: t.h };
+        if (!free(r)) return;
+        let score = -USE_PENALTY * ((use.get(t.base) || 0) + (t.kind === 'arena' ? arenas : 0));
+        if (rooms.filter(Boolean).length > 5) {
+          const ex = Math.max(0, box.x0 - x, x + t.w - box.x1), ey = Math.max(0, box.y0 - y, y + t.h - box.y1);
+          if (box.x1 - box.x0 + ex > SPREAD || box.y1 - box.y0 + ey > SPREAD) score -= Math.hypot(ex, ey) / 10;
+        }
+        score += taste(t, node, rng);
+        cands.push({ r, ci, score });
+      });
     }
-    const P = rooms[node.parent];
-    // doors the parent must keep for its other, not yet placed, children
-    const siblings = nodes[node.parent].children.filter((c) => c !== node.id && !rooms[c]).map((c) => nodes[c].link);
-    P.tpl.doors.forEach((pd, pi) => {
-      if (P.use[pi] !== -1) return;
-      const wDir = node.link[pd.dir] || 0;
-      if (wDir <= 0) return;
-      const freeAfter = P.tpl.doors.filter((_, k) => k !== pi && P.use[k] === -1).map((d) => d.dir);
-      if (!canServe(freeAfter, siblings)) return;
-      const pw = doorWorld(P, pd);
-      for (const t of pool) {
-        t.doors.forEach((cd, ci) => {
-          if (cd.dir !== OPP[pd.dir]) return;
-          const free = t.doors.filter((_, k) => k !== ci).map((d) => d.dir);
-          if (!canServe(free, childLinks)) return;
-          let x, y;
-          if (pd.dir === 'R') { x = P.x + P.w; y = pw.y - cd.pos; }
-          else if (pd.dir === 'L') { x = P.x - t.w; y = pw.y - cd.pos; }
-          else if (pd.dir === 'D') { x = pw.x - cd.pos; y = P.y + P.h; }
-          else { x = pw.x - cd.pos; y = P.y - t.h; }
-          const seen = useCount.get(t.base) || 0;
-          // dead ends want few spare doors; junctions want exactly enough
-          const spare = t.doors.length - 1 - node.children.length;
-          const w = t.weight * (t.biomes ? 2.4 : 1) * wDir / (1 + 2.5 * seen) / (1 + 0.35 * spare);
-          out.push({ t, x, y, entry: ci, pdoor: pi, w });
-        });
+    if (!cands.length) return false;
+    rng.shuffle(cands);
+    cands.sort((a, b) => b.score - a.score);
+    const c = cands[0];
+    const r = { ...c.r, use: c.r.tpl.doors.map(() => -1), entry: c.ci, pdoor: pdi };
+    r.use[c.ci] = P.node;
+    P.use[pdi] = cid;
+    put(r);
+    return true;
+  };
+
+  const q = [0];
+  while (q.length) {
+    const id = q.shift(), node = nodes[id], P = rooms[id];
+    if (!node.children.length) continue;
+    const freeDoors = P.tpl.doors.map((_, i) => i).filter((i) => P.use[i] === -1);
+    const combos = rng.shuffle(exitCombos(freeDoors, node.children.length));
+    let ok = false;
+    for (const combo of combos) {
+      const done = [];
+      ok = true;
+      for (let k = 0; k < node.children.length; k++) {
+        if (placeChild(node.children[k], P, combo[k])) done.push(node.children[k]);
+        else { ok = false; break; }
       }
-    });
-    return out;
-  };
-
-  // spine first (so it gets the preferred directions), then branches
-  const order = [];
-  const visit = (id) => {
-    order.push(id);
-    const kids = nodes[id].children.slice().sort((a, b) => (nodes[b].main ? 1 : 0) - (nodes[a].main ? 1 : 0));
-    for (const k of kids) if (nodes[k].main) visit(k);
-  };
-  visit(0);
-  const branchRoots = [];
-  for (const n of nodes) if (!n.main) branchRoots.push(n.id);
-  // branch nodes in creation order already have parents before children
-  for (const id of branchRoots) order.push(id);
-
-  const place = (oi) => {
-    if (oi === order.length) return true;
-    const node = nodes[order[oi]];
-    const cands = candidatesFor(node);
-    // weighted order without replacement
-    const tries = Math.min(cands.length, node.main ? 10 : 14);
-    for (let k = 0; k < tries; k++) {
-      if (--budget < 0) return false;
-      const c = rng.weighted(cands);
-      if (!c || c.w <= 0) break;
-      c.w = 0;
-      const r = { node: node.id, tpl: c.t, x: c.x, y: c.y, w: c.t.w, h: c.t.h, use: c.t.doors.map(() => -1) };
-      if (!fits(r)) continue;
-      rooms[node.id] = r; placed.push(r);
-      useCount.set(c.t.base, (useCount.get(c.t.base) || 0) + 1);
-      if (c.entry >= 0) { r.use[c.entry] = node.parent; rooms[node.parent].use[c.pdoor] = node.id; }
-      if (place(oi + 1)) return true;
-      // undo
-      placed.pop(); rooms[node.id] = null;
-      useCount.set(c.t.base, useCount.get(c.t.base) - 1);
-      if (c.entry >= 0) rooms[node.parent].use[c.pdoor] = -1;
+      if (ok) break;
+      for (const d of done) undo(d);
     }
-    // optional branch ends may simply be dropped
-    if (node.optional && node.children.length === 0) { node.dropped = true; return place(oi + 1); }
-    return false;
-  };
-  if (!place(0)) return null;
-  return rooms;
+    if (!ok) {
+      if (STATS) { const k = node.role + '>' + node.children.map((c) => nodes[c].role).join(','); STATS[k] = (STATS[k] || 0) + 1; }
+      return null;
+    }
+    q.push(...node.children);
+  }
+  let rep = 0;
+  for (const v of use.values()) rep = Math.max(rep, v);
+  return { rooms, repeats: rep, score: -(rep - 1) * REPEAT_PENALTY };
+}
+
+// Best of GENMAP_TRY maps, each given up to MAX_TRIES tries. A map with no repeated template cannot
+// be beaten, so the search stops there.
+export function stitch(biome, nodes, rng) {
+  const pools = nodes.map((n) => poolFor(biome, n));
+  let best = null, tries = 0, maps = 0;
+  for (let m = 0; m < GENMAP_TRY; m++) {
+    for (let t = 0; t < MAX_TRIES; t++) {
+      tries++;
+      const r = tryMap(biome, nodes, pools, rng);
+      if (!r) continue;
+      maps++;
+      if (!best || r.score > best.score) best = r;
+      break;
+    }
+    if (best && best.repeats <= 1) break;
+    if (!best) break;                    // 2048 dead ends in a row: this tree cannot be built
+  }
+  return best ? { ...best, tries, maps } : null;
 }
 
 // ------------------------------------------------------------------ compile
@@ -321,8 +375,8 @@ function compile(biome, nodes, rooms, rng, opts) {
   const live = rooms.filter(Boolean);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const r of live) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); }
-  const mx = 14, myTop = biome.outdoor ? 16 : 9, myBot = 9;
-  // room for secret closets hung on the outside
+  // the kit's 15-cell solid border on every side (secret closets hang into it)
+  const mx = BORDER, myTop = BORDER, myBot = BORDER;
   const ox = mx - x0, oy = myTop - y0;
   for (const r of live) { r.x += ox; r.y += oy; }
   const W = x1 - x0 + mx * 2, H = y1 - y0 + myTop + myBot;
@@ -335,8 +389,11 @@ function compile(biome, nodes, rooms, rng, opts) {
   };
   const idx = (x, y) => y * W + x;
 
+  // each random block applies with 50%: one random bitmask over the room's blocks
   const stamp = (r, ri) => {
-    const t = r.tpl;
+    const mask = r.tpl.blocks.map(() => rng.chance(0.5));
+    const t = applyBlocks(r.tpl, (bi) => mask[bi]);
+    r.blocksOn = mask.filter(Boolean).length;
     for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) {
       const i = idx(r.x + x, r.y + y);
       tiles[i] = t.tiles[y * t.w + x]; flags[i] = t.flags[y * t.w + x]; roomAt[i] = ri;
@@ -498,7 +555,6 @@ function populate(biome, level, rng, ctx) {
   const world = (m) => ({ x: (m.x + 0.5) * T, y: (m.y + 1) * T });
   const tier = biome.tier;
   const roster = biome.roster || [];
-  const rosterFor = (glyph) => roster.filter((e) => e.spots.includes(glyph));
   let enemyCount = 0;
 
   for (const room of level.rooms) {
@@ -536,68 +592,32 @@ function populate(biome, level, rng, ctx) {
         default: break;
       }
     }
-    // --- enemies: a budget per combat room, spent on the designer's marked spots
-    const combat = ['hall', 'shaft', 'arena', 'span', 'vault'].includes(room.kind);
-    if (!combat || !roster.length) continue;
-    const spots = rng.shuffle(ms.filter((m) => 'eahfgi'.includes(m.g)));
-    if (!spots.length) continue;
-    let floor = 0;
-    for (let x = room.x + 1; x < room.x + room.w - 1; x++) for (let y = room.y + 1; y < room.y + room.h - 1; y++) if (standableCell(level, x, y)) floor++;
-    let budget = (floor / biome.tilesPerEnemy) * rng.float(0.8, 1.2);
-    if (room.depth <= 1) budget = Math.min(budget, 2);
-    if (room.kind === 'vault') budget = Math.min(budget, 2);
-    const caps = {};
-    let placedHere = 0;
-    for (const m of spots) {
-      if (budget < 0.5) break;
-      // what else could live here? The marker is the designer's wish; the geometry around it
-      // says which other kinds of enemy would also work on this spot.
-      const extra = spotClasses(level, m);
-      const opts = [];
-      for (const e of roster) {
-        if ((caps[e.type] || 0) >= (e.maxPerRoom ?? 3) || (room.depth <= 1 && e.late)) continue;
-        if (e.spots.includes(m.g)) opts.push({ e, w: e.w, cls: m.g });
-        else { const c = [...e.spots].find((q) => extra.includes(q)); if (c) opts.push({ e, w: e.w * (c === 'g' ? 0.2 : 0.45), cls: c }); }
-      }
-      if (!opts.length) continue;
-      const pick = rng.weighted(opts), e = pick.e, cls = pick.cls;
-      caps[e.type] = (caps[e.type] || 0) + 1;
-      budget -= e.cost ?? 1;
-      const p = world(m);
-      const n = cls === 'g' ? rng.int(2, 3) : 1;
-      const lift = cls === 'f' && m.g !== 'f' ? T * 2.6 : 0;
-      for (let k = 0; k < n; k++) {
-        spawns.push({ type: 'enemy', x: p.x + (k - (n - 1) / 2) * 16, y: p.y - lift, room: room.id, enemy: e.type, elite: false, tier, perch: m.g === 'a', air: cls === 'f', ceiling: cls === 'i' });
-        enemyCount++;
-      }
-      placedHere++;
-    }
-    room.enemies = placedHere;
   }
 
-  // teleporters at junctions and deep dead ends, so no room is far from one
-  const hasTele = new Set(spawns.filter((s) => s.type === 'teleporter').map((s) => s.room));
-  const near = new Map();
-  for (const l of level.links) { for (const [u, v] of [[l.a, l.b], [l.b, l.a]]) { if (!near.has(u)) near.set(u, []); near.get(u).push(v); } }
-  // rooms away from the nearest waystone (capped)
-  const teleDist = (from) => {
-    const seen = new Set([from]); let ring = [from];
-    for (let d = 0; d < 4; d++) {
-      if (ring.some((r) => hasTele.has(r))) return d;
-      const next = [];
-      for (const r of ring) for (const q of near.get(r) || []) if (!seen.has(q)) { seen.add(q); next.push(q); }
-      ring = next;
+  // --- enemies: the kit's platform budgets, over the combat rooms only (crosses, teleporter rooms,
+  //     reward rooms and secret pockets get none; the elite and the boss come from their markers)
+  if (roster.length) {
+    const combat = level.rooms.filter((r) => r.role === 'combat');
+    const sc = biome.script || {};
+    const placed = placeEnemies(level, combat, rng, {
+      roster, density: sc.density ?? 1, tier, extraTiers: sc.extraTiers ?? 0, // an elite room or a wandering elite, rarely both
+      eliteWander: level.rooms.some((r) => r.role === 'elite') ? 0 : (sc.eliteWander ?? 0),
+    });
+    for (const m of placed.mobs) {
+      spawns.push({ type: 'enemy', x: m.x, y: m.y, room: m.room, enemy: m.enemy, elite: m.elite, tier: m.tier, air: !!m.air, ceiling: !!m.ceiling });
+      enemyCount++;
     }
-    return 4;
-  };
-  for (const room of [...level.rooms].sort((p, q) => p.depth - q.depth)) {
-    if (hasTele.has(room.id) || room.secret || room.open && room.doors.length < 3) continue;
-    const junction = room.doors.filter((d) => !d.secret).length >= 3;
-    const deadEnd = ['treasure', 'vault', 'cursed', 'shop', 'elite'].includes(room.kind) && room.depth >= 4;
-    if (!junction && !deadEnd) continue;
-    if (teleDist(room.id) < (deadEnd ? 3 : 4)) continue;
-    const spot = findFloorSpot(level, room, rng, spawns);
-    if (spot) { spawns.push({ type: 'teleporter', x: (spot.x + 0.5) * T, y: (spot.y + 1) * T, room: room.id }); hasTele.add(room.id); }
+    for (const r of combat) r.enemies = placed.mobs.filter((m) => m.room === r.id).length;
+    level.enemyBudget = placed.budget; level.platforms = placed.platforms;
+  }
+
+  // --- teleporters: the script put a teleporter room within 2 rooms of every room; a cross that
+  //     became one keeps its shape and gets the statue on a clear stretch of floor
+  for (const room of level.rooms) {
+    if (room.role !== 'teleport') continue;
+    const spot = findFloorSpot(level, room, rng, spawns) || findFloorSpot(level, room, rng, spawns, true);
+    if (!spot) throw new Error(`no floor for a teleporter in ${room.base}`);
+    spawns.push({ type: 'teleporter', x: (spot.x + 0.5) * T, y: (spot.y + 1) * T, room: room.id });
   }
   // doors in indoor side links
   for (const l of level.links) {
@@ -614,28 +634,11 @@ function populate(biome, level, rng, ctx) {
   level.enemyCount = enemyCount;
 }
 
-// Other enemy classes a marked spot could host, read off the geometry: open headroom suits a
-// flyer, a broad flat floor suits a heavy or a swarm, a ceiling a few tiles up suits a spitter.
-function spotClasses(level, m) {
-  if (m.g !== 'e' && m.g !== 'a') return '';
-  const W = level.w, at = (x, y) => (x < 0 || y < 0 || x >= W || y >= level.h ? SOLID : level.tiles[y * W + x]);
-  const clear = (x, y) => at(x, y) === EMPTY && !(level.flags[y * W + x] & (F_LIQUID | F_SECRET));
-  let head = 0;
-  while (head < 12 && clear(m.x, m.y - 1 - head)) head++;
-  let out = '';
-  if (head >= 4 && clear(m.x - 1, m.y - 3) && clear(m.x + 1, m.y - 3)) out += 'f';
-  if (m.g === 'e') {
-    const flat = (dx) => clear(m.x + dx, m.y) && isSolidTile(at(m.x + dx, m.y + 1));
-    if (flat(-1) && flat(1)) { out += 'g'; if (flat(-2) && flat(2) && head >= 3) out += 'h'; }
-    if (head >= 4 && head <= 9 && isSolidTile(at(m.x, m.y - 1 - head))) out += 'i';
-  }
-  return out;
-}
-
 // A flat, clear stretch of floor away from other fixtures.
-export function findFloorSpot(level, room, rng, spawns = []) {
+export function findFloorSpot(level, room, rng, spawns = [], relaxed = false) {
   const cands = [];
-  for (let y = room.y + 2; y < room.y + room.h - 1; y++) for (let x = room.x + 3; x < room.x + room.w - 3; x++) {
+  const m = relaxed ? 1 : 3;
+  for (let y = room.y + 2; y < room.y + room.h - 1; y++) for (let x = room.x + m; x < room.x + room.w - m; x++) {
     if (!standableCell(level, x, y) || !standableCell(level, x - 1, y) || !standableCell(level, x + 1, y)) continue;
     const dn = level.tiles[(y + 1) * level.w + x];
     if (!isSolidTile(dn)) continue;
@@ -651,22 +654,26 @@ export function findFloorSpot(level, room, rng, spawns = []) {
 // ------------------------------------------------------------------ entry point
 export function generateLevel(biome, seed, ctx = {}) {
   let lastErr = 'no layout';
-  for (let attempt = 0; attempt < 400; attempt++) {
-    const rng = new RNG((seed + attempt * 7919) >>> 0);
-    let nodes;
-    try { nodes = buildGraph(biome, rng); } catch (e) { lastErr = e.message; continue; }
-    const rooms = tryLayout(biome, nodes, rng);
-    if (!rooms) { lastErr = 'layout failed'; continue; }
-    const level = compile(biome, nodes, rooms, rng, { seed });
-    populate(biome, level, rng, ctx);
+  // the kit regenerates a level with a new seed when no map can be made, up to 2 times; a few more
+  // here, because a game must always get its level
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const rng = new ParkMiller((seed + attempt * 7919) >>> 0);
+    const tree = buildTree(biome, rng);
+    const nodes = flattenTree(biome, tree);
+    const map = stitch(biome, nodes, rng);
+    if (!map) { lastErr = `no map after ${MAX_TRIES} tries`; continue; }
+    let level;
+    try {
+      level = compile(biome, nodes, map.rooms, rng, { seed });
+      populate(biome, level, rng, ctx);
+    } catch (e) { lastErr = e.message; continue; }
     if (!level.playerStart) { lastErr = 'no player start'; continue; }
-    if (level.exits.length < biome.exits.length && !biome.boss) {
-      // a gated exit may be dropped only if it was optional; otherwise retry
-      const need = biome.exits.filter((e) => !e.optional).length;
-      if (level.exits.length < need) { lastErr = 'missing exit'; continue; }
-    }
+    if (level.exits.length < biome.exits.length && !biome.boss && !biome.rest) { lastErr = 'missing exit'; continue; }
     applySigils(level, ctx.sigils || {});
     level.attempts = attempt + 1;
+    level.tries = map.tries;
+    level.maps = map.maps;
+    level.repeats = map.repeats;
     level.nodeCount = nodes.length;
     return level;
   }

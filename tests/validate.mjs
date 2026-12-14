@@ -1,7 +1,7 @@
 // Proves every room template (and a sample of whole generated levels) with the real movement
 // physics:  node tests/validate.mjs [--levels N] [--only id]
 import { ROOM_DEFS } from '../src/world/templates.js';
-import { parseTemplate, generateLevel, growVine, DOOR_SIZE } from '../src/world/levelgen.js';
+import { parseTemplate, applyBlocks, generateLevel, growVine, DOOR_SIZE } from '../src/world/levelgen.js';
 import { BIOMES } from '../src/world/biomes.js';
 import { buildReach, gridView } from '../src/world/reach.js';
 import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE } from '../src/world/tiles.js';
@@ -49,10 +49,23 @@ function doorNodes(t, d) {
 }
 const reached = (R, nodes) => nodes.some((n) => (n.hang ? R.canHangAt(n.x, n.y) : R.canStandAt(n.x, n.y)));
 
+// The kit's rule for random blocks: the room must work with every block off and with every block on.
 function checkTemplate(def) {
-  let t;
-  try { t = parseTemplate(def); } catch (e) { err(def.id, e.message); return; }
-  const id = def.id;
+  let base;
+  try { base = parseTemplate(def); } catch (e) { err(def.id, e.message); return; }
+  if (!base.blocks.length) return checkVariant(def, base, def.id);
+  const busy = new Set();
+  for (const m of base.markers) busy.add(m.y * base.w + m.x);
+  for (const b of base.blocks) for (const i of b.cells) {
+    if (busy.has(i)) err(def.id, `random block covers a marker at ${i % base.w},${(i / base.w) | 0}`);
+    const x = i % base.w, y = (i / base.w) | 0;
+    if (x === 0 || y === 0 || x === base.w - 1 || y === base.h - 1) err(def.id, `random block on the border at ${x},${y}`);
+  }
+  checkVariant(def, applyBlocks(base, () => false), def.id + '[blocks off]');
+  return checkVariant(def, applyBlocks(base, () => true), def.id + '[blocks on]');
+}
+
+function checkVariant(def, t, id) {
   // structural rules
   for (const d of t.doors) {
     if (d.dir === 'L' || d.dir === 'R') {
@@ -134,7 +147,23 @@ if (!only && nLevels > 0) {
       }
       const stuck = R.canReturn([{ x: sc.x, y: sc.y }]).filter((n) => !n.hang);
       if (stuck.length) err(tag, `player can get stuck at ${stuck.slice(0, 4).map((n) => `${n.x},${n.y}[${L.rooms[L.roomAt[n.y * L.w + n.x]]?.base}]`).join(' ')} (${stuck.length})`);
-      console.log(`  ${tag.padEnd(18)} ${L.rooms.length} rooms, ${L.enemyCount} enemies, ${R.nodes.size} nodes, ${Date.now() - t1}ms`);
+      // the kit's teleporter rule: every room within 2 rooms of a teleporter (not in boss levels or rest stops)
+      if (!biome.fixed) {
+        const near = new Map();
+        for (const l of L.links) for (const [u, v] of [[l.a, l.b], [l.b, l.a]]) { if (!near.has(u)) near.set(u, []); near.get(u).push(v); }
+        const dist = new Map();
+        let ring = [...new Set(L.spawns.filter((sp) => sp.type === 'teleporter').map((sp) => sp.room))];
+        ring.forEach((r) => dist.set(r, 0));
+        for (let d = 1; ring.length; d++) {
+          const next = [];
+          for (const r of ring) for (const q of near.get(r) || []) if (!dist.has(q)) { dist.set(q, d); next.push(q); }
+          ring = next;
+        }
+        for (const room of L.rooms) if (!room.secret && !(dist.get(room.id) <= 2)) err(tag, `room ${room.id} (${room.base}, ${room.role}) is ${dist.get(room.id) ?? 'unreachable'} rooms from a teleporter`);
+      }
+      const roles = {};
+      for (const room of L.rooms) roles[room.role] = (roles[room.role] || 0) + 1;
+      console.log(`  ${tag.padEnd(18)} ${L.rooms.length} rooms (${Object.entries(roles).map(([k, v]) => k + ' ' + v).join(', ')}), ${L.enemyCount} enemies, max repeat ${L.repeats ?? '-'}, ${L.tries ?? '-'} tries, ${Date.now() - t1}ms`);
     }
   }
 }
