@@ -74,6 +74,8 @@ async function boot() {
   game.hud = hud;
   const unlock = () => audio.unlock();
   window.addEventListener('keydown', unlock); window.addEventListener('pointerdown', unlock);
+  // inside a frame the keyboard only arrives once the frame has focus
+  window.addEventListener('pointerdown', () => { try { window.focus(); } catch (e) { /* fine */ } });
   const coarse = (globalThis.matchMedia && matchMedia('(pointer: coarse)').matches) || 'ontouchstart' in window;
   if (coarse) buildTouch(document.getElementById('touch'), input, () => game.state !== 'play' && game.state !== 'dying');
 

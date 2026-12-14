@@ -359,7 +359,7 @@ export class Hud {
     }
     this.rect(VIEW_W / 2 - 110, 128, 220, 0.8, GOLD, 0.7);
     this.text('A drowned citadel. A bell that will not stop. Die, and it all moves.', VIEW_W / 2, 143, 7.5, '#c8d2e0', 'center');
-    this.text(g.input.lastDevice === 'touch' ? 'Tap to rise' : `Press  ${promptFor(g.input, 'confirm')}  to rise`, VIEW_W / 2, 196, 10, '#ffffff', 'center', 'ui', 0.55 + Math.sin(t * 3) * 0.45);
+    this.text(g.input.lastDevice === 'touch' ? 'Tap to rise' : g.input.lastDevice === 'pad' ? `Press  ${promptFor(g.input, 'confirm')}  to rise` : 'Press  SPACE  or click to rise', VIEW_W / 2, 196, 10, '#ffffff', 'center', 'ui', 0.55 + Math.sin(t * 3) * 0.45);
     const st = g.meta.stats;
     if (st.runs > 0) this.text(`Lives spent ${st.runs}   ·   Bells silenced ${st.wins}   ·   Resonance banked ${g.meta.resonance}   ·   Sigils ${(g.meta.sigils.rootcall ? 1 : 0) + (g.meta.sigils.breaker ? 1 : 0)}/2`, VIEW_W / 2, 214, 6.5, DIM, 'center');
     const rows = g.input.lastDevice === 'pad'
