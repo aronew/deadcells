@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""prep.py: turn the Sexton's sheets from GPT Sol into game frames.
+"""prep.py: turn the hero's sheets from GPT Sol into game frames.
     python3 -I tools/hero/prep.py              every sheet that is in assets/hero/sol/
     python3 -I tools/hero/prep.py hero_run     only that one (the game data still lists every sheet that is ready)
 It reads assets/hero/motion.json (written by tools/hero/build-book.mjs) for the grid and timing of each sheet, and
@@ -163,16 +163,60 @@ def grip(cell, centre):
     return [round((float(at[0]) - centre) / SHRINK, 2), round((float(at[1]) - GROUND) / SHRINK, 2), round(ang, 3)]
 
 
-def scarf_red(c):
+def scarf_mask(c):
+    """His scarf is saffron; so are his sash and (nearly) the ring in his hair."""
     r, g, b = c[..., 0], c[..., 1], c[..., 2]
-    return (r > 150) & (g < r * 0.62) & (b < r * 0.5)
+    return (r > 170) & (g > 0.45 * r) & (g < 0.88 * r) & (b < 0.45 * r)
+
+
+def skin_mask(c):
+    r, g, b = c[..., 0], c[..., 1], c[..., 2]
+    return (r > 100) & (r < 225) & (g > 0.45 * r) & (g < 0.8 * r) & (b > 0.25 * r) & (b < 0.62 * r)
+
+
+def blobs(m, step=4):
+    """Connected patches of a mask, found on a coarse grid: a list of (ys, xs) in full-size pixels."""
+    h, w = m.shape
+    small = m[:h - h % step, :w - w % step].reshape(h // step, step, w // step, step).any((1, 3))
+    seen = np.zeros_like(small)
+    out = []
+    for y0, x0 in zip(*np.where(small)):
+        if seen[y0, x0]:
+            continue
+        stack, cells = [(y0, x0)], []
+        seen[y0, x0] = True
+        while stack:
+            y, x = stack.pop(); cells.append((y, x))
+            for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+                v, u = y + dy, x + dx
+                if 0 <= v < small.shape[0] and 0 <= u < small.shape[1] and small[v, u] and not seen[v, u]:
+                    seen[v, u] = True; stack.append((v, u))
+        keep = np.zeros_like(small); cy, cx = zip(*cells); keep[list(cy), list(cx)] = True
+        full = np.repeat(np.repeat(keep, step, 0), step, 1)
+        full = np.pad(full, ((0, h - full.shape[0]), (0, w - full.shape[1])))
+        ys, xs = np.where(full & m)
+        out.append((ys, xs))
+    return out
 
 
 def neck(cell, centre):
-    """The scarf wrap: its middle, a little toward his back, is where the game ties the tails on."""
-    ys, xs = np.where(scarf_red(cell[..., :3].astype(np.float32)) & (cell[..., 3] > 128))
-    if len(xs) < 30:
+    """The scarf wrap, where the game ties the tails on: the saffron patch that touches his face and neck, not the
+    sash at his belt or the ring in his hair. Its middle, a little toward his back."""
+    rgb = cell[..., :3].astype(np.float32); solid = cell[..., 3] > 128
+    parts = [p for p in blobs(scarf_mask(rgb) & solid) if len(p[0]) >= 60]
+    if not parts:
         return None
+    skin = skin_mask(rgb) & solid
+    near = np.zeros_like(skin)
+    for dy in range(-10, 11, 2):
+        for dx in range(-10, 11, 2):
+            near |= np.roll(np.roll(skin, dy, 0), dx, 1)
+    touch = [int(near[ys, xs].sum()) for ys, xs in parts]
+    if max(touch) >= 20:
+        ys, xs = parts[int(np.argmax(touch))]
+    else:
+        # his face is turned away (the ladder): the highest big patch
+        ys, xs = min(parts, key=lambda p: p[0].mean() - len(p[0]) * 0.002)
     x = float(np.percentile(xs, 30))
     return [round((x - centre) / SHRINK, 2), round((float(ys.mean()) - GROUND) / SHRINK, 2)]
 
@@ -206,26 +250,35 @@ def sheet_frames(sheet, k):
 
 
 def write_game_data(done):
-    """src/gen/hero.js: every animation whose frames exist."""
+    """src/gen/hero.js: every animation whose frames exist. Frames left from a figure with another palette (an earlier
+    hero) are dropped the first time a sheet of the new one comes in, so the game never mixes two figures: until
+    the rest of his sheets arrive it draws those animations with the stand-in figure in his colours."""
+    keep = ROOT / 'assets/hero/frames.json'
+    old = json.loads(keep.read_text()) if keep.exists() else {}
+    same = old.get('_palette') == MOTION['palette']
+    if not done and not same:
+        print('no sheets of this figure yet: the game data is left as it was'); return
     anims = {}
     for sheet in MOTION['sheets']:
         for an in sheet['anims']:
             data = done.get(an['name'])
+            strip = OUT / (an['name'] + '.webp')
+            if data is None and same and strip.exists():
+                data = old.get(an['name'])
             if data is None:
-                f = OUT / (an['name'] + '.webp')
-                old = ROOT / 'assets/hero/frames.json'
-                if f.exists() and old.exists():
-                    data = json.loads(old.read_text()).get(an['name'])
-                if data is None:
-                    continue
+                if not same:
+                    strip.unlink(missing_ok=True); (PREVIEW / (an['name'] + '.gif')).unlink(missing_ok=True)
+                continue
             anims[an['name']] = data
-    (ROOT / 'assets/hero/frames.json').write_text(json.dumps(anims, indent=1) + '\n')
+    keep.write_text(json.dumps({'_palette': MOTION['palette'], **anims}, indent=1) + '\n')
     js = ('// Generated by tools/hero/prep.py - do not edit.\n'
-          '// The Sexton\'s drawn animations: frames are 64 px, (ax, ay) is the point between his feet, neck is where\n'
+          '// The hero\'s drawn animations: frames are 64 px, (ax, ay) is the point between his feet, neck is where\n'
           '// the scarf tails are tied on and grip where a weapon goes (x, y, angle), both relative to (ax, ay).\n'
-          'export const HERO = ' + json.dumps(anims, separators=(',', ':')) + ';\n')
+          '// HERO_LOOK: his colours, for the stand-in figure and the scarf tails.\n'
+          'export const HERO = ' + json.dumps(anims, separators=(',', ':')) + ';\n'
+          'export const HERO_LOOK = ' + json.dumps(MOTION['look'], separators=(',', ':')) + ';\n')
     (ROOT / 'src/gen/hero.js').write_text(js)
-    print(f'src/gen/hero.js: {len(anims)} animations')
+    print(f'src/gen/hero.js: {len(anims)} animations' + ('' if same else ' (the earlier figure\'s frames were dropped)'))
 
 
 def main(only):

@@ -51,7 +51,7 @@ export class Player {
     this.atk = null; this.combo = 0; this.comboT = 0; this.comboHits = 0;
     this.afterRoll = 0; this.riposte = 0; this.critNext = 0; this.rage = 0; this.haste = 0;
     this.runPhase = 0; this.animT = 0; this.landT = 0; this.castT = 0; this.castKind = '';
-    this.jumpT = 9; this.djT = 9; this.plungeT = 9; this.landK = 0;   // clocks for the drawn animations
+    this.jumpT = 9; this.turnT = 9; this.brakeT = 9; this.djT = 9; this.plungeT = 9; this.landK = 0;   // clocks for the drawn animations
     this.parryFlash = 0; this.blockFlash = 0; this.mercyT = 0; this.unhit = 0;
     this.pose = null; this.prevPose = null; this.blendT = 0; this.lastAnim = '';
     this.ledge = null; this.secondWindUsed = false; this.perfectDodged = false;
@@ -106,7 +106,7 @@ export class Player {
   // ------------------------------------------------------------ per tick
   update(dt) {
     const g = this.g, inp = g.input, L = g.level;
-    this.animT += dt; this.stateT += dt; this.jumpT += dt; this.djT += dt; this.plungeT += dt;
+    this.animT += dt; this.stateT += dt; this.jumpT += dt; this.djT += dt; this.plungeT += dt; this.turnT += dt; this.brakeT += dt;
     for (const k of ['rollCd', 'invuln', 'hurtT', 'afterRoll', 'riposte', 'critNext', 'rage', 'haste', 'landT', 'castT', 'parryFlash', 'blockFlash', 'mercyT', 'dropT', 'barrierCd', 'comboT']) if (this[k] > 0) this[k] -= dt;
     if (this.barrierT > 0) { this.barrierT -= dt; if (this.barrierT <= 0) this.barrier = 0; }
     if (this.dead) { this.deadT += dt; if (this.onGround && this.vy >= 0) this.downT += dt; stepGravity(this, dt); this.vx = approach(this.vx, 0, 600 * dt); moveBody(L, this, dt, L.blockers); return; }
@@ -162,8 +162,12 @@ export class Player {
     if (this.state === 'heal') speed *= 0.4;
     if (this.state === 'guard') speed *= 0.3;
     if (this.st.root > 0) speed = 0;
-    // facing: free to turn unless mid-swing
-    if (dir !== 0 && !(this.state === 'attack' && a && a.t > 0.03 && a.t < a.move.hit[1])) this.facing = dir;
+    // facing: free to turn unless mid-swing. Reversing at speed is a skid; letting go at speed is a brake (drawn only)
+    const fast = this.onGround && this.state === 'normal' && Math.abs(this.vx) > MOVE.runSpeed * 0.6;
+    if (dir !== 0 && !(this.state === 'attack' && a && a.t > 0.03 && a.t < a.move.hit[1])) {
+      if (fast && dir !== this.facing && Math.sign(this.vx) !== dir) this.turnT = 0;
+      this.facing = dir;
+    } else if (dir === 0 && fast) this.brakeT = 0;
 
     stepRun(this, dir, dt, speed);
     // ---- jump

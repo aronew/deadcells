@@ -134,12 +134,17 @@ keeps its drawn fallback, so the game still runs if an image is missing.
 
 ## The hero
 
-`docs/hero-book.html` is the Sexton's motion book: 18 prompt cards for GPT Sol (a key-pose sheet, then 17 animation
-sheets, 140 drawings), each with a copy button, the images to attach (`assets/hero/reference.png`, and
-`assets/hero/turnaround.png` for the sabre cards), a checklist and ready-made follow-ups for when a sheet falls
-short. Every animation is timed to the game at 60 ticks a second. The cards are data in `tools/hero/motion.mjs`;
-`node tools/hero/build-book.mjs` rebuilds the page and `assets/hero/motion.json`.
+`docs/hero-book.html` is the hero's motion book, drawn for the saffron-and-charcoal design: 19 prompt cards for
+GPT Sol (a key-pose sheet, then 18 animation sheets, 156 drawings), each with a copy button, the images to attach
+(`assets/hero/reference.png`, and `assets/hero/turnaround.png` for the sabre cards), a checklist and ready-made
+follow-ups for when a sheet falls short. Every animation is timed to the game at 60 ticks a second. The cards are
+data in `tools/hero/motion.mjs`; `node tools/hero/build-book.mjs` rebuilds the page and `assets/hero/motion.json`.
 
+- He runs low with his arms swept back, and every attack card carries an attack standard: a deep wind-up twisted
+  away from the target, a contact drawing that is his longest, lowest pose with his whole body behind the weapon,
+  and a follow-through that over-rotates. The sabre cuts get six drawings each; the finisher is a leaping cleave.
+- A turn-and-stop card (H4) gives him a skid when he reverses at full speed and a brake when he lets go; the game
+  plays them over the slide its physics already does.
 - The sheets draw only the scarf's wrap: the game draws its two tails, so they follow his real movement.
 - The sabre sheets draw his own sword. Every other weapon sheet puts a flat cyan bar in his fist instead; the importer
   records where it is and which way it points and removes it, and the game draws the maul, the pike, the bow or the
@@ -147,15 +152,12 @@ short. Every animation is timed to the game at 60 ticks a second. The cards are 
 - Drop a finished sheet in `assets/hero/sol/` under the name on its card and run `python3 -I tools/hero/prep.py`. It
   squares the grid, removes a flat background, scales him to the idle sheet, sets his soles on the ground line,
   shrinks each cell 8 times, snaps it to his palette, and writes `assets/art/hero/<animation>.webp` and
-  `src/gen/hero.js`. Previews go to `assets/hero/preview/`.
-- `src/render/hero.js` plays a drawn animation wherever one exists and falls back to the rig figure for the rest, so
-  sheets can arrive in any order.
-
-A first full set is already in the game: every card was run once through the image model with the book's exact
-prompt and attachments, and all 18 sheets were imported (30 animations in `assets/art/hero/`). Swap in any sheet you
-redraw with Sol under the same file name and run the importer again. Only the sheets you name are re-imported, e.g.
-`python3 -I tools/hero/prep.py hero_cuts hero_finisher`. The death plays by physics: the first three drawings while he
-is thrown, the last two once he lands.
+  `src/gen/hero.js` (with his colours, `HERO_LOOK`, which the stand-in figure and the scarf tails use). Previews go to
+  `assets/hero/preview/`. Only the sheets you name are re-imported, e.g. `python3 -I tools/hero/prep.py hero_cuts`.
+- `src/render/hero.js` plays a drawn animation wherever one exists and falls back to the stand-in figure for the
+  rest, so sheets can arrive in any order. The game still shows the earlier figure's drawings; the first sheet of the
+  new hero that is imported drops them (the palette in `motion.json` tells the two apart), so two figures are never
+  mixed. The death plays by physics: the first three drawings while he is thrown, the last two once he lands.
 
 ## Layout
 

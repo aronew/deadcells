@@ -1,4 +1,4 @@
-// The Sexton drawn from his animation sheets (docs/hero-book.html -> tools/hero/prep.py -> src/gen/hero.js).
+// The hero drawn from his animation sheets (docs/hero-book.html -> tools/hero/prep.py -> src/gen/hero.js).
 // Each state of the player picks an animation and a frame; an animation whose frames are not there yet falls back
 // to the stand-in figure in rig.js, so sheets can arrive one at a time. The game still draws what the sheets leave
 // out: the scarf's tails, the weapon at the grip marker, the hit flash.
@@ -75,7 +75,9 @@ export function heroAnim(p) {
     else { name = 'fall'; tick = p.animT * 60; }
   }
   else if (p.plungeT < 0.3 && Math.abs(p.vx) < 24) { name = 'plungeLand'; tick = p.plungeT * 60; }
+  else if (ready('turn') && p.turnT * 60 < total(HERO.turn)) { name = 'turn'; tick = p.turnT * 60; }
   else if (Math.abs(p.vx) > 24) { name = 'run'; if (HERO.run) i = Math.floor((((p.runPhase % TAU) + TAU) % TAU) / TAU * HERO.run.n) % HERO.run.n; }
+  else if (ready('brake') && p.brakeT * 60 < total(HERO.brake)) { name = 'brake'; tick = p.brakeT * 60; }
   else if (p.landT > 0 && p.landK > 0) { name = 'land'; tick = (1 - p.landT / p.landK) * (HERO.land ? total(HERO.land) : 1); }
   else { name = 'idle'; tick = p.animT * 60; }
   if (!ready(name)) return null;

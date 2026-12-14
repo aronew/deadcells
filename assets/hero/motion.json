@@ -5,29 +5,42 @@
  "shrink": 8,
  "palette": {
   "outline": "#07090D",
-  "hat": "#2A3448",
-  "hatLight": "#3E4C66",
-  "band": "#6FF0E0",
-  "shadow": "#0E1218",
-  "eye": "#D8FFFA",
-  "skin": "#E0CDB0",
-  "skinShade": "#B39E82",
-  "coat": "#3C4C66",
-  "coatLight": "#56698A",
-  "coatDeep": "#26324A",
-  "tunic": "#506280",
-  "tunicShade": "#3A4A66",
-  "scarf": "#FF4F2E",
-  "scarfLight": "#FF8A5A",
-  "scarfShade": "#B8321C",
-  "leather": "#2E2620",
-  "leatherLight": "#4A3C32",
-  "brass": "#D8B45A",
-  "brassShade": "#9A7A34",
-  "steel": "#C9D6E2",
-  "steelShade": "#8A9AAC",
-  "grip": "#6A5030",
+  "hairLight": "#EEE6E2",
+  "hair": "#B6AAB2",
+  "hairShade": "#7F727B",
+  "gold": "#E9B93C",
+  "goldShade": "#A8781E",
+  "skin": "#A9673C",
+  "skinShade": "#6A4233",
+  "saffron": "#E79704",
+  "saffronLight": "#F4BE45",
+  "saffronShade": "#A35F00",
+  "tunic": "#2C2C2F",
+  "tunicLight": "#46444B",
+  "tunicDeep": "#19181B",
+  "steel": "#C9CDD4",
+  "steelLight": "#EEF0F3",
+  "steelShade": "#7E838C",
+  "guard": "#9A9EA6",
+  "guardShade": "#63666E",
+  "black": "#161516",
+  "blackLight": "#2E2C30",
+  "trousers": "#56505B",
+  "trousersLight": "#6E6873",
+  "trousersShade": "#3A373E",
+  "blade": "#C9D6E2",
+  "bladeShade": "#8A9AAC",
   "flask": "#58D6C9"
+ },
+ "look": {
+  "cloth": "#2c2c2f",
+  "dark": "#19181b",
+  "skin": "#a9673c",
+  "trim": "#e79704",
+  "hat": "bare",
+  "hatColor": "#b6aab2",
+  "eye": "#eee6e2",
+  "scarf": "#e79704"
  },
  "marker": "#00FFFF",
  "sheets": [
@@ -110,6 +123,51 @@
   },
   {
    "id": "H4",
+   "file": "hero_turn",
+   "cols": 4,
+   "rows": 2,
+   "centre": 256,
+   "grip": false,
+   "grounded": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ],
+   "lift": {},
+   "anims": [
+    {
+     "name": "turn",
+     "loop": false,
+     "ticks": [
+      2,
+      2,
+      3,
+      3
+     ],
+     "first": 0,
+     "count": 4
+    },
+    {
+     "name": "brake",
+     "loop": false,
+     "ticks": [
+      3,
+      3,
+      4,
+      6
+     ],
+     "first": 4,
+     "count": 4
+    }
+   ]
+  },
+  {
+   "id": "H5",
    "file": "hero_air",
    "cols": 4,
    "rows": 3,
@@ -169,7 +227,7 @@
    ]
   },
   {
-   "id": "H5",
+   "id": "H6",
    "file": "hero_roll",
    "cols": 4,
    "rows": 2,
@@ -206,7 +264,7 @@
    ]
   },
   {
-   "id": "H6",
+   "id": "H7",
    "file": "hero_double",
    "cols": 4,
    "rows": 2,
@@ -234,7 +292,7 @@
    ]
   },
   {
-   "id": "H7",
+   "id": "H8",
    "file": "hero_ledge",
    "cols": 4,
    "rows": 2,
@@ -272,10 +330,10 @@
    ]
   },
   {
-   "id": "H8",
+   "id": "H9",
    "file": "hero_cuts",
    "cols": 4,
-   "rows": 2,
+   "rows": 3,
    "centre": 192,
    "grip": false,
    "grounded": [
@@ -286,7 +344,11 @@
     5,
     6,
     7,
-    8
+    8,
+    9,
+    10,
+    11,
+    12
    ],
    "lift": {},
    "anims": [
@@ -294,32 +356,36 @@
      "name": "cut1",
      "loop": false,
      "ticks": [
+      2,
+      2,
       3,
       3,
-      5,
-      7
+      4,
+      4
      ],
-     "contact": 2,
+     "contact": 3,
      "first": 0,
-     "count": 4
+     "count": 6
     },
     {
      "name": "cut2",
      "loop": false,
      "ticks": [
+      2,
+      2,
       3,
       3,
-      5,
-      7
+      4,
+      4
      ],
-     "contact": 2,
-     "first": 4,
-     "count": 4
+     "contact": 3,
+     "first": 6,
+     "count": 6
     }
    ]
   },
   {
-   "id": "H9",
+   "id": "H10",
    "file": "hero_finisher",
    "cols": 4,
    "rows": 2,
@@ -328,14 +394,15 @@
    "grounded": [
     1,
     2,
-    3,
     4,
     5,
     6,
     7,
     8
    ],
-   "lift": {},
+   "lift": {
+    "3": 48
+   },
    "anims": [
     {
      "name": "finisher",
@@ -357,10 +424,10 @@
    ]
   },
   {
-   "id": "H10",
+   "id": "H11",
    "file": "hero_aircuts",
    "cols": 4,
-   "rows": 2,
+   "rows": 3,
    "centre": 192,
    "grip": false,
    "grounded": [],
@@ -370,32 +437,36 @@
      "name": "aircut1",
      "loop": false,
      "ticks": [
+      2,
+      2,
       3,
       3,
-      5,
-      7
+      4,
+      4
      ],
-     "contact": 2,
+     "contact": 3,
      "first": 0,
-     "count": 4
+     "count": 6
     },
     {
      "name": "aircut2",
      "loop": false,
      "ticks": [
+      2,
+      2,
       3,
       3,
-      5,
-      7
+      4,
+      4
      ],
-     "contact": 2,
-     "first": 4,
-     "count": 4
+     "contact": 3,
+     "first": 6,
+     "count": 6
     }
    ]
   },
   {
-   "id": "H11",
+   "id": "H12",
    "file": "hero_plunge",
    "cols": 4,
    "rows": 2,
@@ -444,7 +515,7 @@
    ]
   },
   {
-   "id": "H12",
+   "id": "H13",
    "file": "hero_swings",
    "cols": 4,
    "rows": 2,
@@ -491,7 +562,7 @@
    ]
   },
   {
-   "id": "H13",
+   "id": "H14",
    "file": "hero_heavy",
    "cols": 4,
    "rows": 2,
@@ -522,14 +593,14 @@
       7,
       3
      ],
-     "contact": 4,
+     "contact": 5,
      "first": 0,
      "count": 8
     }
    ]
   },
   {
-   "id": "H14",
+   "id": "H15",
    "file": "hero_thrust",
    "cols": 4,
    "rows": 2,
@@ -576,7 +647,7 @@
    ]
   },
   {
-   "id": "H15",
+   "id": "H16",
    "file": "hero_shoot",
    "cols": 4,
    "rows": 2,
@@ -623,7 +694,7 @@
    ]
   },
   {
-   "id": "H16",
+   "id": "H17",
    "file": "hero_guard",
    "cols": 4,
    "rows": 2,
@@ -670,7 +741,7 @@
    ]
   },
   {
-   "id": "H17",
+   "id": "H18",
    "file": "hero_drink",
    "cols": 4,
    "rows": 2,
@@ -707,7 +778,7 @@
    ]
   },
   {
-   "id": "H18",
+   "id": "H19",
    "file": "hero_hurt",
    "cols": 4,
    "rows": 2,

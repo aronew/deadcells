@@ -2,6 +2,7 @@
 // with two-bone IK, so animation is continuous at any frame rate and needs no sprite sheets.
 // All coordinates are figure space: origin at the feet, +x = facing direction, -y = up.
 import { TAU, clamp, lerp, easeOut, easeOut3, easeIn, smooth, mixHex, shade } from '../core/util.js';
+import { HERO_LOOK } from '../gen/hero.js';
 
 // ---------------------------------------------------------------- helpers
 function ik(rx, ry, tx, ty, a, b, bend) {
@@ -43,7 +44,8 @@ function seg(ctx, pts, w, color, outline) {
 const BASE_BODY = { thigh: 8, shin: 8, torso: 11, upper: 6, fore: 6.5, headR: 4, limbW: 3, torsoW: 7, neck: 1.5 };
 
 export const LOOKS = {
-  sexton: { body: BASE_BODY, cloth: '#506280', dark: '#2e3a4e', skin: '#e0cdb0', trim: '#6ff0e0', hat: 'brim', hatColor: '#2a3448', eye: '#d8fffa', coat: '#3c4c66', coatLen: 11, scarf: '#ff4f2e', outline: '#07090d', lantern: '#6ff0e0' },
+  // the hero: his colours come with his drawn sheets (tools/hero/motion.mjs LOOK, written by tools/hero/prep.py)
+  sexton: { body: BASE_BODY, outline: '#07090d', ...HERO_LOOK },
   husk: { body: { ...BASE_BODY, upper: 7.5, fore: 8, torso: 10, headR: 4.2 }, cloth: '#5d6b62', dark: '#3a443e', skin: '#8fa398', trim: '#3a443e', hat: 'bare', eye: '#e8ffd0', outline: '#090c0a', hunch: 0.32, rags: true },
   lunger: { body: { ...BASE_BODY, thigh: 9, shin: 9, torso: 9.5, limbW: 2.6 }, cloth: '#6b2f35', dark: '#40191e', skin: '#c7a48f', trim: '#ff6a5a', hat: 'spike', hatColor: '#8a8f99', eye: '#ffb0a0', outline: '#0c0606', hunch: 0.25 },
   archer: { body: { ...BASE_BODY, limbW: 2.7 }, cloth: '#4d4468', dark: '#2e2842', skin: '#bfae9a', trim: '#c9a0ff', hat: 'hood', hatColor: '#3a3352', eye: '#e6d0ff', outline: '#08060d', coat: '#3a3352', coatLen: 8 },
