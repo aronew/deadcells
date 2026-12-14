@@ -201,6 +201,11 @@ data in `tools/hero/motion.mjs`; `node tools/hero/build-book.mjs` rebuilds the p
   to his palette, the scarf knot is where the game ties on the tails, the marker's grip and direction are where it
   draws the weapon (read off the clean sheets, so no cyan is left), and the roll and somersault use the pack's
   in-between versions. All 32 animations come from it, the skid and the brake included.
+- The frames in the game now come from the **pixel-art revision** of the pack: thin coloured edges instead of a heavy
+  outline, silver hair, charcoal clothes and a saffron scarf the sheets draw whole (so the game adds no tails). That
+  pack carries no scarf knots, weapon markers or in-betweens, so the importer reads the weapon grip off each cyan bar
+  (the end in his glove is the grip), paints the bar out from the colours round it, takes the roll and the
+  somersault from the pack's own clips, and keeps the thin sabre blade alive when it shrinks the cut sheets.
 - `src/render/hero.js` plays a drawn animation wherever one exists and falls back to the stand-in figure for the
   rest. The death plays by physics: the first three drawings while he is thrown, the last two once he lands.
 
