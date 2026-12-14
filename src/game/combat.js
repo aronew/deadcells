@@ -1,0 +1,224 @@
+// Damage rules shared by everything that can hit or be hit.
+import { clamp, rnd } from '../core/util.js';
+import { T, isSolidTile } from '../world/tiles.js';
+import { RARITY, hasAffix, levelMult } from './items.js';
+
+export const newStatus = () => ({ bleed: 0, bleedT: 0, bleedDps: 0, burn: 0, burnDps: 0, poison: 0, poisonDps: 0, frost: 0, frostT: 0, frozen: 0, thaw: 0, root: 0 });
+
+export function applyStatus(e, status, scale = 1) {
+  const st = e.st;
+  if (!status) return;
+  if (status.bleed) { st.bleed = Math.min(5, st.bleed + status.bleed); st.bleedT = 4; st.bleedDps = Math.max(st.bleedDps, 3.2 * scale); }
+  if (status.burn) { st.burn = Math.max(st.burn, 3); st.burnDps = Math.max(st.burnDps, 7 * scale); }
+  if (status.poison) { st.poison = Math.max(st.poison, 3.5); st.poisonDps = Math.max(st.poisonDps, status.poison); }
+  if (status.frost && st.thaw <= 0 && !(e.def && e.def.boss && st.frozen <= 0 && status.frost < 2 && st.frost >= 1 && false)) {
+    st.frost += status.frost; st.frostT = 3.5;
+    if (st.frost >= 2) { st.frozen = e.def && e.def.boss ? 0.9 : 1.9; st.frost = 0; st.thaw = 4; }
+  }
+  if (status.freeze && st.thaw <= 0) { st.frozen = e.def && e.def.boss ? 1.0 : status.freeze; st.frost = 0; st.thaw = 4.5; }
+  if (status.root) st.root = Math.max(st.root, status.root);
+  if (status.stun && e.stunFor) e.stunFor(status.stun);
+}
+
+// Ticks damage over time; returns the damage to apply this step.
+export function tickStatus(e, dt, g) {
+  const st = e.st;
+  let dmg = 0;
+  if (st.bleed > 0) { dmg += st.bleed * st.bleedDps * dt * (g.player.perks.has('bloodletter') && e !== g.player ? 1.6 : 1); st.bleedT -= dt; if (st.bleedT <= 0) { st.bleed = 0; st.bleedDps = 0; } }
+  if (st.burn > 0) { dmg += st.burnDps * dt; st.burn -= dt; if (st.burn <= 0) st.burnDps = 0; }
+  if (st.poison > 0) { dmg += st.poisonDps * dt; st.poison -= dt; if (st.poison <= 0) st.poisonDps = 0; }
+  if (st.frostT > 0) { st.frostT -= dt; if (st.frostT <= 0) st.frost = 0; }
+  if (st.frozen > 0) st.frozen -= dt;
+  if (st.thaw > 0) st.thaw -= dt;
+  if (st.root > 0) st.root -= dt;
+  return dmg;
+}
+
+export const BLOOD = { default: '#9de8d8' };
+
+// A player-owned hit landing on an enemy. Returns {blocked, dmg, killed, crit}.
+export function hitEnemy(g, e, h) {
+  if (e.dead || e.invuln > 0) return { blocked: false, dmg: 0 };
+  const p = g.player, fx = g.fx;
+  const item = h.item || null;
+  const dir = h.dir || Math.sign(e.x - p.x) || 1;
+  const cx = h.x ?? e.x, cy = h.y ?? (e.y - e.h * 0.55);
+  // ---- shields
+  if (e.blocks && e.blocks(h, dir) && !h.ignoreShield) {
+    if (h.breach) { e.guard = 0; e.stunFor(1.8); fx.text(e.x, e.y - e.h - 8, 'GUARD BROKEN', { color: '#ffd76a', size: 8 }); g.audio.play('break'); }
+    else {
+      e.guard += (h.poise || 20) * 1.1; e.guardFlash = 0.2;
+      fx.sparks(cx - dir * 6, cy, Math.PI * (dir > 0 ? 1 : 0), 7, '#dfe8f4'); fx.stop(0.03);
+      g.audio.play('clang');
+      e.vx += dir * 30;
+      if (e.guard >= e.def.guard) { e.guard = 0; e.stunFor(1.6); fx.text(e.x, e.y - e.h - 8, 'GUARD BROKEN', { color: '#ffd76a', size: 8 }); g.audio.play('break'); }
+      else fx.text(e.x, e.y - e.h - 4, 'blocked', { color: '#9aa6b8', size: 7 });
+      if (!e.aggro) e.notice();
+      return { blocked: true, dmg: 0 };
+    }
+  }
+  // ---- numbers
+  let dmg = h.dmg;
+  let crit = !!h.crit;
+  if (p.critNext > 0 && h.src !== 'dot') { crit = true; if (h.src === 'melee') p.critNext = 0; }
+  if (item) {
+    if (hasAffix(item, 'brutal')) dmg *= 1.2;
+    if (hasAffix(item, 'vsBleed') && e.st.bleed > 0) dmg *= 1.4;
+    if (hasAffix(item, 'vsBurn') && e.st.burn > 0) dmg *= 1.4;
+    if (hasAffix(item, 'vsFrost') && (e.st.frost > 0 || e.st.frozen > 0)) dmg *= 1.4;
+  }
+  if (h.src !== 'dot') {
+    if (p.perks.has('opening') && e.hp >= e.maxHp) dmg *= 1.6;
+    if (p.perks.has('kindling') && e.st.burn > 0) dmg *= 1.25;
+    if (p.perks.has('glassbell')) dmg *= 1.3;
+    if (p.perks.has('momentum') && h.src === 'melee') dmg *= 1 + Math.min(0.3, p.comboHits * 0.06);
+    if (p.rage > 0) dmg *= 1.25;
+  }
+  if (crit) dmg *= hasAffix(item, 'keen') ? 2.35 : 2;
+  if (e.st.frozen > 0 && h.src === 'melee') { e.st.frozen = 0; }           // a blow shatters the ice
+  dmg = Math.max(1, Math.round(dmg));
+  e.hp -= dmg;
+  e.flash = h.src === 'dot' ? Math.max(e.flash, 0.3) : 1; e.lastHit = g.time;
+  if (!e.aggro) e.notice(true);
+  // ---- statuses
+  const scale = levelMult(item ? item.level : Math.max(1, g.run.tier)) * p.statMult(item ? item.def.stats : ['cunning']);
+  if (h.status) applyStatus(e, h.status, scale);
+  if (item && h.src !== 'dot') {
+    if (hasAffix(item, 'addBleed')) applyStatus(e, { bleed: 1 }, scale);
+    if (hasAffix(item, 'addBurn')) applyStatus(e, { burn: 1 }, scale);
+    if (hasAffix(item, 'addFrost')) applyStatus(e, { frost: 1 }, scale);
+  }
+  // ---- stagger and knockback
+  if (h.src !== 'dot') {
+    e.poise += h.poise ?? 20;
+    const kb = (h.kb ?? 120) * (e.def.kbResist ?? 1) * (crit ? 1.3 : 1);
+    if (!e.def.rooted) { e.vx += dir * kb; if (h.lift && e.onGround) e.vy = -h.lift; }
+    if (e.poise >= e.def.poise) { e.poise = 0; e.stagger(e.def.superArmor ? 1.8 : 0.28, !!e.def.superArmor); }
+  }
+  // ---- feel
+  if (h.src !== 'dot') {
+    fx.blood(cx, cy, dir > 0 ? -0.5 : Math.PI + 0.5, crit ? 12 : 6, e.def.blood || BLOOD.default);
+    fx.sparks(cx, cy, dir > 0 ? 0 : Math.PI, crit ? 10 : 4, crit ? '#ffe066' : '#ffffff');
+    fx.light(cx, cy, { r: crit ? 70 : 40, color: crit ? '#ffe066' : '#ffffff', life: 0.1 });
+    if (!h.noStop) fx.stop(crit ? 0.075 : h.big ? 0.06 : 0.035);
+    fx.addShake(crit ? 4 : h.big ? 3 : 1.4);
+    fx.kick(dir * (crit ? 3 : 1.5), 0);
+    g.audio.play(crit ? 'crit' : h.big ? 'hitHeavy' : 'hit');
+    fx.text(e.x, e.y - e.h - 2, dmg, { color: crit ? '#ffe066' : '#ffffff', size: crit ? 12 : 9, crit });
+  } else if (g.time - (e.dotTextT || 0) > 0.45) {
+    e.dotTextT = g.time;
+    fx.text(e.x, e.y - e.h - 2, Math.max(1, Math.round(h.shown || dmg)), { color: h.color || '#ff9a7a', size: 7, vy: -40, life: 0.5 });
+  }
+  // ---- what landing a blow gives back
+  if (h.src === 'melee') {
+    p.onMeleeHit(dmg, e);
+    for (const w of p.weapons) if (w && w.ammoMax && w.ammo < w.ammoMax) w.ammo++;
+    for (const s of p.skills) if (s && s.cd > 0) s.cd = Math.max(0, s.cd - 0.3);
+  }
+  let killed = false;
+  if (e.hp <= 0) { killed = true; e.die(h, item); }
+  return { blocked: false, dmg, killed, crit };
+}
+
+// Area damage from the player's side (explosions, quakes, the Knell).
+export function blast(g, x, y, r, dmg, o = {}) {
+  const hits = [];
+  for (const e of g.enemies) {
+    if (e.dead) continue;
+    const ex = clamp(x, e.x - e.w / 2, e.x + e.w / 2), ey = clamp(y, e.y - e.h, e.y);
+    if (Math.hypot(ex - x, ey - y) > r) continue;
+    hits.push(e);
+    hitEnemy(g, e, { dmg, dir: Math.sign(e.x - x) || 1, kb: o.kb ?? 200, lift: o.lift ?? 120, poise: o.poise ?? 60, src: o.src || 'skill', item: o.item, status: o.status, ignoreShield: true, noStop: true, big: true });
+  }
+  for (const pr of g.props) if (pr.breakable && !pr.dead && Math.hypot(pr.x - x, pr.y - 10 - y) < r) pr.hit(g, Math.sign(pr.x - x) || 1);
+  if (o.color) {
+    g.fx.ring(x, y, { r, color: o.color, life: 0.3, width: 3 });
+    g.fx.burst(x, y, 22, { color: o.color, speed: r * 3.2, life: 0.45, size: 2.6, gravity: 200, glow: true });
+    g.fx.light(x, y, { r: r * 2.4, color: o.color, life: 0.25 });
+  }
+  g.fx.addShake(o.shake ?? 5); g.fx.stop(0.04);
+  return hits;
+}
+
+// Damage arriving at the player. Returns 'hit' | 'parry' | 'block' | 'dodge' | false.
+export function hurtPlayer(g, h) {
+  const p = g.player, fx = g.fx;
+  if (p.dead || g.frozen) return false;
+  if (p.invuln > 0) {
+    if (p.state === 'roll' && !p.perfectDodged && h.src !== 'hazard' && h.src !== 'dot') {
+      p.perfectDodged = true;
+      fx.text(p.x, p.y - 44, 'dodged', { color: '#bff5ee', size: 7, vy: -30 });
+      if (p.perks.has('counterweight')) for (const s of p.skills) if (s) s.cd = Math.max(0, s.cd - 3);
+      p.afterRoll = Math.max(p.afterRoll, 1.1);
+    }
+    return 'dodge';
+  }
+  const dir = h.dir || Math.sign(p.x - (h.x ?? p.x - p.facing)) || 1;
+  const shield = p.guardItem();
+  if (shield && p.state === 'guard' && !h.unblockable && dir === -p.facing) {
+    if (p.stateT <= shield.def.parry) {
+      // --- parry
+      p.riposte = 2.2; p.parryFlash = 0.3; p.invuln = Math.max(p.invuln, 0.3);
+      fx.ring(p.x + p.facing * 10, p.y - 20, { r: 46, color: '#ffffff', life: 0.25, width: 3 });
+      fx.sparks(p.x + p.facing * 10, p.y - 20, p.facing > 0 ? 0 : Math.PI, 16, '#ffe9a8');
+      fx.stop(0.11); fx.addShake(4); fx.bump(0.035); fx.light(p.x, p.y - 20, { r: 110, color: '#ffffff', life: 0.18 });
+      g.audio.play('parry');
+      fx.text(p.x, p.y - 46, 'PARRY', { color: '#ffffff', size: 10 });
+      if (h.attacker && !h.attacker.dead && !h.ranged && !h.attacker.def.boss) h.attacker.stunFor(1.7);
+      if (h.attacker && h.attacker.def.boss && !h.ranged) { h.attacker.poise += 120; }
+      if (hasAffix(shield, 'resound')) blast(g, p.x, p.y - 16, 70, 10 * levelMult(shield.level) * p.statMult(['resolve']), { status: { stun: 1.2 }, color: '#ffe9a8', item: shield, kb: 240 });
+      if (p.perks.has('counterweight')) for (const s of p.skills) if (s) s.cd = Math.max(0, s.cd - 3);
+      return 'parry';
+    }
+    // --- block
+    const absorb = hasAffix(shield, 'bastion') ? 0.9 : shield.def.block;
+    const dmgB = Math.max(1, Math.round(h.dmg * (1 - absorb)));
+    p.hp -= dmgB; p.vx += dir * 80; p.blockFlash = 0.2;
+    fx.sparks(p.x + p.facing * 10, p.y - 20, p.facing > 0 ? 0 : Math.PI, 8, '#dfe8f4'); fx.stop(0.04); fx.addShake(2);
+    fx.text(p.x, p.y - 44, dmgB, { color: '#c8d2e0', size: 8 });
+    g.audio.play('clang');
+    if (hasAffix(shield, 'thorns') && h.attacker && !h.attacker.dead) hitEnemy(g, h.attacker, { dmg: 12 * levelMult(shield.level) * p.statMult(['resolve']), src: 'skill', item: shield, poise: 40 });
+    if (p.hp <= 0) p.hp = 1;
+    return 'block';
+  }
+  // ---- a clean hit
+  let dmg = h.dmg;
+  if (p.perks.has('tempered')) dmg *= 0.85;
+  if (p.curse > 0 && h.src !== 'dot') { dmg = p.hp + p.barrier + 999; fx.text(p.x, p.y - 50, 'THE CURSE TAKES YOU', { color: '#ff5a8a', size: 9, life: 1.4 }); }
+  dmg = Math.max(1, Math.round(dmg));
+  if (p.barrier > 0) { const a = Math.min(p.barrier, dmg); p.barrier -= a; dmg -= a; }
+  // mercy: one blow cannot take you from healthy to dead
+  if (dmg >= p.hp && p.hp > p.maxHp * 0.3 && p.mercyT <= 0 && !(p.curse > 0)) { dmg = p.hp - 1; p.mercyT = 30; fx.text(p.x, p.y - 52, 'a breath from death', { color: '#ffd76a', size: 7, life: 1.2 }); }
+  p.hp -= dmg;
+  if (h.status) applyStatus(p, h.status, 0.45 + 0.2 * g.run.tier);
+  if (h.src === 'dot' && g.time - (p.dotTextT || 0) > 0.5) { p.dotTextT = g.time; fx.text(p.x, p.y - 42, dmg, { color: h.color || '#ff9a7a', size: 7, vy: -36, life: 0.5 }); }
+  if (h.src !== 'dot') {
+    p.rally = Math.min(p.maxHp - Math.max(0, p.hp), p.rally + dmg * 0.8);
+    p.rallyDelay = p.perks.has('tempered') ? 1.4 : 0.7;
+    p.invuln = 0.75; p.hurtT = 0.28; p.comboHits = 0;
+    p.vx = dir * (h.kb ?? 190); if (h.lift !== 0) p.vy = Math.min(p.vy, -(h.lift ?? 150));
+    p.interrupt();
+    fx.blood(p.x, p.y - 20, dir > 0 ? 0 : Math.PI, 10, '#ff6a5a');
+    fx.stop(0.09); fx.addShake(6); fx.flash('#ff3a3a', 0.28);
+    g.audio.play('hurt'); g.input.rumble(0.8, 140);
+    fx.text(p.x, p.y - 44, dmg, { color: '#ff7a6a', size: 10 });
+    p.unhit = 0;
+    if (p.perks.has('ironhide') && p.barrierCd <= 0) { p.barrier = Math.round(p.maxHp * 0.1); p.barrierT = 4; p.barrierCd = 10; }
+    g.run.hitsTaken++; g.run.noHitKills = 0;
+  }
+  if (p.hp <= 0) {
+    if (p.perks.has('secondwind') && !p.secondWindUsed && !(p.curse > 0)) {
+      p.secondWindUsed = true; p.hp = Math.round(p.maxHp * 0.25); p.invuln = 2; p.rally = 0;
+      fx.ring(p.x, p.y - 18, { r: 90, color: '#58d6c9', life: 0.5, width: 4 }); fx.flash('#58d6c9', 0.5);
+      blast(g, p.x, p.y - 16, 90, 5, { status: { stun: 1.5 }, kb: 300 });
+      fx.text(p.x, p.y - 52, 'SECOND WIND', { color: '#58d6c9', size: 10, life: 1.4 });
+    } else { p.hp = 0; p.die(h); }
+  }
+  return 'hit';
+}
+
+// Is there a wall close behind this enemy (for "pinned" crits)?
+export function wallBehind(g, e, dir, range = 30) {
+  const x = e.x + dir * (e.w / 2 + range), y = e.y - e.h * 0.5;
+  return isSolidTile(g.level.tileAtPx(x, y)) || isSolidTile(g.level.tileAtPx(e.x + dir * (e.w / 2 + range * 0.5), y));
+}

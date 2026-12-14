@@ -1,0 +1,558 @@
+// Procedural character rigs. Every figure is drawn from a pose (hip, feet, hands, lean) solved
+// with two-bone IK, so animation is continuous at any frame rate and needs no sprite sheets.
+// All coordinates are figure space: origin at the feet, +x = facing direction, -y = up.
+import { TAU, clamp, lerp, easeOut, easeOut3, easeIn, smooth, mixHex, shade } from '../core/util.js';
+
+// ---------------------------------------------------------------- helpers
+function ik(rx, ry, tx, ty, a, b, bend) {
+  let dx = tx - rx, dy = ty - ry;
+  let d = Math.hypot(dx, dy);
+  const max = a + b - 0.01, min = Math.abs(a - b) + 0.01;
+  if (d > max) { dx *= max / d; dy *= max / d; d = max; }
+  if (d < min) { d = min; }
+  const base = Math.atan2(dy, dx);
+  const cosA = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+  const ang = base + bend * Math.acos(cosA);
+  return [rx + Math.cos(ang) * a, ry + Math.sin(ang) * a, rx + dx, ry + dy];
+}
+
+const tintCache = new Map();
+function tinted(c, flash, flashColor) {
+  if (!flash) return c;
+  const k = c + '|' + ((flash * 4) | 0) + flashColor;
+  let v = tintCache.get(k);
+  if (!v) { v = mixHex(c, flashColor, Math.min(1, ((flash * 4) | 0) / 4 + 0.25)); tintCache.set(k, v); }
+  return v;
+}
+
+function seg(ctx, pts, w, color, outline) {
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (outline) {
+    ctx.strokeStyle = outline; ctx.lineWidth = w + 2;
+    ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = color; ctx.lineWidth = w;
+  ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+  ctx.stroke();
+}
+
+// ---------------------------------------------------------------- looks
+const BASE_BODY = { thigh: 8, shin: 8, torso: 11, upper: 6, fore: 6.5, headR: 4, limbW: 3, torsoW: 7, neck: 1.5 };
+
+export const LOOKS = {
+  sexton: { body: BASE_BODY, cloth: '#3a4a5c', dark: '#232c3a', skin: '#c9b8a0', trim: '#58d6c9', hat: 'brim', hatColor: '#1c2430', eye: '#bff5ee', coat: '#2b3646', coatLen: 11, scarf: '#d8603a', outline: '#07090d', lantern: '#58d6c9' },
+  husk: { body: { ...BASE_BODY, upper: 7.5, fore: 8, torso: 10, headR: 4.2 }, cloth: '#5d6b62', dark: '#3a443e', skin: '#8fa398', trim: '#3a443e', hat: 'bare', eye: '#e8ffd0', outline: '#090c0a', hunch: 0.32, rags: true },
+  lunger: { body: { ...BASE_BODY, thigh: 9, shin: 9, torso: 9.5, limbW: 2.6 }, cloth: '#6b2f35', dark: '#40191e', skin: '#c7a48f', trim: '#ff6a5a', hat: 'spike', hatColor: '#8a8f99', eye: '#ffb0a0', outline: '#0c0606', hunch: 0.25 },
+  archer: { body: { ...BASE_BODY, limbW: 2.7 }, cloth: '#4d4468', dark: '#2e2842', skin: '#bfae9a', trim: '#c9a0ff', hat: 'hood', hatColor: '#3a3352', eye: '#e6d0ff', outline: '#08060d', coat: '#3a3352', coatLen: 8 },
+  warden: { body: { thigh: 8, shin: 8, torso: 13, upper: 7, fore: 7, headR: 4.4, limbW: 4, torsoW: 10, neck: 1 }, cloth: '#5b6470', dark: '#353c46', skin: '#5b6470', trim: '#d8b45a', hat: 'helm', hatColor: '#6f7986', eye: '#ffe08a', outline: '#080a0d', scale: 1.12 },
+  tallow: { body: { thigh: 7, shin: 7, torso: 12, upper: 6.5, fore: 6.5, headR: 4.6, limbW: 3.6, torsoW: 11, neck: 0.5 }, cloth: '#7a6a4a', dark: '#4e432e', skin: '#e8dcb8', trim: '#ffb040', hat: 'candle', eye: '#3a2a1a', outline: '#0c0a06', belly: 3 },
+  chanter: { body: { ...BASE_BODY, torso: 12, limbW: 2.4 }, cloth: '#3d2a5e', dark: '#241838', skin: '#a89ac0', trim: '#c08aff', hat: 'cowl', hatColor: '#4a3470', eye: '#f0d8ff', outline: '#08050e', robe: true },
+  thrall: { body: { thigh: 9, shin: 9, torso: 15, upper: 9, fore: 9, headR: 4.2, limbW: 5.5, torsoW: 14, neck: 0 }, cloth: '#8a6a3a', dark: '#5a4424', skin: '#8a6a3a', trim: '#ff8a3a', hat: 'dome', hatColor: '#a8844a', eye: '#ffb060', outline: '#0c0804', scale: 1.3, furnace: true },
+  founder: { body: { thigh: 10, shin: 10, torso: 17, upper: 10, fore: 10, headR: 5, limbW: 6.5, torsoW: 17, neck: 0 }, cloth: '#5a3a2a', dark: '#38231a', skin: '#b08060', trim: '#ff8a3a', hat: 'bellhelm', hatColor: '#c08a3a', eye: '#ffd080', outline: '#0c0704', scale: 1.9, apron: '#2a1c16', furnace: true },
+  hierophant: { body: { thigh: 10, shin: 10, torso: 15, upper: 8, fore: 9, headR: 4.4, limbW: 3, torsoW: 9, neck: 2 }, cloth: '#1f2a52', dark: '#121a36', skin: '#d8d0c0', trim: '#ffd76a', hat: 'mitre', hatColor: '#e8e0d0', eye: '#9ec0ff', outline: '#05070e', scale: 1.7, robe: true },
+  tuner: { body: BASE_BODY, cloth: '#4a5a66', dark: '#2c3840', skin: '#c9b8a0', trim: '#58d6c9', hat: 'cowl', hatColor: '#34444e', eye: '#bff5ee', outline: '#07090d', robe: true },
+  merchant: { body: { ...BASE_BODY, torsoW: 10, limbW: 3.4 }, cloth: '#6a4a3a', dark: '#442e22', skin: '#d0b090', trim: '#ffd76a', hat: 'hood', hatColor: '#7a2a2a', eye: '#ffe8b0', outline: '#0c0806', belly: 2 },
+};
+
+// ---------------------------------------------------------------- poses
+export function basePose(look) {
+  const b = look.body;
+  return {
+    hipX: 0, hipY: -(b.thigh + b.shin) * 0.97, lean: look.hunch || 0,
+    footF: [3, 0], footB: [-3, 0], handF: [2, 10.5], handB: [-2, 10.5],
+    head: 0, weapon: 2.25, off: 1.9, rot: 0, sx: 1, sy: 1, lift: 0,
+  };
+}
+
+export function poseIdle(look, t, alert = 0) {
+  const p = basePose(look);
+  const br = Math.sin(t * 2.2);
+  p.hipY += br * 0.5 + alert * 1.5;
+  p.handF = [2.5 + alert * 2, 10 - br * 0.4 - alert * 2]; p.handB = [-2.5, 10.2 - br * 0.4];
+  p.lean += alert * 0.12;
+  return p;
+}
+
+export function poseRun(look, phase, k = 1) {
+  const p = basePose(look);
+  const b = look.body, stride = 7.5 * k, lift = 5.5 * k;
+  const c = Math.cos(phase), s = Math.sin(phase);
+  p.footF = [c * stride + 1, -Math.max(0, -s) * lift];
+  p.footB = [-c * stride + 1, -Math.max(0, s) * lift];
+  p.hipY += 1 - Math.abs(c) * 1.6 * k;
+  p.lean += 0.2 * k;
+  p.handF = [-c * 5.5 * k + 1, 9 - Math.abs(c) * 2.5 * k];
+  p.handB = [c * 5.5 * k - 1, 9 - Math.abs(c) * 2.5 * k];
+  p.head = -0.05;
+  p.weapon = 2.5 - c * 0.25;
+  return p;
+}
+
+export function poseAir(look, vy) {
+  const p = basePose(look);
+  const up = clamp(-vy / 420, -1, 1);          // 1 rising, -1 falling
+  if (up > 0) {
+    p.footF = [4, -6 * up]; p.footB = [-3.5, -2 * up];
+    p.handF = [5, 6 - 3 * up]; p.handB = [-5, 8 - 2 * up];
+    p.lean += 0.12 * up; p.sy = 1 + 0.06 * up; p.sx = 1 - 0.04 * up;
+  } else {
+    const d = -up;
+    p.footF = [2.5, -1 - 2 * d]; p.footB = [-4.5, -3 * d];
+    p.handF = [6, 5 - 9 * d]; p.handB = [-6.5, 6 - 8 * d];
+    p.lean -= 0.06 * d; p.weapon = 2.0 - 0.9 * d;
+  }
+  p.hipY -= 1.5;
+  return p;
+}
+
+export function poseRoll(look, u) {
+  const p = basePose(look);
+  p.rot = u * TAU;
+  p.hipY = -9; p.lean = 0.9;
+  p.footF = [5, -4]; p.footB = [3, -2];
+  p.handF = [4, 4]; p.handB = [2, 5];
+  p.head = 0.6; p.weapon = 2.9; p.pivotY = -10;
+  return p;
+}
+
+export function poseClimb(look, phase) {
+  const p = basePose(look);
+  const s = Math.sin(phase);
+  p.footF = [1, -1 - Math.max(0, s) * 5]; p.footB = [-1, -1 - Math.max(0, -s) * 5];
+  p.handF = [2, -9 + s * 4]; p.handB = [-1, -9 - s * 4];
+  p.hipY -= 1; p.lean = 0.05; p.weapon = 2.9; p.back = true;
+  return p;
+}
+
+export function poseHurt(look, u) {
+  const p = basePose(look);
+  const k = 1 - u;
+  p.lean -= 0.45 * k; p.head = -0.4 * k;
+  p.handF = [-3 * k + 2, 8 - 6 * k]; p.handB = [-6 * k, 8 - 5 * k];
+  p.footF = [4, 0]; p.footB = [-4, 0]; p.hipY += 1.5 * k;
+  return p;
+}
+
+export function poseStunned(look, t) {
+  const p = basePose(look);
+  p.lean += 0.35 + Math.sin(t * 5) * 0.06; p.head = 0.5; p.hipY += 2.5;
+  p.handF = [3, 12]; p.handB = [0, 12];
+  p.footF = [4, 0]; p.footB = [-3, 0];
+  return p;
+}
+
+export function poseDrink(look, u) {
+  const p = basePose(look);
+  const k = smooth(clamp(u * 3, 0, 1)) * (1 - smooth(clamp((u - 0.8) * 5, 0, 1)));
+  p.handF = [lerp(2, 4.5, k), lerp(10, -6.5, k)];
+  p.head = -0.45 * k; p.lean -= 0.12 * k;
+  p.item = 'flask';
+  return p;
+}
+
+export function poseGuard(look, u) {
+  const p = basePose(look);
+  p.handB = [8, 1.5]; p.handF = [-1, 8]; p.lean += 0.1; p.hipY += 1.5;
+  p.footF = [5, 0]; p.footB = [-4, 0]; p.off = 0; p.shieldUp = 1;
+  return p;
+}
+
+export function poseLedge(look, u) {
+  const p = basePose(look);
+  const k = easeOut(u);
+  p.handF = [6, lerp(-14, 2, k)]; p.handB = [4, lerp(-13, 4, k)];
+  p.footF = [3, lerp(6, 0, k)]; p.footB = [-1, lerp(8, 0, k)];
+  p.hipY += lerp(10, 0, k); p.lean += 0.3 * (1 - k);
+  return p;
+}
+
+export function poseSlam(look) {
+  const p = basePose(look);
+  p.footF = [1, -7]; p.footB = [-2, -8]; p.hipY -= 2;
+  p.handF = [3, 9]; p.handB = [1, 9]; p.weapon = 1.57; p.lean = 0.15;
+  return p;
+}
+
+export function poseCast(look, u) {
+  const p = basePose(look);
+  const k = Math.sin(clamp(u, 0, 1) * Math.PI);
+  p.handF = [7 * k + 2, 8 - 12 * k]; p.handB = [-3, 9 - 4 * k];
+  p.lean -= 0.1 * k; p.head = -0.15 * k;
+  return p;
+}
+
+export function poseThrow(look, u) {
+  const p = basePose(look);
+  const wind = clamp(u / 0.45, 0, 1), rel = clamp((u - 0.45) / 0.25, 0, 1);
+  const a = lerp(lerp(1.2, -2.6, easeOut(wind)), 0.4, easeOut3(rel));
+  p.handF = [Math.cos(a) * 9, Math.sin(a) * 9 + 1];
+  p.lean += lerp(-0.2, 0.28, rel) * (wind); p.footF = [5, 0]; p.footB = [-4, 0];
+  return p;
+}
+
+// Weapon swing: the hand travels on an arc around the shoulder; `m` holds the frame data.
+// a0/a1 are weapon angles (0 = forward, -PI/2 = up, PI/2 = down).
+export function swingAngle(m, t) {
+  const h0 = m.hit[0], h1 = m.hit[1], dir = Math.sign(m.a1 - m.a0) || 1;
+  const back = m.a0 - dir * 0.45;
+  if (t < h0) return lerp(m.a0, back, easeOut(t / h0));
+  if (t < h1) return lerp(back, m.a1, easeOut3((t - h0) / (h1 - h0)));
+  return m.a1 + dir * 0.22 * easeOut(clamp((t - h1) / Math.max(0.01, m.t - h1), 0, 1));
+}
+
+export function poseSwing(look, m, t, grounded = true) {
+  const p = basePose(look);
+  const h0 = m.hit[0], h1 = m.hit[1];
+  const act = t < h0 ? 0 : t < h1 ? (t - h0) / (h1 - h0) : 1;
+  const wind = clamp(t / h0, 0, 1);
+  if (m.anim === 'thrust') {
+    const reach = t < h0 ? -5 * easeOut(wind) : t < h1 ? lerp(-5, 11, easeOut3(act)) : lerp(11, 5, easeOut(clamp((t - h1) / (m.t - h1), 0, 1)));
+    p.handF = [reach, 2 + (m.aim || 0) * 6]; p.weapon = (m.aim || 0) * 0.5;
+    p.handB = [reach - 6, 4];
+    p.lean += 0.12 + reach * 0.022; p.hipX = reach * 0.18;
+    p.footF = [6 + Math.max(0, reach) * 0.3, 0]; p.footB = [-6, 0];
+  } else if (m.anim === 'shoot') {
+    const rec = t >= h0 ? Math.exp(-(t - h0) * 14) : 0;
+    p.handF = [8 - rec * 4, -1 - rec * 2]; p.handB = [m.twoHand ? 3 - rec * 3 : -2, m.twoHand ? 0 : 9];
+    p.weapon = -rec * 0.5; p.lean -= rec * 0.1; p.footF = [4, 0]; p.footB = [-4, 0];
+    p.draw = m.bow ? clamp(wind, 0, 1) * (t < h0 ? 1 : 0) : 0;
+  } else if (m.anim === 'whip') {
+    const a = swingAngle(m, t);
+    p.handF = [Math.cos(a) * 8, Math.sin(a) * 8 + 1]; p.weapon = a; p.handB = [-3, 8];
+    p.lean += 0.1 + act * 0.2; p.whip = t >= h0 ? clamp((t - h0) / (h1 - h0 + 0.08), 0, 1) : 0;
+    p.footF = [5, 0]; p.footB = [-5, 0];
+  } else {
+    const a = swingAngle(m, t);
+    const R = m.heavy ? 9.5 : 8.5;
+    p.handF = [Math.cos(a) * R, Math.sin(a) * R + 1.5];
+    p.weapon = a + (m.a1 > m.a0 ? 0.25 : -0.25) * (1 - act);
+    if (m.twoHand) p.handB = [Math.cos(a) * (R - 3) - 1, Math.sin(a) * (R - 3) + 3]; else p.handB = [-3 - act * 2, 8];
+    const dir = Math.sign(m.a1 - m.a0) || 1;
+    p.lean += lerp(-0.16 * dir, 0.22 * dir, act) * (m.heavy ? 1.5 : 1) + (t < h0 ? -0.05 : 0.1);
+    p.hipX = lerp(-1.5, 2.5, act);
+    if (grounded) { p.footF = [6 + act * 1.5, 0]; p.footB = [-5.5, 0]; p.hipY += 1.2; }
+    else { p.footF = [4, -5]; p.footB = [-4, -2]; }
+    if (m.anim === 'spin') { p.rot = act * TAU; p.pivotY = -14; }
+  }
+  return p;
+}
+
+export function blendPose(a, b, k) {
+  if (k <= 0) return a; if (k >= 1) return b;
+  const o = { ...b };
+  for (const key of ['hipX', 'hipY', 'lean', 'head', 'sx', 'sy']) o[key] = lerp(a[key] ?? 0, b[key] ?? 0, k);
+  for (const key of ['footF', 'footB', 'handF', 'handB']) o[key] = [lerp(a[key][0], b[key][0], k), lerp(a[key][1], b[key][1], k)];
+  o.weapon = lerp(a.weapon, b.weapon, k);
+  return o;
+}
+
+// ---------------------------------------------------------------- weapons in hand
+export function drawWeapon(ctx, kind, x, y, ang, o = {}) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const out = o.outline || '#07090d';
+  const line = (a, b, w, col, ol = true) => seg(ctx, [x + c * a, y + s * a, x + c * b, y + s * b], w, col, ol ? out : null);
+  const px = -s, py = c;                       // perpendicular
+  switch (kind) {
+    case 'sabre': line(-2, 3, 2.4, '#6a5030'); line(3, 19, 2.2, '#c9d6e2'); line(5, 18, 0.8, '#ffffff', false); seg(ctx, [x + c * 3 + px * 3, y + s * 3 + py * 3, x + c * 3 - px * 3, y + s * 3 - py * 3], 1.6, '#d8b45a', out); break;
+    case 'fangs': line(-1, 2, 2.2, '#3a3040'); line(2, 11, 2, '#d0dbe6'); line(3, 10, 0.7, '#ffffff', false); break;
+    case 'maul': line(-4, 17, 2.6, '#6a5030'); seg(ctx, [x + c * 17 + px * 5, y + s * 17 + py * 5, x + c * 17 - px * 5, y + s * 17 - py * 5], 7.5, '#8a93a0', out); seg(ctx, [x + c * 17 + px * 4, y + s * 17 + py * 4, x + c * 17 - px * 4, y + s * 17 - py * 4], 2, '#c8d0da', null); break;
+    case 'pike': line(-9, 22, 1.8, '#7a6040'); line(22, 29, 2.6, '#cfd9e4'); line(23, 28, 0.8, '#ffffff', false); break;
+    case 'lash': line(-1, 4, 2.6, '#5a3a2a'); break;
+    case 'needle': line(-2, 2, 2.2, '#d8b45a'); line(2, 22, 1.3, '#e4edf5'); seg(ctx, [x + c * 2 + px * 2.5, y + s * 2 + py * 2.5, x + c * 2 - px * 2.5, y + s * 2 - py * 2.5], 1.4, '#d8b45a', out); break;
+    case 'cleaver': line(-2, 4, 2.4, '#5a4030'); seg(ctx, [x + c * 5 + px * 1.5, y + s * 5 + py * 1.5, x + c * 15 + px * 1.5, y + s * 15 + py * 1.5], 5.5, '#aab4c0', out); seg(ctx, [x + c * 6 + px * 3.5, y + s * 6 + py * 3.5, x + c * 15 + px * 3.5, y + s * 15 + py * 3.5], 0.8, '#ffffff', null); break;
+    case 'bow': {
+      const d = o.draw || 0;
+      ctx.lineCap = 'round';
+      for (const [w, col] of [[4, out], [2, '#8a6a40']]) {
+        ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath();
+        ctx.moveTo(x + px * 11 - c * 2, y + py * 11 - s * 2); ctx.quadraticCurveTo(x + c * 7, y + s * 7, x - px * 11 - c * 2, y - py * 11 - s * 2); ctx.stroke();
+      }
+      ctx.strokeStyle = '#d8dde6'; ctx.lineWidth = 0.7; ctx.beginPath();
+      ctx.moveTo(x + px * 11 - c * 2, y + py * 11 - s * 2); ctx.lineTo(x - c * (2 + d * 7), y - s * (2 + d * 7)); ctx.lineTo(x - px * 11 - c * 2, y - py * 11 - s * 2); ctx.stroke();
+      if (d > 0.05) line(-2 - d * 7, 10 - d * 7, 1.1, '#e8e0c8', false);
+      break;
+    }
+    case 'knives': line(0, 8, 1.8, '#d0dbe6'); break;
+    case 'cannon': line(-3, 2, 3.4, '#5a4030'); line(2, 13, 4.6, '#7a6a52'); line(11, 14, 5.6, '#b0904a'); break;
+    case 'rime': { ctx.fillStyle = '#bfefff'; ctx.beginPath(); ctx.arc(x + c * 4, y + s * 4, 2.6, 0, TAU); ctx.fill(); break; }
+    case 'hook': line(-2, 12, 2, '#7a6a5a'); seg(ctx, [x + c * 12, y + s * 12, x + c * 13 + px * 4, y + s * 13 + py * 4, x + c * 9 + px * 5, y + s * 9 + py * 5], 1.8, '#a8b0b8', out); break;
+    case 'mace': line(-3, 12, 2.4, '#5a4a3a'); ctx.fillStyle = out; ctx.beginPath(); ctx.arc(x + c * 14, y + s * 14, 4.6, 0, TAU); ctx.fill(); ctx.fillStyle = '#9aa4b0'; ctx.beginPath(); ctx.arc(x + c * 14, y + s * 14, 3.5, 0, TAU); ctx.fill(); break;
+    case 'hammer': line(-6, 26, 3.6, '#5a4030'); seg(ctx, [x + c * 26 + px * 9, y + s * 26 + py * 9, x + c * 26 - px * 9, y + s * 26 - py * 9], 13, '#6a4a2a', out); seg(ctx, [x + c * 26 + px * 8, y + s * 26 + py * 8, x + c * 26 - px * 8, y + s * 26 - py * 8], 9, o.hot ? '#ff9a40' : '#c08a3a', null); break;
+    case 'staff': line(-12, 22, 2, '#c0b48a'); ctx.strokeStyle = out; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(x + c * 25, y + s * 25, 4, 0, TAU); ctx.stroke(); ctx.strokeStyle = '#ffd76a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x + c * 25, y + s * 25, 4, 0, TAU); ctx.stroke(); break;
+    case 'pot': ctx.fillStyle = out; ctx.beginPath(); ctx.arc(x + c * 3, y + s * 3, 4.2, 0, TAU); ctx.fill(); ctx.fillStyle = '#c8703a'; ctx.beginPath(); ctx.arc(x + c * 3, y + s * 3, 3.2, 0, TAU); ctx.fill(); break;
+    case 'censer': line(0, 9, 0.8, '#c0b48a', false); ctx.fillStyle = '#c08aff'; ctx.beginPath(); ctx.arc(x + c * 10, y + s * 10, 2.6, 0, TAU); ctx.fill(); break;
+    case 'flask': ctx.fillStyle = out; ctx.fillRect(x - 2.5, y - 5, 5, 7); ctx.fillStyle = '#58d6c9'; ctx.fillRect(x - 1.5, y - 3, 3, 4); break;
+    default: break;
+  }
+}
+
+export function drawShield(ctx, x, y, o = {}) {
+  const big = o.big ? 1.5 : 1;
+  const w = 5 * big, h = 13 * big;
+  ctx.fillStyle = o.outline || '#07090d';
+  roundRect(ctx, x - w / 2 - 1, y - h / 2 - 1, w + 2, h + 2, 2.5); ctx.fill();
+  ctx.fillStyle = o.color || '#6f7986';
+  roundRect(ctx, x - w / 2, y - h / 2, w, h, 2); ctx.fill();
+  ctx.fillStyle = o.trim || '#d8b45a';
+  ctx.fillRect(x - w / 2 + 1, y - 1, w - 2, 2);
+  if (o.flash) { ctx.fillStyle = `rgba(255,255,255,${o.flash})`; roundRect(ctx, x - w / 2 - 2, y - h / 2 - 2, w + 4, h + 4, 3); ctx.fill(); }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+}
+
+// ---------------------------------------------------------------- the figure
+// f: {x, y, facing, look, pose, flash, flashColor, alpha, weapon, offhand, t, vx, trail}
+export function drawFigure(ctx, f) {
+  const L = f.look, b = L.body, p = f.pose;
+  const sc = (L.scale || 1) * (f.scale || 1);
+  const fl = f.flash || 0, fc = f.flashColor || '#ffffff';
+  const col = (c) => tinted(c, fl, fc);
+  const out = fl > 0.5 ? fc : L.outline;
+  ctx.save();
+  ctx.translate(Math.round(f.x), Math.round(f.y));
+  if (f.alpha !== undefined && f.alpha < 1) ctx.globalAlpha *= f.alpha;
+  ctx.scale(f.facing * sc * (p.sx || 1), sc * (p.sy || 1));
+  if (p.rot) { const py = p.pivotY ?? -12; ctx.translate(0, py); ctx.rotate(p.rot); ctx.translate(0, -py); }
+
+  const hipX = p.hipX, hipY = p.hipY + (p.lift || 0);
+  const lean = p.lean;
+  const sx = hipX + Math.sin(lean) * b.torso, sy = hipY - Math.cos(lean) * b.torso;   // shoulder
+  const hx = sx + Math.sin(lean + (p.head || 0)) * (b.neck + b.headR), hy = sy - Math.cos(lean + (p.head || 0)) * (b.neck + b.headR);
+
+  const legB = ik(hipX - 1, hipY, p.footB[0], p.footB[1] - 1, b.thigh, b.shin, -1);
+  const legF = ik(hipX + 1, hipY, p.footF[0], p.footF[1] - 1, b.thigh, b.shin, -1);
+  const armB = ik(sx - 1, sy + 1, sx + p.handB[0], sy + p.handB[1], b.upper, b.fore, 1);
+  const armF = ik(sx + 1, sy + 1, sx + p.handF[0], sy + p.handF[1], b.upper, b.fore, 1);
+
+  // --- trailing cloth (coat tails / scarf) reacts to movement
+  const drift = clamp(-(f.vx || 0) * f.facing / 200, -1, 1), rise = clamp((f.vy || 0) / 500, -1, 1);
+  if (L.coat && !p.rot) {
+    const len = L.coatLen;
+    const wob = Math.sin((f.t || 0) * 7) * 1.2 * (Math.abs(drift) + 0.2);
+    ctx.fillStyle = col(L.coat);
+    ctx.strokeStyle = out; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(hipX - b.torsoW / 2, hipY - 3);
+    ctx.lineTo(hipX - b.torsoW / 2 - 2 + drift * 7 + wob, hipY + len - rise * 5);
+    ctx.lineTo(hipX + 1 + drift * 5, hipY + len - 2 - rise * 3);
+    ctx.lineTo(hipX + b.torsoW / 2, hipY - 2);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  // --- back arm & off-hand item
+  seg(ctx, [sx - 1, sy + 1, armB[0], armB[1], armB[2], armB[3]], b.limbW - 0.4, col(L.dark), out);
+  if (f.offhand === 'bow' && !p.shieldUp) drawWeapon(ctx, 'bow', armB[2], armB[3], p.off, { outline: out, draw: p.draw });
+  // --- legs or robe
+  if (L.robe) {
+    const hem = Math.sin((f.t || 0) * 3) * 1.5;
+    ctx.fillStyle = col(L.dark); ctx.strokeStyle = out; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(hipX - b.torsoW / 2, hipY - 2);
+    ctx.quadraticCurveTo(hipX - b.torsoW / 2 - 3 + drift * 5, hipY + 9, hipX - b.torsoW / 2 - 2 + drift * 8 + hem, -1 + (p.lift || 0));
+    ctx.lineTo(hipX + b.torsoW / 2 + 2 + drift * 6 - hem, -1 + (p.lift || 0));
+    ctx.quadraticCurveTo(hipX + b.torsoW / 2 + 2, hipY + 9, hipX + b.torsoW / 2, hipY - 2);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else {
+    seg(ctx, [hipX - 1, hipY, legB[0], legB[1], legB[2], legB[3]], b.limbW, col(L.dark), out);
+    seg(ctx, [legB[2], legB[3], legB[2] + 2.5, legB[3]], b.limbW - 0.6, col(L.dark), out);
+  }
+  // --- torso
+  const tw = b.torsoW;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = out; ctx.lineWidth = tw + 2;
+  ctx.beginPath(); ctx.moveTo(hipX, hipY - 1); ctx.lineTo(sx, sy + 2); ctx.stroke();
+  ctx.strokeStyle = col(L.cloth); ctx.lineWidth = tw;
+  ctx.beginPath(); ctx.moveTo(hipX, hipY - 1); ctx.lineTo(sx, sy + 2); ctx.stroke();
+  if (L.belly) { ctx.fillStyle = col(L.cloth); ctx.beginPath(); ctx.arc(hipX + L.belly, hipY - 4, tw / 2 + 0.5, 0, TAU); ctx.fill(); }
+  if (L.furnace) {
+    const g = 0.6 + Math.sin((f.t || 0) * 6) * 0.25;
+    ctx.fillStyle = `rgba(255,${(140 + g * 60) | 0},60,${0.75 + g * 0.2})`;
+    ctx.fillRect(hipX + 1, lerp(hipY, sy, 0.62) - 2, tw * 0.34, 4.5);
+  }
+  if (L.apron) { ctx.fillStyle = col(L.apron); ctx.fillRect(hipX - tw / 2 + 1, hipY - 6, tw - 1, 8); }
+  if (L.trim && !L.furnace) { ctx.strokeStyle = col(L.trim); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hipX - tw / 2 + 1, hipY - 2); ctx.lineTo(hipX + tw / 2 - 1, hipY - 2); ctx.stroke(); }
+  if (L.rags) { ctx.strokeStyle = col(L.dark); ctx.lineWidth = 1.2; for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(hipX + i * 2.4, hipY); ctx.lineTo(hipX + i * 2.4 + drift * 3, hipY + 4 + (i & 1) * 2); ctx.stroke(); } }
+  if (L.lantern) {
+    ctx.fillStyle = out; ctx.fillRect(hipX - tw / 2 - 2, hipY - 2, 4, 5);
+    ctx.fillStyle = L.lantern; ctx.fillRect(hipX - tw / 2 - 1, hipY - 1, 2, 3);
+  }
+  // --- front leg
+  if (!L.robe) {
+    seg(ctx, [hipX + 1, hipY, legF[0], legF[1], legF[2], legF[3]], b.limbW, col(shade(L.dark, 1.18)), out);
+    seg(ctx, [legF[2], legF[3], legF[2] + 2.8, legF[3]], b.limbW - 0.6, col(shade(L.dark, 1.18)), out);
+  }
+  // --- scarf
+  if (L.scarf && !p.rot) {
+    ctx.strokeStyle = col(L.scarf); ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    const w2 = Math.sin((f.t || 0) * 9) * 1.5;
+    ctx.beginPath(); ctx.moveTo(sx + 1, sy + 1.5);
+    ctx.lineTo(sx - 3, sy + 2);
+    ctx.quadraticCurveTo(sx - 6 + drift * 6, sy + 3 - rise * 4 + w2, sx - 9 + drift * 9, sy + 5 - rise * 7 - w2);
+    ctx.stroke();
+  }
+  // --- head
+  drawHead(ctx, L, hx, hy, lean + (p.head || 0), col, out, f);
+  // --- weapon (behind the front arm so the hand grips it)
+  const wx = armF[2], wy = armF[3];
+  if (p.item) drawWeapon(ctx, p.item, wx, wy, 0, { outline: out });
+  else if (f.weapon) drawWeapon(ctx, f.weapon, wx, wy, p.weapon, { outline: out, draw: p.draw, hot: f.hot });
+  if (f.weapon === 'lash' && p.whip > 0 && f.whipLen) {
+    const k = p.whip, reach = f.whipLen * Math.sin(Math.min(1, k * 1.15) * Math.PI * 0.5);
+    ctx.strokeStyle = out; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.beginPath(); ctx.moveTo(wx, wy);
+      ctx.quadraticCurveTo(wx + reach * 0.5, wy - 14 * (1 - k), wx + reach, wy + 2 + 3 * Math.sin(k * 9));
+      ctx.stroke(); ctx.strokeStyle = '#a87850'; ctx.lineWidth = 1.5;
+    }
+  }
+  // --- front arm
+  seg(ctx, [sx + 1, sy + 1, armF[0], armF[1], armF[2], armF[3]], b.limbW - 0.3, col(L.cloth), out);
+  ctx.fillStyle = col(L.skin); ctx.beginPath(); ctx.arc(armF[2], armF[3], 1.4, 0, TAU); ctx.fill();
+  // --- shield in the off hand, drawn in front
+  if (f.shield) {
+    const up = p.shieldUp || 0;
+    const shx = up ? armB[2] + 2 : hipX + 3, shy = up ? armB[3] : lerp(hipY, sy, 0.5);
+    drawShield(ctx, shx, shy, { big: f.shield === 'tower', outline: out, color: f.shieldColor, trim: L.trim, flash: f.shieldFlash });
+  }
+  ctx.restore();
+  return { headX: f.x + hx * f.facing * sc, headY: f.y + hy * sc, handX: f.x + wx * f.facing * sc, handY: f.y + wy * sc };
+}
+
+function drawHead(ctx, L, hx, hy, ang, col, out, f) {
+  const r = L.body.headR;
+  ctx.save(); ctx.translate(hx, hy); ctx.rotate(ang);
+  ctx.fillStyle = out; ctx.beginPath(); ctx.arc(0, 0, r + 1, 0, TAU); ctx.fill();
+  ctx.fillStyle = col(L.skin); ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+  const hc = col(L.hatColor || L.dark);
+  switch (L.hat) {
+    case 'brim': {
+      ctx.fillStyle = col('#0e1218'); ctx.beginPath(); ctx.arc(0.5, 0.5, r - 0.4, 0, TAU); ctx.fill();        // face in shadow
+      ctx.fillStyle = out; ctx.beginPath(); ctx.ellipse(0, -r * 0.55, r + 5.5, 2.4, -0.05, 0, TAU); ctx.fill();
+      ctx.fillStyle = hc; ctx.beginPath(); ctx.ellipse(0, -r * 0.55, r + 4.5, 1.5, -0.05, 0, TAU); ctx.fill();
+      ctx.fillStyle = out; ctx.fillRect(-r + 0.2, -r - 4.6, r * 2 - 0.4, 5);
+      ctx.fillStyle = hc; ctx.fillRect(-r + 1.2, -r - 3.6, r * 2 - 2.4, 3.6);
+      ctx.fillStyle = col(L.trim); ctx.fillRect(-r + 1.2, -r - 1, r * 2 - 2.4, 1);
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1.2, -0.4, 1.3, 1.2); ctx.fillRect(-1.1, -0.4, 1, 1.2);
+      break;
+    }
+    case 'hood': {
+      ctx.fillStyle = hc; ctx.beginPath(); ctx.arc(-0.6, -0.4, r + 0.4, Math.PI * 0.55, Math.PI * 1.95); ctx.lineTo(-r - 3, 2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1.4, -0.6, 1.4, 1.2);
+      break;
+    }
+    case 'cowl': {
+      ctx.fillStyle = out; ctx.beginPath(); ctx.moveTo(-r - 2.5, r + 1.5); ctx.lineTo(-r * 0.4, -r - 4.5); ctx.lineTo(r * 0.9, -r - 2); ctx.lineTo(r + 2, r + 1.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = hc; ctx.beginPath(); ctx.moveTo(-r - 1.4, r + 0.6); ctx.lineTo(-r * 0.3, -r - 3.2); ctx.lineTo(r * 0.7, -r - 1.2); ctx.lineTo(r + 1, r + 0.6); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = col('#0a0810'); ctx.beginPath(); ctx.arc(1, 0.4, r - 1, 0, TAU); ctx.fill();
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1, -0.2, 1.4, 1.2); ctx.fillRect(-1, -0.2, 1, 1.2);
+      break;
+    }
+    case 'helm': {
+      ctx.fillStyle = hc; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = col('#0a0c10'); ctx.fillRect(-0.5, -1, r + 0.5, 1.6);
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1.5, -0.8, 1.6, 1.1);
+      ctx.fillStyle = col(L.trim); ctx.fillRect(-1, -r - 1.5, 2, 2.5);
+      break;
+    }
+    case 'dome': {
+      ctx.fillStyle = hc; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = col(L.eye); ctx.fillRect(0.5, -1, r - 0.5, 2);
+      break;
+    }
+    case 'spike': {
+      ctx.fillStyle = out; ctx.beginPath(); ctx.moveTo(-r - 0.5, -0.5); ctx.lineTo(0, -r - 2.5); ctx.lineTo(r + 6, -r + 1); ctx.lineTo(r, 0.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = hc; ctx.beginPath(); ctx.moveTo(-r + 0.5, -1); ctx.lineTo(0, -r - 1.2); ctx.lineTo(r + 4, -r + 1); ctx.lineTo(r - 0.6, -0.4); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1.2, 0, 1.5, 1.2);
+      break;
+    }
+    case 'candle': {
+      const fl = Math.sin((f.t || 0) * 17) * 0.6;
+      ctx.fillStyle = col('#f4ecd0'); ctx.fillRect(-1.8, -r - 4, 3.6, 4.5);
+      ctx.fillStyle = col(L.skin); ctx.beginPath(); ctx.arc(-r + 1, -r + 1.5, 1.6, 0, TAU); ctx.arc(r - 1.4, -r + 2, 1.4, 0, TAU); ctx.fill();   // drips
+      ctx.fillStyle = '#ffb040'; ctx.beginPath(); ctx.ellipse(fl * 0.4, -r - 6.2, 1.7, 2.8 + fl * 0.4, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#fff6c0'; ctx.beginPath(); ctx.ellipse(fl * 0.3, -r - 5.6, 0.8, 1.5, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1.2, -0.6, 1.3, 1.5); ctx.fillRect(-1, -0.6, 1.1, 1.5);
+      break;
+    }
+    case 'bare': {
+      ctx.fillStyle = col(L.dark); ctx.fillRect(0.4, 1.4, r - 0.6, 1);
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1.3, -1, 1.5, 1.5);
+      ctx.fillStyle = col('#1a2420'); ctx.fillRect(-1.2, -1, 1.2, 1.5);
+      break;
+    }
+    case 'bellhelm': {
+      ctx.fillStyle = out; ctx.beginPath(); ctx.moveTo(-r - 3.5, r + 1.5); ctx.quadraticCurveTo(-r - 1.5, -r - 5.5, 0, -r - 5.5); ctx.quadraticCurveTo(r + 1.5, -r - 5.5, r + 3.5, r + 1.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = hc; ctx.beginPath(); ctx.moveTo(-r - 2.4, r + 0.5); ctx.quadraticCurveTo(-r - 0.8, -r - 4.4, 0, -r - 4.4); ctx.quadraticCurveTo(r + 0.8, -r - 4.4, r + 2.4, r + 0.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = col(shade(L.hatColor, 1.3)); ctx.fillRect(-r - 2, r - 1.2, r * 2 + 4, 1.2);
+      ctx.fillStyle = col('#0c0704'); ctx.fillRect(-0.5, -1.2, r + 2, 2);
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1.6, -1, 2, 1.5);
+      break;
+    }
+    case 'mitre': {
+      ctx.fillStyle = out; ctx.beginPath(); ctx.moveTo(-r - 0.5, -r + 1.5); ctx.lineTo(0, -r - 10.5); ctx.lineTo(r + 0.5, -r + 1.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = hc; ctx.beginPath(); ctx.moveTo(-r + 0.5, -r + 1); ctx.lineTo(0, -r - 9); ctx.lineTo(r - 0.5, -r + 1); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = col(L.trim); ctx.fillRect(-0.6, -r - 7, 1.2, 7);
+      ctx.fillStyle = col('#0a0c14'); ctx.beginPath(); ctx.arc(0.6, 0.4, r - 0.8, 0, TAU); ctx.fill();
+      ctx.fillStyle = col(L.eye); ctx.fillRect(1.2, -0.4, 1.5, 1.3); ctx.fillRect(-1.2, -0.4, 1.2, 1.3);
+      break;
+    }
+    default: break;
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- creatures that are not people
+export function drawGloomwing(ctx, x, y, facing, t, o = {}) {
+  ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.scale(facing, 1);
+  if (o.alpha !== undefined) ctx.globalAlpha *= o.alpha;
+  const flap = Math.sin(t * (o.fast ? 26 : 14));
+  const body = o.flash ? '#ffffff' : '#3a2d4a', wing = o.flash ? '#ffffff' : '#5a4670', out = '#08060c';
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = out; ctx.beginPath(); ctx.moveTo(0, -2); ctx.quadraticCurveTo(s * 9, -9 - flap * 7, s * 15, -3 - flap * 9); ctx.quadraticCurveTo(s * 10, 1 - flap * 3, s * 7, 4 - flap * 2); ctx.lineTo(0, 3); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = wing; ctx.beginPath(); ctx.moveTo(0, -1); ctx.quadraticCurveTo(s * 8, -7 - flap * 7, s * 13.5, -3 - flap * 8.5); ctx.quadraticCurveTo(s * 9, 0 - flap * 3, s * 6, 3 - flap * 2); ctx.lineTo(0, 2); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = out; ctx.beginPath(); ctx.ellipse(0, 0, 5.5, 6.5, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = body; ctx.beginPath(); ctx.ellipse(0, 0, 4.5, 5.5, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = o.eye || '#ffd28a'; ctx.beginPath(); ctx.arc(1.5, -1, 2, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#1a0e08'; ctx.fillRect(1.8, -1.8, 1.2, 1.8);
+  ctx.restore();
+}
+
+export function drawSkitter(ctx, x, y, facing, t, o = {}) {
+  ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.scale(facing, 1);
+  if (o.alpha !== undefined) ctx.globalAlpha *= o.alpha;
+  const out = '#070a08', body = o.flash ? '#ffffff' : '#4a6a52', lift = o.air ? -2 : 0;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) {
+    const ph = t * (o.moving ? 22 : 3) + i * 2.1;
+    for (const s of [-1, 1]) {
+      const kx = s * (3 + i * 2.2), fx = s * (5.5 + i * 2.6) + Math.sin(ph + s) * 1.5 * (o.moving ? 1 : 0.2);
+      seg(ctx, [s * 2, -4 + lift, kx, -8 + lift - (o.crouch || 0) * 2, fx, o.air ? -1 : 0], 1.3, body, out);
+    }
+  }
+  ctx.fillStyle = out; ctx.beginPath(); ctx.ellipse(0, -5 + lift + (o.crouch || 0) * 2, 6, 4.6, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = body; ctx.beginPath(); ctx.ellipse(0, -5 + lift + (o.crouch || 0) * 2, 5, 3.6, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = o.eye || '#d8ff9a'; ctx.fillRect(2, -6.5 + lift + (o.crouch || 0) * 2, 1.6, 1.6); ctx.fillRect(-0.2, -6.8 + lift + (o.crouch || 0) * 2, 1.3, 1.3);
+  ctx.restore();
+}
+
+export function drawSpitter(ctx, x, y, t, o = {}) {
+  // hangs from the ceiling at (x, y)
+  ctx.save(); ctx.translate(Math.round(x), Math.round(y));
+  if (o.alpha !== undefined) ctx.globalAlpha *= o.alpha;
+  const out = '#070a08', body = o.flash ? '#ffffff' : '#5a7a4a', sw = Math.sin(t * 2) * 1.5, puff = (o.puff || 0) * 3;
+  seg(ctx, [0, 0, sw * 0.5, 6, sw, 11], 3, o.flash ? '#ffffff' : '#3a5232', out);
+  ctx.fillStyle = out; ctx.beginPath(); ctx.ellipse(sw, 16, 7.5 + puff, 7 + puff, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = body; ctx.beginPath(); ctx.ellipse(sw, 16, 6.5 + puff, 6 + puff, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = o.glow || '#c8ff7a'; ctx.beginPath(); ctx.ellipse(sw + (o.aim || 0) * 2.5, 19, 2.6 + puff * 0.6, 2 + puff * 0.8, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#132010'; ctx.beginPath(); ctx.ellipse(sw + (o.aim || 0) * 2.5, 19.3, 1.3, 1, 0, 0, TAU); ctx.fill();
+  ctx.restore();
+}

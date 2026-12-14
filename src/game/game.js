@@ -1,0 +1,467 @@
+// The run: biome to biome, death to death. Owns the world state and the rules that tie it together.
+import { RNG, clamp, rnd } from '../core/util.js';
+import { T, F_VINE } from '../world/tiles.js';
+import { BIOMES, FIRST_BIOME, BIOME_STAGE } from '../world/biomes.js';
+import { generateLevel, growVine } from '../world/levelgen.js';
+import { Level } from '../world/level.js';
+import { Fx } from './fx.js';
+import { Player } from './player.js';
+import { Enemy } from './enemies.js';
+import { Boss } from './bosses.js';
+import { Prop, hasPropType } from './props.js';
+import { ITEMS, RARITY, STATS, RITES, AFFIXES, makeItem, rollLoot, itemPower } from './items.js';
+import { makeShot, updateProjectiles, updateZones, updateTraps, updatePickups, floorBelow, dropBrass, dropResonance } from './entities.js';
+import { promptFor } from '../core/input.js';
+
+export const GAME_TITLE = 'TOLLBOUND';
+const START_POOL = ['sabre', 'bow', 'buckler', 'firepot', 'snare', 'fangs', 'needle', 'knives'];
+
+// Permanent things the Tuner sells for resonance.
+export const UNLOCKS = [
+  { id: 'flask2', name: 'Second Draught', desc: 'Carry one more healing flask.', cost: 20 },
+  { id: 'flask3', name: 'Third Draught', desc: 'Carry one more healing flask.', cost: 60, needs: 'flask2' },
+  { id: 'purse', name: 'Sewn Purse', desc: 'Begin each life with 60 brass.', cost: 15 },
+  { id: 'heirloom', name: 'Heirloom Edge', desc: 'Begin each life with a Fine sabre.', cost: 40 },
+  { id: 'rite', name: 'First Rite', desc: 'Begin each life with one random rite.', cost: 80 },
+  ...Object.keys(ITEMS).filter((id) => !START_POOL.includes(id)).map((id) => ({ id: 'bp_' + id, item: id, name: ITEMS[id].name, desc: 'Adds it to the citadel. ' + ITEMS[id].blurb, cost: ITEMS[id].tier >= 2 ? 30 : 15 })),
+];
+
+const SIGIL_TEXT = {
+  rootcall: ['SIGIL OF ROOTCALL', 'Sleeping roots will climb for you - in this life and every one after.'],
+  breaker: ['SIGIL OF THE BREAKER', 'Plunge onto cracked floors (down + jump in the air) to shatter them. Forever.'],
+};
+const TIPS = [
+  'Lost health lingers as a pale bar. Strike back quickly to win it home.',
+  'A yellow glint can be parried or rolled. A red one can only be dodged.',
+  'Every weapon crits in its own way. Read the card, then fight to its rule.',
+  'Melee hits refill your ranged ammunition and shorten skill cooldowns.',
+  'Roll or strike through a door to stun whoever waits behind it.',
+  'Cracked walls hide rooms. Hit anything that looks wrong.',
+  'Unbanked resonance is lost when you die. The Tuner keeps it safe.',
+  'Down + jump in the air is a plunge. It stuns what it lands on.',
+  'Bulwarks block from the front. Roll behind, break the guard, or use something that ignores shields.',
+  'Drop through thin platforms with down + jump.',
+];
+
+export function itemLines(item, player) {
+  const d = item.def, out = [];
+  const pw = itemPower(item, player);
+  const stat = d.stats.map((s) => STATS[s].name).join(' / ');
+  if (d.kind === 'shield') out.push(`Blocks ${Math.round((item.affixes.includes('bastion') ? 0.9 : d.block) * 100)}%  ·  ${stat}`);
+  else if (d.kind === 'skill') out.push(`${pw ? pw + ' damage  ·  ' : ''}${d.cd}s cooldown  ·  ${stat}`);
+  else out.push(`${pw}${d.moves[0].shot && d.moves[0].shot.count ? ' x' + d.moves[0].shot.count : ''} damage  ·  ${d.ammo ? d.ammo + ' shots  ·  ' : ''}${stat}`);
+  out.push(d.critText || d.blurb);
+  for (const a of item.affixes) out.push('+ ' + AFFIXES[a].text);
+  return out;
+}
+export const itemTitle = (item) => `${item.rarity ? RARITY[item.rarity].name + ' ' : ''}${item.def.name}${item.level > 1 ? '  ' + roman(item.level) : ''}`;
+function roman(n) { return ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][n] || String(n); }
+
+export class Game {
+  constructor({ input, audio, renderer, storage }) {
+    this.input = input; this.audio = audio; this.renderer = renderer; this.storage = storage;
+    this.fx = new Fx();
+    this.meta = this.loadMeta();
+    this.audio.setMuted(!!this.meta.muted);
+    this.state = 'title'; this.menu = null; this.mapOpen = false; this.teleport = null;
+    this.time = 0; this.realTime = 0; this.frozen = false;
+    this.toasts = []; this.banner = null; this.transition = null; this.summary = null; this.boss = null;
+    this.enemies = []; this.props = []; this.projectiles = []; this.zones = []; this.traps = []; this.pickups = [];
+    this.hud = { pulse() {} };
+    this.run = this.blankRun();
+    this.player = new Player(this);
+    this.loadBiome('lull', true);
+  }
+
+  // ------------------------------------------------------------ persistence
+  loadMeta() {
+    const base = { v: 1, sigils: {}, unlocked: [], upgrades: {}, resonance: 0, muted: false, stats: { runs: 0, wins: 0, kills: 0, best: 0, bosses: 0 } };
+    try { const raw = this.storage.get(); if (raw) { const m = JSON.parse(raw); return { ...base, ...m, stats: { ...base.stats, ...(m.stats || {}) } }; } } catch (e) { /* fresh start */ }
+    return base;
+  }
+  saveMeta() { try { this.storage.set(JSON.stringify(this.meta)); } catch (e) { /* storage unavailable: progress lasts for this session */ } }
+  lootPool() { return Object.keys(ITEMS).filter((id) => START_POOL.includes(id) || this.meta.unlocked.includes(id)); }
+
+  // ------------------------------------------------------------ run flow
+  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0 }; }
+  startRun() {
+    const up = this.meta.upgrades;
+    this.run = this.blankRun();
+    this.state = 'play'; this.summary = null; this.boss = null;
+    const p = this.player = new Player(this);
+    p.flaskMax = 1 + (up.flask2 ? 1 : 0) + (up.flask3 ? 1 : 0); p.flask = p.flaskMax;
+    p.weapons[0] = makeItem('sabre', 1, up.heirloom ? 1 : 0);
+    p.brass = up.purse ? 60 : 0;
+    if (up.rite) { const ids = Object.keys(RITES); p.perks.add(ids[(Math.random() * ids.length) | 0]); }
+    p.recalc(); p.hp = p.maxHp;
+    this.meta.stats.runs++; this.saveMeta();
+    this.loadBiome(FIRST_BIOME);
+    // a first choice: reach, or a guard
+    const s = this.level.playerStart;
+    this.props.push(new Prop(this, { type: 'item', x: s.x + 52, y: s.y, item: makeItem('bow', 1, 0) }));
+    this.props.push(new Prop(this, { type: 'item', x: s.x + 88, y: s.y, item: makeItem('buckler', 1, 0) }));
+    if (this.meta.stats.runs <= 2) this.toast(`${promptFor(this.input, 'left')}/${promptFor(this.input, 'right')} move · ${promptFor(this.input, 'jump')} jump · ${promptFor(this.input, 'roll')} roll · ${promptFor(this.input, 'attack')} strike · ${promptFor(this.input, 'interact')} take`, 9);
+  }
+  loadBiome(id, title = false) {
+    const biome = BIOMES[id], run = this.run, p = this.player;
+    if (!biome.rest) { run.tier = biome.tier; run.stage = BIOME_STAGE[id]; run.path.push(id); this.meta.stats.best = Math.max(this.meta.stats.best, run.stage); }
+    const seed = (run.seed + run.path.length * 9973 + (biome.rest ? 7 : 0)) >>> 0;
+    const data = generateLevel(biome, seed, { sigils: this.meta.sigils });
+    const L = this.level = new Level(data, biome);
+    this.palette = biome.palette; this.biome = biome;
+    this.enemies = []; this.props = []; this.projectiles = []; this.zones = []; this.traps = []; this.pickups = [];
+    this.fx.clear(); this.boss = null; this.nearProp = null; this.mapOpen = false; this.teleport = null;
+    p.x = L.playerStart.x; p.y = L.playerStart.y; p.reset(); p.facing = 1;
+    const shopRng = new RNG(seed ^ 0x5bd1);
+    const pool = this.lootPool();
+    let shopN = 0;
+    for (const s of L.spawns) {
+      switch (s.type) {
+        case 'enemy': this.enemies.push(new Enemy(this, s.enemy, { ...s, y: s.air ? s.y - 8 : s.y, guardian: s.guardian && !this.meta.sigils[s.guardian] ? s.guardian : null })); break;
+        case 'boss': { const b = new Boss(this, s.boss, s); this.enemies.push(b); break; }
+        case 'brass': this.pickups.push({ type: 'pile', x: s.x, y: s.y, amount: s.amount, t: 0 }); break;
+        case 'gem': this.pickups.push({ type: 'gem', x: s.x, y: s.y, amount: s.amount, t: 0 }); break;
+        case 'food': this.pickups.push({ type: 'food', x: s.x, y: s.y, t: 0 }); break;
+        case 'shopItem': {
+          const kinds = [['melee', 'ranged', 'shield'], ['skill'], ['melee', 'ranged', 'skill', 'shield']][shopN++ % 3];
+          const item = rollLoot(shopRng, pool, Math.max(1, s.level), { kinds, luck: 0.12, exclude: this.props.filter((q) => q.type === 'item' && q.price).map((q) => q.item.id) });
+          const price = Math.round(45 * biome.tier * (1 + 0.6 * item.rarity) / 5) * 5;
+          this.props.push(new Prop(this, { type: 'item', x: s.x, y: s.y, room: s.room, item, price }));
+          break;
+        }
+        case 'window': break;
+        default: if (hasPropType(s.type)) this.props.push(new Prop(this, s));
+      }
+    }
+    // portals
+    for (const ex of L.exits) {
+      if (biome.rest) {
+        const pend = run.pending ? run.pending[ex.index] : null;
+        if (title || !pend) continue;
+        const pr = new Prop(this, { type: 'exit', x: ex.x, y: ex.y, room: ex.room, exit: ex, dest: pend.to });
+        pr.sealed = !!pend.gate && !this.meta.sigils[pend.gate]; pr.gate = pend.gate;
+        this.props.push(pr);
+      } else this.props.push(new Prop(this, { type: 'exit', x: ex.x, y: ex.y, room: ex.room, exit: ex, dest: biome.final ? 'victory' : biome.boss ? 'lull' : ex.to }));
+    }
+    this.renderer.setLevel(this);
+    L.reveal(p.x, p.y - 16, 12);
+    if (!title) {
+      this.banner = { title: biome.name, sub: biome.blurb, t: 3.6 };
+      if (biome.boss) { this.calmSpec = { ...biome.music, bpm: 66, boss: false, calm: true }; this.audio.setMusic(this.calmSpec); }
+      else this.audio.setMusic(biome.music);
+    } else this.audio.setMusic(biome.music);
+    this.saveMeta();
+  }
+  destName(id) { return id === 'victory' ? 'the open sky' : BIOMES[id] ? BIOMES[id].name : 'the dark'; }
+  fadeTo(action, dur = 0.7) { if (!this.transition) this.transition = { t: 0, dur, action, done: false }; }
+  takeExit(pr) {
+    const biome = this.biome;
+    if (pr.sealed) { this.toast(pr.gate === 'breaker' ? 'Sealed. This way opens to the Sigil of the Breaker.' : 'Sealed. This way opens to the Sigil of Rootcall.'); this.audio.play('deny'); return; }
+    this.audio.play('portal');
+    if (biome.final) { this.fadeTo(() => this.victory(), 1.2); return; }
+    if (biome.rest) { const dest = pr.dest; this.fadeTo(() => this.loadBiome(dest)); return; }
+    this.run.pending = biome.boss ? biome.exits : [biome.exits[pr.exit.index] || biome.exits[0]];
+    this.fadeTo(() => this.loadBiome('lull'));
+  }
+  onPlayerDeath() {
+    const p = this.player, run = this.run;
+    this.state = 'dying'; this.endT = 0;
+    this.audio.setMusic(null);
+    this.meta.stats.kills += run.kills;
+    this.summary = { title: 'THE BELL TOLLS FOR YOU', win: false, lines: [
+      ['Fell in', this.biome.rest ? 'The Lull' : this.biome.name], ['Slain', String(run.kills)], ['Brass gathered', String(run.brass)],
+      ['Resonance lost', String(p.resonance)], ['Time', fmtTime(run.time)],
+    ], tip: TIPS[(Math.random() * TIPS.length) | 0] };
+    this.saveMeta();
+  }
+  victory() {
+    const p = this.player, run = this.run;
+    this.state = 'victory'; this.endT = 0;
+    this.meta.stats.wins++; this.meta.stats.kills += run.kills; this.meta.resonance += p.resonance;
+    this.summary = { title: 'THE BELL IS SILENT', win: true, lines: [
+      ['Route', run.path.map((id) => BIOMES[id].name.replace('The ', '')).join(' > ')], ['Slain', String(run.kills)], ['Blows taken', String(run.hitsTaken)],
+      ['Resonance banked', String(p.resonance)], ['Time', fmtTime(run.time)],
+    ], tip: 'The citadel will rise again, reshuffled. Other roads are still sealed.' };
+    p.resonance = 0;
+    this.audio.setMusic(null); this.audio.play('victory');
+    this.saveMeta();
+  }
+  toTitle() {
+    this.state = 'title'; this.summary = null; this.run = this.blankRun(); this.player = new Player(this);
+    this.loadBiome('lull', true);
+  }
+
+  // ------------------------------------------------------------ helpers the world calls
+  shoot(o) { const s = makeShot(o); this.projectiles.push(s); return s; }
+  addZone(z) { this.zones.push(z); }
+  addTrap(t) { for (let i = this.traps.length - 1; i >= 0; i--) if (this.traps[i].type === t.type) this.traps.splice(i, 1); this.traps.push(t); }
+  groundAt(x, y) { return floorBelow(this.level, x, y); }
+  toast(text, t = 4) { if (this.toasts.length && this.toasts[this.toasts.length - 1].text === text) { this.toasts[this.toasts.length - 1].t = t; return; } this.toasts.push({ text, t, max: t }); if (this.toasts.length > 3) this.toasts.shift(); }
+  dropItem(item, x, y, opts = {}) { const pr = new Prop(this, { type: 'item', x, y: this.groundAt(x, y - 12), item, pop: true, ...opts }); this.props.push(pr); return pr; }
+  onSecretFound() { this.run.secrets++; this.toast('A hidden room.'); this.audio.play('scroll', 0.7); }
+  onEliteDeath(e) {
+    const item = rollLoot(new RNG((Math.random() * 1e9) | 0), this.lootPool(), this.run.tier + 1, { minRarity: 2 });
+    this.dropItem(item, e.x, e.y);
+    if (e.guardian && !this.meta.sigils[e.guardian]) this.props.push(new Prop(this, { type: 'sigil', x: e.x + 26, y: this.groundAt(e.x + 26, e.y - 12), sigil: e.guardian }));
+    this.fx.slow(0.5, 0.35); this.fx.addShake(8);
+  }
+  startBoss(b) {
+    this.boss = b;
+    for (const pr of this.props) if (pr.type === 'bossDoor') { pr.blocker.open = false; pr.locked = true; }
+    this.banner = { title: b.def.name, sub: b.def.title, t: 3.2, boss: true };
+    this.audio.setMusic(this.biome.music); this.audio.play('bell', 1, 0.5);
+    this.fx.addShake(6);
+  }
+  onBossDeath(b) {
+    const p = this.player;
+    this.boss = null;
+    for (const pr of this.props) if (pr.type === 'bossDoor') { pr.blocker.open = true; pr.locked = false; }
+    for (const ex of this.level.exits) ex.locked = false;
+    for (let i = this.projectiles.length - 1; i >= 0; i--) if (this.projectiles[i].owner === 'enemy') this.projectiles.splice(i, 1);
+    this.zones.length = 0;
+    this.fx.slow(1.8, 0.2); this.fx.stop(0.3); this.fx.addShake(14); this.fx.flash('#ffffff', 0.7);
+    this.fx.burst(b.x, b.y - b.h / 2, 60, { colors: [b.def.blood, '#ffffff', '#ffe9a8'], speed: 320, life: 1.4, size: 3.4, gravity: 300, glow: true });
+    for (let k = 0; k < 3; k++) this.fx.ring(b.x, b.y - b.h / 2, { r: 90 + k * 60, color: b.def.blood, life: 0.5 + k * 0.2, width: 4 });
+    this.audio.play('killBig'); this.audio.play('bell', 1, 0.5);
+    this.audio.setMusic(this.calmSpec);
+    this.meta.stats.bosses++;
+    dropResonance(this, b.x, b.y - b.h / 2, 12 + this.run.tier * 2);
+    this.dropItem(rollLoot(new RNG((Math.random() * 1e9) | 0), this.lootPool(), this.run.tier + 1, { minRarity: 2, luck: 0.3 }), b.x - 30, b.y);
+    for (const dx of [30, 62]) this.props.push(new Prop(this, { type: 'scroll', x: clamp(b.x + dx, b.arena.x0, b.arena.x1), y: this.groundAt(clamp(b.x + dx, b.arena.x0, b.arena.x1), b.y - 12) }));
+    p.heal(Math.round(p.maxHp * 0.3)); p.flask = Math.min(p.flaskMax, p.flask + 1);
+    this.banner = { title: b.def.name.replace('The ', 'THE ').toUpperCase() + ' FALLS', sub: 'The way on is open.', t: 4 };
+    this.saveMeta();
+  }
+  takeSigil(pr) {
+    pr.dead = true;
+    this.meta.sigils[pr.sigil] = true; this.saveMeta();
+    const txt = SIGIL_TEXT[pr.sigil];
+    this.banner = { title: txt[0], sub: txt[1], t: 6 };
+    this.audio.play('sigil'); this.fx.flash('#58d6c9', 0.5); this.fx.ring(pr.x, pr.y - 20, { r: 160, color: '#58d6c9', life: 0.8, width: 4 }); this.fx.slow(0.6, 0.4);
+    if (pr.sigil === 'rootcall') {
+      const L = this.level;
+      for (const s of L.spawns) if (s.type === 'root' && !s.grown) { growVine(L, s); for (let y = s.cy; y > 0 && (L.flags[y * L.w + s.cx] & F_VINE); y--) L.touch(s.cx, y); }
+      for (const q of this.props) if (q.type === 'root') q.grown = true;
+    }
+  }
+
+  // ------------------------------------------------------------ interactions
+  openChest(pr) {
+    const p = this.player;
+    pr.opened = true;
+    const rng = new RNG((Math.random() * 1e9) | 0);
+    const item = rollLoot(rng, this.lootPool(), pr.level + (pr.cursed ? 1 : 0), { luck: pr.cursed ? 0.35 : 0.12, minRarity: pr.cursed ? 2 : 0, exclude: [p.weapons[0] && p.weapons[0].id, p.weapons[1] && p.weapons[1].id].filter(Boolean) });
+    this.dropItem(item, pr.x, pr.y - 6);
+    dropBrass(this, pr.x, pr.y - 10, Math.round(rnd(18, 30) * this.run.tier * (pr.cursed ? 2.5 : 1)));
+    this.audio.play('pickup'); this.fx.burst(pr.x, pr.y - 12, 14, { color: pr.cursed ? '#ff5a8a' : '#ffd76a', speed: 120, life: 0.5, glow: true, gravity: 200 });
+    if (pr.cursed) {
+      p.curse = 10; this.audio.play('curse'); this.fx.flash('#ff5a8a', 0.35); this.fx.addShake(6);
+      this.banner = { title: 'CURSED', sub: 'One blow will kill you. Ten kills lift it.', t: 4.5, boss: true };
+    }
+  }
+  takeItem(pr) {
+    const p = this.player, item = pr.item, skill = item.def.kind === 'skill';
+    if (pr.price && p.brass < pr.price) { this.toast('Not enough brass.'); this.audio.play('deny'); return; }
+    const slots = skill ? p.skills : p.weapons;
+    const names = skill ? ['skill1', 'skill2'] : ['attack', 'alt'];
+    const equip = (i) => {
+      if (pr.price) { p.brass -= pr.price; pr.price = 0; }
+      const old = slots[i];
+      slots[i] = item; pr.dead = true;
+      if (old) this.dropItem(old, p.x - p.facing * 14, p.y, { pop: true });
+      p.recalc(); p.atk = null; p.combo = 0;
+      this.audio.play('equip'); this.fx.text(p.x, p.y - 50, item.def.name, { color: RARITY[item.rarity].color, size: 8, life: 1.2, vy: -30 });
+      this.closeMenu();
+    };
+    const free = slots.indexOf(null);
+    if (free >= 0) { equip(free); return; }
+    this.openMenu({ kind: 'item', title: pr.price ? `Buy for ${pr.price} brass?` : 'Take it?', newItem: item, cancellable: true,
+      options: [
+        ...slots.map((old, i) => ({ label: `Replace  [${promptFor(this.input, names[i])}]`, item: old, action: () => equip(i) })),
+        { label: 'Leave it', action: () => this.closeMenu() },
+      ] });
+  }
+  menuScroll(pr) {
+    const p = this.player;
+    this.openMenu({ kind: 'cards', title: 'A scroll of the drowned', sub: 'Choose what it teaches you.', cancellable: true,
+      options: Object.keys(STATS).map((id) => {
+        const s = STATS[id], scaled = [...p.weapons, ...p.skills].filter((it) => it && it.def.stats.includes(id)).map((it) => it.def.name);
+        return { label: `${s.name}  ${p.stats[id]} > ${p.stats[id] + 1}`, color: s.color, desc: [s.blurb, `+13% damage for ${s.name} gear`, `+${Math.round(s.hp * Math.pow(0.93, p.scrolls) * 100)}% health`, scaled.length ? 'Empowers: ' + scaled.join(', ') : 'Nothing you carry uses it'],
+          action: () => { p.addScroll(id); pr.used = true; this.audio.play('scroll'); this.fx.ring(p.x, p.y - 18, { r: 70, color: s.color, life: 0.5, width: 3 }); this.fx.burst(p.x, p.y - 20, 20, { color: s.color, speed: 120, life: 0.7, glow: true, gravity: -60 }); this.closeMenu(); } };
+      }) });
+  }
+  menuRites(pr) {
+    const p = this.player;
+    if (!pr.choices) { const ids = Object.keys(RITES).filter((id) => !p.perks.has(id)); const rng = new RNG((this.run.seed + this.run.path.length * 31) >>> 0); pr.choices = rng.shuffle(ids).slice(0, 3); }
+    this.openMenu({ kind: 'cards', title: 'The rites of the bell', sub: 'One will stay with you until you die.', cancellable: true,
+      options: pr.choices.map((id) => ({ label: RITES[id].name, color: '#b684f5', desc: [RITES[id].text],
+        action: () => { p.perks.add(id); p.recalc(); pr.used = true; this.audio.play('scroll'); this.fx.burst(p.x, p.y - 20, 24, { color: '#b684f5', speed: 130, life: 0.7, glow: true, gravity: -60 }); this.closeMenu(); } })) });
+  }
+  menuTuner() {
+    const p = this.player, m = this.meta;
+    if (p.resonance > 0) { m.resonance += p.resonance; this.toast(`${p.resonance} resonance is safe with the Tuner.`); p.resonance = 0; this.audio.play('gem'); this.saveMeta(); }
+    const sel = this.menu && this.menu.kind === 'tuner' ? this.menu.sel : 0;
+    const owned = (u) => (u.item ? m.unlocked.includes(u.item) : !!m.upgrades[u.id]);
+    const list = UNLOCKS.filter((u) => !owned(u) && (!u.needs || m.upgrades[u.needs]));
+    this.openMenu({ kind: 'tuner', title: 'The Tuner', sub: `"What you bring me, the bell cannot take."   Resonance: ${m.resonance}`, cancellable: true, sel,
+      options: [
+        ...list.map((u) => ({ label: u.name, desc: [u.desc], tag: String(u.cost), disabled: m.resonance < u.cost, itemId: u.item,
+          action: () => { m.resonance -= u.cost; if (u.item) m.unlocked.push(u.item); else m.upgrades[u.id] = true; if (u.id === 'flask2' || u.id === 'flask3') { p.flaskMax++; p.flask++; } this.saveMeta(); this.audio.play('scroll'); this.menuTuner(); } })),
+        { label: list.length ? 'Leave' : 'There is nothing left to teach you. Leave', action: () => this.closeMenu() },
+      ] });
+    this.menu.sel = Math.min(sel, this.menu.options.length - 1);
+  }
+  menuForge() {
+    const p = this.player;
+    const sel = this.menu && this.menu.kind === 'forge' ? this.menu.sel : 0;
+    const gear = [...p.weapons, ...p.skills].filter(Boolean);
+    const cost = (it) => Math.round(50 * it.level * (1 + 0.4 * it.rarity) * (1 + 0.35 * this.run.forged) / 5) * 5;
+    this.openMenu({ kind: 'forge', title: 'The Forge', sub: `Tempering raises an item's level (+10% power).   Brass: ${p.brass}`, cancellable: true, sel,
+      options: [
+        ...gear.map((it) => ({ label: `${it.def.name}  ${roman(it.level) || 'I'} > ${roman(it.level + 1)}`, item: it, tag: String(cost(it)), disabled: p.brass < cost(it),
+          action: () => { p.brass -= cost(it); it.level++; this.run.forged++; this.audio.play('clang'); this.audio.play('scroll', 0.6); this.fx.sparks(p.x, p.y - 20, -1.57, 16, '#ffb060'); this.menuForge(); } })),
+        { label: 'Leave', action: () => this.closeMenu() },
+      ] });
+    this.menu.sel = Math.min(sel, this.menu.options.length - 1);
+  }
+  openTeleport(from) {
+    const list = this.props.filter((q) => q.type === 'teleporter' && q.on);
+    this.mapOpen = true; this.teleport = { list, sel: Math.max(0, list.indexOf(from)), from };
+    this.input.clear();
+  }
+  openPause() {
+    this.openMenu({ kind: 'pause', title: 'Paused', cancellable: true, options: [
+      { label: 'Resume', action: () => this.closeMenu() },
+      { label: this.meta.muted ? 'Sound: off' : 'Sound: on', action: () => { this.meta.muted = !this.meta.muted; this.audio.setMuted(this.meta.muted); this.saveMeta(); this.closeMenu(); this.openPause(); this.menu.sel = 1; } },
+      { label: 'Abandon this life', action: () => { this.closeMenu(); if (this.state === 'play') this.player.die({}); } },
+    ] });
+  }
+  openMenu(m) { this.menu = { sel: 0, t: 0, ...m }; this.input.clear(); this.audio.play('ui'); }
+  closeMenu() { this.menu = null; this.input.clear(); }
+
+  // ------------------------------------------------------------ per tick
+  update(dt) {
+    const inp = this.input, fx = this.fx;
+    this.realTime += dt;
+    for (let i = this.toasts.length - 1; i >= 0; i--) { this.toasts[i].t -= dt; if (this.toasts[i].t <= 0) this.toasts.splice(i, 1); }
+    if (this.banner) { this.banner.t -= dt; if (this.banner.t <= 0) this.banner = null; }
+    this.audio.update(dt);
+    if (this.transition) {
+      const tr = this.transition; tr.t += dt;
+      if (!tr.done && tr.t >= tr.dur / 2) { tr.done = true; tr.action(); }
+      if (tr.t >= tr.dur) this.transition = null;
+      if (!tr.done) return;
+    }
+    if (this.menu) { this.updateMenu(dt); return; }
+    if (this.mapOpen) { this.updateMap(); return; }
+    if (this.state === 'title') {
+      this.time += dt; this.player.animT += dt;
+      for (const pr of this.props) pr.update(this, dt);
+      fx.update(dt, this.level); this.renderer.updateCamera(this, dt);
+      if (inp.pressed.confirm) { this.audio.unlock(); this.audio.play('uiOk'); this.fadeTo(() => this.startRun(), 0.8); }
+      return;
+    }
+    if (this.state === 'dead' || this.state === 'victory') {
+      this.endT += dt;
+      if (this.endT > 0.8 && inp.pressed.confirm) { inp.clear(); this.audio.play('uiOk'); this.fadeTo(() => this.toTitle(), 0.7); }
+      if (this.state === 'victory') return;
+    }
+    if (this.state === 'dying') { this.endT += dt; if (this.endT > 2.1) { this.state = 'dead'; this.endT = 0; } }
+    if (this.state === 'play') {
+      if (inp.take('pause')) { this.openPause(); return; }
+      if (inp.take('map')) { this.mapOpen = true; this.teleport = null; inp.clear(); return; }
+    }
+    // hit-stop freezes the world for a few frames; slow motion stretches it
+    if (fx.hitstop > 0) { fx.hitstop -= dt; fx.update(dt * 0.05, this.level); return; }
+    let sdt = dt;
+    if (fx.slowmo > 0) { fx.slowmo -= dt; sdt = dt * fx.slowScale; }
+    this.time += sdt;
+    if (this.state === 'play') this.run.time += dt;
+    const p = this.player, L = this.level;
+    p.update(sdt);
+    let hunted = 0;
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      e.active = Math.abs(e.x - p.x) < 600 && Math.abs(e.y - p.y) < 360;
+      if (e.active || e.dead) e.update(sdt);
+      if (e.aggro && e.active && !e.dead) hunted++;
+      if (e.dead && e.deadT > 0.45) this.enemies.splice(i, 1);
+    }
+    this.separate();
+    updateProjectiles(this, sdt); updateZones(this, sdt); updateTraps(this, sdt); updatePickups(this, sdt);
+    for (let i = this.props.length - 1; i >= 0; i--) {
+      const pr = this.props[i];
+      if (pr.dead) { this.props.splice(i, 1); continue; }
+      if (Math.abs(pr.x - p.x) < 520 && Math.abs(pr.y - p.y) < 330) pr.update(this, sdt);
+    }
+    fx.update(sdt, L);
+    this.renderer.updateCamera(this, dt);
+    this.audio.wantIntensity = this.boss ? 1 : hunted ? 1 : 0.25;
+    if (((this.realTime * 60) | 0) % 5 === 0) L.reveal(p.x, p.y - 16, 12);
+    if (p.y > L.pxH + 160 && !p.dead) { p.hp = 0; p.die({}); }
+    // what can be used here?
+    this.nearProp = null; this.nearLabel = null;
+    if (this.state === 'play' && !p.dead) {
+      let bd = 1e9;
+      for (const pr of this.props) {
+        const dx = Math.abs(pr.x - p.x);
+        if (dx > pr.w / 2 + 18 || dx >= bd || p.y < pr.y - pr.h - 20 || p.y > pr.y + 26) continue;
+        if (L.hiddenAtPx(pr.x, pr.y - 8)) continue;
+        const label = pr.prompt(this);
+        if (!label) continue;
+        bd = dx; this.nearProp = pr; this.nearLabel = label;
+      }
+      if (this.nearProp && inp.take('interact') && (p.state === 'normal' || p.state === 'guard')) this.nearProp.interact(this);
+    }
+  }
+  // keep walkers from stacking into one sprite
+  separate() {
+    const es = this.enemies;
+    for (let i = 0; i < es.length; i++) {
+      const a = es[i];
+      if (!a.active || a.dead || a.def.flying || a.def.boss) continue;
+      for (let j = i + 1; j < es.length; j++) {
+        const b = es[j];
+        if (!b.active || b.dead || b.def.flying || b.def.boss || Math.abs(a.y - b.y) > 20) continue;
+        const d = b.x - a.x, min = (a.w + b.w) * 0.4;
+        if (Math.abs(d) < min) { const push = (d >= 0 ? 1 : -1) * 28; if (!a.atk) a.vx -= push * 0.2; if (!b.atk) b.vx += push * 0.2; }
+      }
+    }
+  }
+  updateMenu(dt) {
+    const m = this.menu, inp = this.input, n = m.options.length;
+    m.t += dt;
+    const horiz = m.kind === 'cards';
+    if (inp.pressed[horiz ? 'left' : 'up'] || (horiz && inp.pressed.up)) { m.sel = (m.sel + n - 1) % n; this.audio.play('ui'); }
+    if (inp.pressed[horiz ? 'right' : 'down'] || (horiz && inp.pressed.down)) { m.sel = (m.sel + 1) % n; this.audio.play('ui'); }
+    if (m.t < 0.18) return;
+    if (inp.pressed.confirm) {
+      const o = m.options[m.sel];
+      if (o.disabled) { this.audio.play('deny'); return; }
+      this.audio.play('uiOk'); inp.clear(); o.action();
+    } else if (inp.pressed.cancel && m.cancellable) { this.closeMenu(); }
+  }
+  updateMap() {
+    const inp = this.input, tp = this.teleport;
+    if (tp) {
+      const n = tp.list.length;
+      if (inp.pressed.left || inp.pressed.up) { tp.sel = (tp.sel + n - 1) % n; this.audio.play('ui'); }
+      if (inp.pressed.right || inp.pressed.down) { tp.sel = (tp.sel + 1) % n; this.audio.play('ui'); }
+      if (inp.pressed.confirm) {
+        const dst = tp.list[tp.sel], p = this.player;
+        this.mapOpen = false; this.teleport = null; inp.clear();
+        if (dst !== tp.from) {
+          this.fx.burst(p.x, p.y - 20, 20, { color: this.palette.glow, speed: 120, life: 0.5, glow: true, gravity: -80 });
+          p.x = dst.x; p.y = dst.y; p.vx = 0; p.vy = 0;
+          this.renderer.snap(this); this.level.reveal(p.x, p.y - 16, 12);
+          this.fx.burst(p.x, p.y - 20, 20, { color: this.palette.glow, speed: 140, life: 0.5, glow: true, gravity: -80 }); this.fx.ring(p.x, p.y - 20, { r: 60, color: this.palette.glow, life: 0.4 });
+          this.audio.play('portal');
+        }
+        return;
+      }
+    }
+    if (inp.pressed.cancel || inp.pressed.map) { this.mapOpen = false; this.teleport = null; inp.clear(); }
+  }
+}
+
+function fmtTime(s) { const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`; }

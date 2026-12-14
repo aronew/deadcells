@@ -1,0 +1,623 @@
+// The Sexton: movement, combat actions and the pose that the rig draws.
+import { clamp, approach, lerp, sign, rnd, TAU } from '../core/util.js';
+import { T, isSolidTile, isLadderTile, isOneWayTile, LADDER_TOP, BREAKABLE, CRACKED, F_LIQUID, SPIKE } from '../world/tiles.js';
+import { MOVE } from './tuning.js';
+import { moveBody, boxHitsSolid, ladderCentreX, touchesSpike, rayDist, lineOfSight } from './physics.js';
+import { stepRun, stepGravity, LADDER_JUMP, LIQUID_SLOW } from './kinematics.js';
+import { ITEMS, STATS, RARITY, hasAffix, levelMult, itemCooldown } from './items.js';
+import { hitEnemy, blast, hurtPlayer, newStatus, tickStatus, wallBehind } from './combat.js';
+import { LOOKS, poseIdle, poseRun, poseAir, poseRoll, poseClimb, poseHurt, poseDrink, poseGuard, poseLedge, poseSlam, poseSwing, poseCast, poseThrow, blendPose, swingAngle } from '../render/rig.js';
+
+const ROLL_H = 18;
+
+export class Player {
+  constructor(g) {
+    this.g = g;
+    this.x = 0; this.y = 0; this.w = MOVE.bodyW; this.h = MOVE.bodyH; this.vx = 0; this.vy = 0;
+    this.onGround = false; this.onOneWay = false; this.dropT = 0; this.hitWall = 0;
+    this.facing = 1;
+    this.state = 'normal'; this.stateT = 0;
+    this.baseHp = 100; this.maxHp = 100; this.hp = 100; this.rally = 0; this.rallyDelay = 0;
+    this.barrier = 0; this.barrierT = 0; this.barrierCd = 0;
+    this.stats = { fervor: 0, cunning: 0, resolve: 0 }; this.hpBonus = 0; this.scrolls = 0;
+    this.weapons = [null, null]; this.skills = [null, null];
+    this.perks = new Set();
+    this.flask = 1; this.flaskMax = 1;
+    this.brass = 0; this.resonance = 0;
+    this.curse = 0;
+    this.st = newStatus();
+    this.def = { boss: false };
+    this.reset();
+  }
+  reset() {
+    this.coyote = 0; this.airJumps = 1; this.jumpHeld = false; this.cutDone = false;
+    this.rollCd = 0; this.invuln = 0; this.hurtT = 0; this.dead = false; this.deadT = 0;
+    this.atk = null; this.combo = 0; this.comboT = 0; this.comboHits = 0;
+    this.afterRoll = 0; this.riposte = 0; this.critNext = 0; this.rage = 0; this.haste = 0;
+    this.runPhase = 0; this.animT = 0; this.landT = 0; this.castT = 0; this.castKind = '';
+    this.parryFlash = 0; this.blockFlash = 0; this.mercyT = 0; this.unhit = 0;
+    this.pose = null; this.prevPose = null; this.blendT = 0; this.lastAnim = '';
+    this.ledge = null; this.secondWindUsed = false; this.perfectDodged = false;
+    this.liquidT = 0; this.safeX = this.x; this.safeY = this.y; this.fallPeak = 0;
+    this.state = 'normal'; this.stateT = 0; this.h = MOVE.bodyH; this.vx = 0; this.vy = 0;
+  }
+
+  // ------------------------------------------------------------ numbers
+  statMult(stats) {
+    let best = 0;
+    for (const s of stats) best = Math.max(best, this.stats[s] || 0);
+    return Math.pow(1.13, best);
+  }
+  recalc() {
+    const ratio = this.hp / this.maxHp;
+    let m = this.baseHp * (1 + this.hpBonus);
+    if (this.perks.has('glassbell')) m *= 0.75;
+    this.maxHp = Math.round(m);
+    this.hp = Math.max(1, Math.round(this.maxHp * ratio));
+    for (const w of this.weapons) if (w && w.def.ammo) {
+      const max = w.def.ammo + (hasAffix(w, 'quiver') ? 2 : 0) + (this.perks.has('deepquiver') ? 2 : 0);
+      if (max !== w.ammoMax) { w.ammo = Math.min(max, w.ammo + Math.max(0, max - w.ammoMax)); w.ammoMax = max; }
+    }
+  }
+  addScroll(stat) {
+    this.stats[stat]++;
+    this.scrolls++;
+    // each scroll is worth a little less health than the one before
+    this.hpBonus += STATS[stat].hp * Math.pow(0.93, this.scrolls - 1);
+    const before = this.maxHp;
+    this.recalc();
+    this.hp = Math.min(this.maxHp, this.hp + (this.maxHp - before) + Math.round(this.maxHp * 0.1));
+  }
+  heal(n) { this.hp = Math.min(this.maxHp, this.hp + n); }
+  guardItem() { return this.weapons.find((w) => w && w.def.kind === 'shield') || null; }
+  get speedMul() {
+    let m = 1;
+    if (this.perks.has('tailwind')) m *= this.haste > 0 ? 1.35 : 1.12;
+    if (this.st.frost > 0) m *= 0.7;
+    return m;
+  }
+
+  interrupt() {
+    if (this.state === 'heal' || this.state === 'attack' || this.state === 'guard' || this.state === 'climb' || this.state === 'ledge') this.setState('normal');
+    this.atk = null;
+  }
+  setState(s) {
+    if (this.state === 'roll' && s !== 'roll') { this.h = MOVE.bodyH; this.rollCd = MOVE.rollCooldown; this.afterRoll = 0.9; }
+    this.state = s; this.stateT = 0;
+  }
+
+  // ------------------------------------------------------------ per tick
+  update(dt) {
+    const g = this.g, inp = g.input, L = g.level;
+    this.animT += dt; this.stateT += dt;
+    for (const k of ['rollCd', 'invuln', 'hurtT', 'afterRoll', 'riposte', 'critNext', 'rage', 'haste', 'landT', 'castT', 'parryFlash', 'blockFlash', 'mercyT', 'dropT', 'barrierCd', 'comboT']) if (this[k] > 0) this[k] -= dt;
+    if (this.barrierT > 0) { this.barrierT -= dt; if (this.barrierT <= 0) this.barrier = 0; }
+    if (this.dead) { this.deadT += dt; stepGravity(this, dt); this.vx = approach(this.vx, 0, 600 * dt); moveBody(L, this, dt, L.blockers); return; }
+    this.unhit += dt;
+    if (this.comboT <= 0) { this.combo = 0; this.comboHits = 0; }
+    // rally: lost health that can still be won back
+    if (this.rally > 0) {
+      if (this.rallyDelay > 0) this.rallyDelay -= dt;
+      else this.rally = Math.max(0, this.rally - this.maxHp * 0.14 * dt);
+    }
+    const dot = tickStatus(this, dt, g);
+    if (dot > 0) { this.dotAcc = (this.dotAcc || 0) + dot; if (this.dotAcc >= 1) { const d = Math.floor(this.dotAcc); this.dotAcc -= d; this.hp -= d; if (this.hp <= 0) { this.hp = 0; this.die({}); return; } } }
+    // weapons recharge slowly on their own; melee hits are the fast way
+    for (const w of this.weapons) if (w && w.ammoMax) {
+      if (w.ammo < w.ammoMax) { w.regenT += dt * (this.perks.has('deepquiver') ? 2 : 1); if (w.regenT >= 2.4) { w.regenT = 0; w.ammo++; } } else w.regenT = 0;
+    }
+    for (const s of this.skills) if (s && s.cd > 0) s.cd = Math.max(0, s.cd - dt);
+
+    const inLiquid = (L.flagAtPx(this.x, this.y - 4) & F_LIQUID) !== 0;
+    if (inLiquid) {
+      this.liquidT += dt;
+      if (this.liquidT > 0.5) { this.liquidT = 0; hurtPlayer(g, { dmg: 2 + g.run.tier, src: 'dot', status: { poison: 2 + g.run.tier } }); if (Math.random() < 0.6) g.fx.burst(this.x, this.y - 4, 3, { color: g.palette.liquid || '#3fae5a', speed: 60, dir: -1.57, spread: 1, life: 0.4, gravity: 300 }); }
+    } else this.liquidT = 0;
+
+    switch (this.state) {
+      case 'roll': this.tickRoll(dt); break;
+      case 'climb': this.tickClimb(dt); break;
+      case 'ledge': this.tickLedge(dt); break;
+      case 'slam': this.tickSlam(dt); break;
+      default: this.tickNormal(dt, inLiquid); break;
+    }
+    if (this.dead) return;
+    // hazards
+    if (touchesSpike(L, this.x, this.y, this.w) && this.invuln <= 0) {
+      const r = hurtPlayer(g, { dmg: Math.round(8 + this.maxHp * 0.08), src: 'hazard', kb: 0, lift: 330, dir: -this.facing });
+      if (r === 'hit') { this.vx = -this.facing * 90; this.invuln = 1.0; }
+    }
+    if (this.onGround && !inLiquid && L.tileAtPx(this.x, this.y - 2) !== SPIKE) { this.safeX = this.x; this.safeY = this.y; }
+  }
+
+  tickNormal(dt, inLiquid) {
+    const g = this.g, inp = g.input, L = g.level;
+    const wasGround = this.onGround;
+    const locked = this.hurtT > 0.12;
+    let dir = locked ? 0 : inp.moveX;
+    let speed = this.speedMul * (inLiquid ? LIQUID_SLOW : 1);
+    const a = this.atk;
+    if (this.state === 'attack' && a) { if (this.onGround) speed *= a.move.shot ? 0.45 : 0.28; }
+    if (this.state === 'heal') speed *= 0.4;
+    if (this.state === 'guard') speed *= 0.3;
+    if (this.st.root > 0) speed = 0;
+    // facing: free to turn unless mid-swing
+    if (dir !== 0 && !(this.state === 'attack' && a && a.t > 0.03 && a.t < a.move.hit[1])) this.facing = dir;
+
+    stepRun(this, dir, dt, speed);
+    // ---- jump
+    if (this.onGround) { this.coyote = MOVE.coyote; this.airJumps = 1; } else this.coyote -= dt;
+    if (!locked && inp.peek('jump')) {
+      if (inp.held.down && this.onGround && this.onOneWay) {
+        inp.take('jump'); this.dropT = MOVE.dropThrough; this.onGround = false; this.coyote = 0;
+      } else if (inp.held.down && !this.onGround && this.coyote <= 0) {
+        inp.take('jump'); this.startSlam();
+        return;
+      } else if (this.coyote > 0) {
+        inp.take('jump'); this.jump(MOVE.jumpVel);
+      } else if (this.airJumps > 0) {
+        inp.take('jump'); this.airJumps--; this.jump(MOVE.doubleJumpVel, true);
+      }
+    }
+    if (!inp.held.jump && this.vy < 0 && !this.cutDone && this.jumping) { this.vy *= MOVE.jumpCut; this.cutDone = true; }
+    if (!this.onGround) stepGravity(this, dt, this.state === 'attack' && a && this.vy > 0 && a.t < a.move.hit[1] ? 0.55 : 1);
+    if (this.vy > 0) this.fallPeak = Math.max(this.fallPeak, this.vy);
+
+    // ---- actions
+    if (!locked) {
+      if (inp.peek('roll') && this.rollCd <= 0 && this.onGround) { inp.take('roll'); this.startRoll(dir); }
+      else if (this.state !== 'heal') {
+        if (inp.peek('attack')) this.tryAttack(0);
+        if (inp.peek('alt')) this.tryAttack(1);
+        if (inp.take('skill1')) this.useSkill(0);
+        if (inp.take('skill2')) this.useSkill(1);
+        if (inp.take('heal')) this.startHeal();
+      }
+    }
+    if (this.state === 'attack') this.tickAttack(dt);
+    else if (this.state === 'heal') this.tickHeal(dt);
+    else if (this.state === 'guard') this.tickGuard(dt);
+
+    // ---- ladders
+    if (this.state === 'normal' || this.state === 'attack') {
+      const cxm = Math.floor(this.x / T), cym = Math.floor((this.y - this.h * 0.5) / T);
+      const onLad = isLadderTile(L.tile(cxm, cym)) || isLadderTile(L.tile(cxm, Math.floor((this.y - 3) / T)));
+      if (inp.held.up && onLad && this.vy >= -120 && this.state === 'normal') { this.startClimb(cxm, isLadderTile(L.tile(cxm, cym)) ? cym : Math.floor((this.y - 3) / T)); return; }
+      if (inp.held.down && this.onGround && L.tile(cxm, Math.floor((this.y + 2) / T)) === LADDER_TOP && !inp.peek('jump') && this.state === 'normal' && this.stateT > 0.15) {
+        this.dropT = 0.25; this.y += 3; this.onGround = false; this.startClimb(cxm, Math.floor((this.y + 2) / T)); return;
+      }
+    }
+
+    moveBody(L, this, dt, L.blockers);
+    if (this.hitCeil) this.cutDone = true;
+    // ---- landing
+    if (this.onGround && !wasGround) {
+      this.jumping = false;
+      const hard = this.fallPeak > 520;
+      this.landT = hard ? 0.16 : 0.09;
+      g.fx.dust(this.x, this.y, hard ? 8 : 4);
+      g.audio.play('land', hard ? 1 : 0.5);
+      if (hard) g.fx.addShake(1.5);
+      this.fallPeak = 0;
+    }
+    if (this.onGround) this.fallPeak = 0;
+    // ---- auto-mantle: catch a ledge you almost made
+    if (!this.onGround && this.hitWall !== 0 && this.vy > -160 && this.state === 'normal' && inp.moveX === this.hitWall) this.tryLedge(this.hitWall);
+    // ---- doors open when you walk into them, harder when you roll or strike
+    if (this.hitWall !== 0) for (const d of L.blockers) if (!d.open && d.door && Math.abs(d.cx - (this.x + this.hitWall * 8)) < 12 && this.y > d.y0 && this.y - this.h < d.y1) d.door.open(g, this.hitWall, false);
+    if (Math.abs(this.vx) > 30 && this.onGround) this.runPhase += Math.abs(this.vx) * dt / 22 * Math.PI * 0.5;
+  }
+
+  jump(v, air = false) {
+    const g = this.g;
+    this.vy = -v; this.onGround = false; this.coyote = 0; this.cutDone = false; this.jumping = true; this.fallPeak = 0;
+    if (air) { g.fx.ring(this.x, this.y, { r: 16, r0: 4, color: '#bff5ee', life: 0.22, width: 2 }); g.fx.burst(this.x, this.y, 6, { color: '#bff5ee', speed: 80, dir: Math.PI / 2, spread: 1.6, life: 0.3, gravity: 0 }); g.audio.play('djump'); }
+    else { g.fx.dust(this.x, this.y, 3); g.audio.play('jump'); }
+    if (this.state === 'heal') this.setState('normal');
+  }
+
+  // ------------------------------------------------------------ roll
+  startRoll(dir) {
+    const g = this.g;
+    if (dir !== 0) this.facing = dir;
+    this.atk = null;
+    this.setState('roll');
+    this.h = ROLL_H; this.perfectDodged = false;
+    this.vx = this.facing * MOVE.rollSpeed * (this.st.frost > 0 ? 0.8 : 1);
+    g.fx.dust(this.x - this.facing * 6, this.y, 5);
+    g.audio.play('roll');
+  }
+  tickRoll(dt) {
+    const g = this.g, L = g.level, t = this.stateT;
+    if (t >= MOVE.rollInvuln[0] && t <= MOVE.rollInvuln[1]) this.invuln = Math.max(this.invuln, 0.03);
+    const k = t / MOVE.rollTime;
+    this.vx = this.facing * MOVE.rollSpeed * (k < 0.7 ? 1 : lerp(1, 0.45, (k - 0.7) / 0.3));
+    if (!this.onGround) stepGravity(this, dt); else this.coyote = MOVE.coyote;
+    moveBody(L, this, dt, L.blockers);
+    if (this.hitWall) for (const d of L.blockers) if (!d.open && d.door && Math.abs(d.cx - (this.x + this.hitWall * 8)) < 14 && this.y > d.y0 && this.y - this.h < d.y1) d.door.open(g, this.hitWall, true);
+    if (Math.random() < 0.5) g.fx.part({ x: this.x - this.facing * 4, y: this.y - 2, vx: -this.facing * 20, vy: -10, life: 0.25, max: 0.25, size: 2, color: '#8a93a8', gravity: -30, drag: 3, shrink: true });
+    // jump out of a roll
+    if (g.input.peek('jump') && this.coyote > 0 && t > 0.1 && this.canStand()) { g.input.take('jump'); this.setState('normal'); this.jump(MOVE.jumpVel); return; }
+    if (t >= MOVE.rollTime) {
+      if (this.canStand()) { this.setState('normal'); this.vx = this.facing * MOVE.runSpeed * 0.6; }
+      else this.stateT = MOVE.rollTime * 0.7;            // keep tumbling through a low gap
+    }
+  }
+  canStand() {
+    const L = this.g.level;
+    return !boxHitsSolid(L, this.x - this.w / 2, this.y - MOVE.bodyH, this.x + this.w / 2, this.y, L.blockers);
+  }
+
+  // ------------------------------------------------------------ ladders and ledges
+  startClimb(cx, cy) {
+    const L = this.g.level;
+    this.setState('climb'); this.atk = null;
+    this.climbX = ladderCentreX(L, cx, cy);
+    this.vx = 0; this.vy = 0; this.airJumps = 1;
+  }
+  tickClimb(dt) {
+    const g = this.g, inp = g.input, L = g.level;
+    this.x = approach(this.x, this.climbX, 160 * dt);
+    const my = inp.moveY;
+    this.vy = my * MOVE.climbSpeed;
+    this.vx = 0;
+    if (my !== 0) this.runPhase += dt * 11;
+    if (inp.take('jump')) {
+      this.setState('normal');
+      if (!inp.held.down) { this.vy = -MOVE.jumpVel * LADDER_JUMP; this.jumping = true; this.cutDone = false; this.vx = inp.moveX * MOVE.runSpeed * 0.8; g.audio.play('jump'); }
+      this.onGround = false; this.coyote = 0;
+      return;
+    }
+    if (inp.peek('roll') || inp.peek('attack')) { this.setState('normal'); return; }
+    const ny = this.y + this.vy * dt;
+    const cx = Math.floor(this.climbX / T - 0.01), cxb = Math.floor(this.climbX / T);
+    const lad = (yy) => isLadderTile(L.tile(cx, Math.floor(yy / T))) || isLadderTile(L.tile(cxb, Math.floor(yy / T)));
+    if (my < 0) {
+      // climbing up: stop when the ladder ends; step onto the top if it is a platform
+      if (!lad(ny - this.h * 0.5)) {
+        const topRow = Math.floor((this.y - this.h * 0.5) / T);
+        if (L.tile(cx, topRow) === LADDER_TOP || L.tile(cxb, topRow) === LADDER_TOP || lad(this.y - 2)) {
+          const row = Math.floor((this.y - 2) / T);
+          const top = (L.tile(cxb, row) === LADDER_TOP || L.tile(cx, row) === LADDER_TOP) ? row : topRow;
+          if (L.tile(cxb, top) === LADDER_TOP || L.tile(cx, top) === LADDER_TOP) { this.y = top * T; this.vy = 0; this.onGround = true; this.setState('normal'); return; }
+        }
+        this.vy = 0;
+      } else if (boxHitsSolid(L, this.x - this.w / 2, ny - this.h, this.x + this.w / 2, ny, L.blockers)) this.vy = 0;
+      else this.y = ny;
+    } else if (my > 0) {
+      if (boxHitsSolid(L, this.x - this.w / 2, ny - this.h, this.x + this.w / 2, ny, L.blockers)) { this.onGround = true; this.setState('normal'); return; }
+      if (!lad(ny - this.h * 0.5) && !lad(ny)) { this.setState('normal'); return; }
+      this.y = ny;
+    }
+    this.onGround = false;
+  }
+  tryLedge(dir) {
+    const L = this.g.level;
+    const wx = Math.floor((this.x + dir * (this.w / 2 + 2)) / T);
+    for (let cy = Math.floor((this.y - this.h - MOVE.ledgeGrabReach) / T); cy <= Math.floor((this.y - 10) / T); cy++) {
+      if (!isSolidTile(L.tile(wx, cy)) || isSolidTile(L.tile(wx, cy - 1)) || isSolidTile(L.tile(wx, cy - 2))) continue;
+      const top = cy * T;
+      if (top < this.y - this.h - MOVE.ledgeGrabReach || top > this.y - 10) continue;
+      // room to stand there?
+      const tx = (wx + 0.5) * T;
+      if (boxHitsSolid(L, tx - this.w / 2, top - this.h, tx + this.w / 2, top, L.blockers)) continue;
+      // nothing overhead on our side either
+      if (isSolidTile(L.tileAtPx(this.x, top - this.h + 2))) continue;
+      this.ledge = { x0: this.x, y0: this.y, x1: tx, y1: top };
+      this.setState('ledge'); this.vx = 0; this.vy = 0; this.facing = dir; this.atk = null;
+      return true;
+    }
+    return false;
+  }
+  tickLedge(dt) {
+    const k = clamp(this.stateT / MOVE.mantleTime, 0, 1), l = this.ledge;
+    this.x = lerp(l.x0, l.x1, k * k); this.y = lerp(l.y0, l.y1, Math.min(1, k * 1.4));
+    this.invuln = Math.max(this.invuln, 0.05);
+    if (k >= 1) { this.x = l.x1; this.y = l.y1; this.onGround = true; this.airJumps = 1; this.setState('normal'); }
+  }
+
+  // ------------------------------------------------------------ plunge
+  startSlam() {
+    this.setState('slam'); this.atk = null;
+    this.vx = 0; this.vy = -120; this.slamT = 0.1;
+    this.g.audio.play('swingHeavy');
+  }
+  tickSlam(dt) {
+    const g = this.g, L = g.level;
+    if (this.slamT > 0) { this.slamT -= dt; this.vy = approach(this.vy, 0, 1400 * dt); }
+    else this.vy = MOVE.slamSpeed;
+    this.vx = 0;
+    this.invuln = Math.max(this.invuln, 0.03);
+    moveBody(L, this, dt, L.blockers);
+    if (this.slamT <= 0 && Math.random() < 0.8) g.fx.part({ x: this.x + rnd(-5, 5), y: this.y - 20, vx: 0, vy: -60, life: 0.18, max: 0.18, size: 2, color: '#bff5ee', gravity: 0, drag: 0, glow: true, shrink: true });
+    if (this.onGround) {
+      const mult = this.statMult(['fervor', 'resolve', 'cunning']) * levelMult(Math.max(1, g.run.tier));
+      blast(g, this.x, this.y - 6, 46, 16 * mult, { src: 'skill', status: { stun: 0.8 }, kb: 160, lift: 200, shake: 6 });
+      g.fx.ring(this.x, this.y - 2, { r: 46, color: '#bff5ee', life: 0.25, width: 3 });
+      g.fx.dust(this.x, this.y, 14); g.fx.debris(this.x, this.y - 2, 8, g.palette.brick);
+      g.audio.play('slam');
+      // cracked floors give way under the Breaker sigil
+      if (g.meta.sigils.breaker) {
+        const cy = Math.floor((this.y + 2) / T);
+        for (let cx = Math.floor((this.x - 14) / T); cx <= Math.floor((this.x + 14) / T); cx++) {
+          if (L.tile(cx, cy) === CRACKED) { const cells = L.breakWall(cx, cy, CRACKED); for (const c of cells) g.fx.debris((c.x + 0.5) * T, (c.y + 0.5) * T, 8, g.palette.brick); g.audio.play('break'); g.fx.addShake(7); this.onGround = false; }
+        }
+      } else if (L.tile(Math.floor(this.x / T), Math.floor((this.y + 2) / T)) === CRACKED) g.toast('The floor is cracked. It needs a heavier blow than you can give.');
+      this.landT = 0.2; this.invuln = Math.max(this.invuln, 0.15);
+      this.setState('normal');
+    }
+  }
+
+  // ------------------------------------------------------------ healing
+  startHeal() {
+    if (this.flask <= 0 || this.hp >= this.maxHp) { this.g.audio.play('deny'); return; }
+    if (this.state !== 'normal') return;
+    this.setState('heal'); this.healDone = false;
+  }
+  tickHeal(dt) {
+    const g = this.g;
+    if (!this.healDone && this.stateT >= 0.42) {
+      this.healDone = true; this.flask--;
+      const n = Math.round(this.maxHp * 0.6);
+      this.heal(n); this.rally = 0; this.st.poison = 0; this.st.bleed = 0;
+      g.fx.burst(this.x, this.y - 22, 14, { color: '#58d6c9', speed: 70, life: 0.7, gravity: -120, glow: true });
+      g.fx.text(this.x, this.y - 46, '+' + n, { color: '#58d6c9', size: 10 });
+      g.audio.play('heal');
+    }
+    if (this.stateT >= 0.7) this.setState('normal');
+  }
+
+  // ------------------------------------------------------------ attacking
+  tryAttack(slot) {
+    const g = this.g, inp = g.input, action = slot === 0 ? 'attack' : 'alt';
+    const item = this.weapons[slot];
+    if (!item) { inp.take(action); return; }
+    if (item.def.kind === 'shield') {
+      if (this.state === 'normal' && inp.held[action]) { inp.take(action); this.setState('guard'); this.guardSlot = slot; this.atk = null; g.audio.play('guard'); }
+      else if (!inp.held[action]) inp.take(action);
+      return;
+    }
+    if (this.state === 'guard') return;
+    const a = this.atk;
+    if (this.state === 'attack' && a) {
+      // chain only once the current swing has landed
+      if (a.t < a.move.hit[1] + 0.02) return;
+    }
+    // slam shortcut: down + attack in the air
+    if (!this.onGround && inp.held.down && this.coyote <= 0 && item.def.kind === 'melee') { inp.take(action); this.startSlam(); return; }
+    if (item.def.kind === 'ranged' && item.ammo <= 0) { inp.take(action); g.audio.play('deny'); g.fx.text(this.x, this.y - 42, 'empty', { color: '#9aa6b8', size: 7, vy: -30 }); return; }
+    inp.take(action);
+    const moves = item.def.moves;
+    let idx = 0;
+    if (this.comboItem === item.uid && this.comboT > 0) idx = (this.combo + 1) % moves.length;
+    this.combo = idx; this.comboItem = item.uid;
+    const move = moves[idx];
+    const speed = this.rage > 0 ? 1.15 : 1;
+    this.atk = { item, slot, move, idx, t: 0, hitDone: new Set(), fired: false, speed, started: false, hitWalls: false };
+    this.setState('attack');
+    if (inp.moveX !== 0) this.facing = inp.moveX;
+    if (!this.onGround && this.vy > 0) this.vy *= 0.4;
+  }
+  tickAttack(dt) {
+    const g = this.g, a = this.atk, L = g.level;
+    if (!a) { this.setState('normal'); return; }
+    const m = a.move;
+    a.t += dt * a.speed;
+    this.comboT = m.t - a.t + 0.42;
+    if (!a.started && a.t >= m.hit[0]) {
+      a.started = true;
+      if (m.lunge && this.onGround) this.vx = this.facing * m.lunge * (g.input.moveX === -this.facing ? 0.3 : 1);
+      if (m.shot) this.fire(a);
+      else {
+        g.audio.play(m.heavy ? 'swingHeavy' : 'swing', 1, m.anim === 'thrust' ? 1.25 : 1);
+        const col = a.item.rarity >= 3 ? '#ffe9a8' : '#eaf6ff';
+        if (m.anim === 'thrust') g.fx.slash({ follow: this, thrust: true, len: m.reach, facing: this.facing, color: col, life: 0.12, oy: -21 + (m.aim || 0) * 14 });
+        else if (m.anim === 'whip') g.fx.slash({ follow: this, thrust: true, len: m.reach, facing: this.facing, color: '#e8c8a0', life: 0.16, oy: -20, thin: true });
+        else g.fx.slash({ follow: this, r: m.reach - 4, a0: m.a0, a1: m.a1, facing: this.facing, color: col, life: m.heavy ? 0.2 : 0.14, oy: -22, wide: m.heavy ? 1.5 : 1 });
+      }
+    }
+    if (!m.shot && a.t >= m.hit[0] && a.t <= m.hit[1]) this.meleeHits(a);
+    if (m.quake && !a.quaked && a.t >= m.hit[1] && this.onGround) {
+      a.quaked = true;
+      const mult = levelMult(a.item.level) * RARITY[a.item.rarity].mult * this.statMult(a.item.def.stats);
+      blast(g, this.x + this.facing * m.reach * 0.8, this.y - 4, m.quake, m.dmg * 0.5 * mult, { src: 'skill', item: a.item, kb: 180, lift: 220, shake: 8, status: { stun: 0.5 } });
+      g.fx.ring(this.x + this.facing * m.reach * 0.8, this.y - 2, { r: m.quake, color: '#ffe9a8', life: 0.3, width: 3 });
+      g.fx.debris(this.x + this.facing * m.reach * 0.8, this.y - 2, 10, g.palette.brick); g.audio.play('slam');
+    }
+    if (a.t >= m.t) { this.atk = null; this.setState('normal'); }
+  }
+  meleeHits(a) {
+    const g = this.g, m = a.move, L = g.level, f = this.facing;
+    const x0 = f > 0 ? this.x - 6 : this.x - m.reach, x1 = f > 0 ? this.x + m.reach : this.x + 6;
+    const y0 = this.y - (m.thin ? 30 : 46) + (m.aim ? m.aim * 14 : 0), y1 = this.y + (m.thin ? -8 : 5);
+    const item = a.item;
+    const mult = levelMult(item.level) * RARITY[item.rarity].mult * this.statMult(item.def.stats);
+    let n = 0;
+    for (const e of g.enemies) {
+      if (e.dead || a.hitDone.has(e) || !e.active) continue;
+      if (!(x0 < e.x + e.w / 2 && x1 > e.x - e.w / 2 && y0 < e.y && y1 > e.y - e.h)) continue;
+      a.hitDone.add(e);
+      const dist = Math.abs(e.x - this.x);
+      const ctx = { player: this, enemy: e, move: m, moveIndex: a.idx, dist, pinned: wallBehind(g, e, f) };
+      const crit = !!item.def.crit(ctx) || this.riposte > 0;
+      const res = hitEnemy(g, e, { dmg: m.dmg * mult, crit, dir: f, kb: m.push ?? (m.heavy ? 230 : m.big ? 190 : 110), lift: m.heavy ? 120 : 0, poise: m.poise, item, src: 'melee', status: m.status, ignoreShield: m.ignoreShield, breach: m.breach, big: m.big,
+        x: clamp(this.x + f * Math.min(m.reach, dist), e.x - e.w / 2, e.x + e.w / 2), y: clamp(this.y - 22, e.y - e.h, e.y) });
+      if (!res.blocked) { n++; if (this.riposte > 0 && crit) this.riposte = 0; }
+      else if (!m.heavy) { this.vx = -f * 140; }       // a blocked light blow bounces off
+    }
+    if (n) this.comboHits += n;
+    // things that are not enemies
+    for (const pr of g.props) if (pr.breakable && !pr.dead && !a.hitDone.has(pr) && x0 < pr.x + pr.w / 2 && x1 > pr.x - pr.w / 2 && y0 < pr.y && y1 > pr.y - pr.h) { a.hitDone.add(pr); pr.hit(g, f, true); }
+    for (const pj of g.projectiles) if (pj.owner === 'enemy' && pj.breakable && !pj.dead && pj.x > x0 && pj.x < x1 && pj.y > y0 && pj.y < y1) { pj.dead = true; g.fx.sparks(pj.x, pj.y, 0, 8, pj.color); g.audio.play('hit'); }
+    if (!a.hitWalls) {
+      // cracked walls
+      const cy0 = Math.floor(y0 / T), cy1 = Math.floor((y1 - 6) / T);
+      const tipX = this.x + f * Math.min(m.reach, 44);
+      for (let cy = cy0; cy <= cy1; cy++) for (const px of [this.x + f * 14, tipX]) {
+        const cx = Math.floor(px / T);
+        if (L.tile(cx, cy) === BREAKABLE) {
+          a.hitWalls = true;
+          const cells = L.breakWall(cx, cy);
+          for (const c of cells) g.fx.debris((c.x + 0.5) * T, (c.y + 0.5) * T, 9, g.palette.brick);
+          g.fx.addShake(6); g.fx.stop(0.06); g.audio.play('break'); g.onSecretFound(cx, cy);
+          return;
+        }
+      }
+    }
+  }
+  fire(a) {
+    const g = this.g, m = a.move, s = m.shot, item = a.item;
+    item.ammo--; item.regenT = 0;
+    const mult = levelMult(item.level) * RARITY[item.rarity].mult * this.statMult(item.def.stats);
+    const n = s.count || 1;
+    const ox = this.x + this.facing * 12, oy = this.y - 22;
+    for (let i = 0; i < n; i++) {
+      const ang = (n > 1 ? (i / (n - 1) - 0.5) * s.spread : 0) + (s.gravity ? -0.05 : 0);
+      g.shoot({ x: ox, y: oy, vx: Math.cos(ang) * s.speed * this.facing, vy: Math.sin(ang) * s.speed, gravity: s.gravity, kind: s.kind, owner: 'player', dmg: m.dmg * mult, life: s.life * (0.85 + Math.random() * 0.3),
+        item, status: s.status, pierce: (s.pierce || 0) + (hasAffix(item, 'pierce') ? 3 : 0), kb: s.kb ?? 90, poise: s.poise ?? 18, sx: this.x, critFn: item.def.crit });
+    }
+    if (m.recoil) { this.vx = -this.facing * m.recoil; g.fx.addShake(5); g.fx.light(ox, oy, { r: 90, color: '#ffb060', life: 0.12 }); g.fx.burst(ox, oy, 12, { color: '#ffb060', speed: 260, dir: this.facing > 0 ? 0 : Math.PI, spread: 0.8, life: 0.25, glow: true, gravity: 100 }); }
+    g.audio.play(s.kind === 'slag' ? 'cannon' : s.kind === 'rime' ? 'cast' : 'bow');
+  }
+  tickGuard(dt) {
+    const g = this.g, inp = g.input, action = this.guardSlot === 0 ? 'attack' : 'alt';
+    if (inp.moveX !== 0) this.facing = inp.moveX;
+    if (!inp.held[action] && this.stateT > 0.22) this.setState('normal');
+  }
+
+  // ------------------------------------------------------------ skills
+  useSkill(slot) {
+    const g = this.g, item = this.skills[slot];
+    if (!item) return;
+    if (item.cd > 0) { g.audio.play('deny'); return; }
+    const d = item.def, f = this.facing;
+    const mult = levelMult(item.level) * RARITY[item.rarity].mult * this.statMult(d.stats);
+    const dmg = d.dmg * mult;
+    item.cd = itemCooldown(item, this);
+    this.castT = 0.3; this.castKind = d.use;
+    switch (d.use) {
+      case 'firepot': case 'rimeflask':
+        {
+          // lob toward the nearest enemy ahead, or a default arc when nothing is in reach
+          const sx = this.x + f * 8, sy = this.y - 28;
+          let vx = f * 200 + this.vx * 0.4, vy = -270, best = null, bd = 230;
+          for (const e of g.enemies) {
+            const dx = (e.x - sx) * f;
+            if (e.dead || dx < 20 || dx > bd || Math.abs(e.y - this.y) > 110 || !lineOfSight(g.level, sx, sy, e.x, e.y - e.h * 0.5)) continue;
+            bd = dx; best = e;
+          }
+          if (best) { const tf = clamp(bd / 250, 0.36, 0.9); vx = (best.x + best.vx * tf * 0.5 - sx) / tf; vy = (best.y - best.h * 0.45 - sy) / tf - 450 * tf; }
+          g.shoot({ x: sx, y: sy, vx, vy, gravity: 900, kind: d.use === 'firepot' ? 'pot' : 'flask', owner: 'player', dmg, life: 3, item, explode: d.use, r: 5, arc: true });
+        }
+        g.audio.play('throw');
+        break;
+      case 'snare': g.addTrap({ type: 'snare', x: this.x + f * 10, y: this.y, dmg, item, life: 30 }); g.audio.play('trap'); break;
+      case 'totem': g.addTrap({ type: 'totem', x: this.x + f * 10, y: this.y, dmg, item, life: 9, t: 0 }); g.audio.play('trap'); break;
+      case 'knell':
+        blast(g, this.x, this.y - 18, 82, dmg, { item, status: { stun: 1.6 }, kb: 320, lift: 180, color: '#ffe9a8', shake: 9 });
+        for (const pj of g.projectiles) if (pj.owner === 'enemy' && Math.hypot(pj.x - this.x, pj.y - this.y + 18) < 100) pj.dead = true;
+        g.fx.ring(this.x, this.y - 18, { r: 120, color: '#ffe9a8', life: 0.5, width: 2 });
+        g.audio.play('bell', 1, 1.5); g.fx.bump(0.04);
+        break;
+      case 'ghoststep': {
+        const L = g.level;
+        let best = null, bd = 170;
+        for (const e of g.enemies) {
+          if (e.dead || !e.active) continue;
+          const dx = (e.x - this.x) * f;
+          if (dx < 4 || dx > bd || Math.abs(e.y - this.y) > 70) continue;
+          best = e; bd = dx;
+        }
+        const from = { x: this.x, y: this.y };
+        let tx, ty = this.y;
+        if (best) {
+          tx = best.x + f * (best.w / 2 + 14); ty = best.y;
+          if (boxHitsSolid(L, tx - this.w / 2, ty - this.h, tx + this.w / 2, ty, L.blockers)) tx = best.x - f * (best.w / 2 + 14);
+          if (boxHitsSolid(L, tx - this.w / 2, ty - this.h, tx + this.w / 2, ty, L.blockers)) { tx = this.x; ty = this.y; }
+          else this.facing = Math.sign(best.x - tx) || f;
+        } else {
+          const d2 = Math.min(120, rayDist(L, this.x, this.y - 18, f, 0, 120) - 10);
+          tx = this.x + f * Math.max(0, d2);
+          if (boxHitsSolid(L, tx - this.w / 2, ty - this.h, tx + this.w / 2, ty, L.blockers)) tx = this.x;
+        }
+        this.x = tx; this.y = ty; this.vy = 0; this.vx = 0;
+        this.critNext = 1.6; this.invuln = Math.max(this.invuln, 0.3);
+        g.fx.burst(from.x, from.y - 18, 16, { color: '#b684f5', speed: 90, life: 0.4, gravity: -60, glow: true });
+        g.fx.burst(tx, ty - 18, 16, { color: '#b684f5', speed: 120, life: 0.35, gravity: 0, glow: true });
+        g.fx.beam({ x0: from.x, y0: from.y - 18, x1: tx, y1: ty - 18, color: '#b684f5', width: 6, life: 0.18 });
+        g.audio.play('blink');
+        break;
+      }
+      default: break;
+    }
+  }
+
+  // ------------------------------------------------------------ outcomes
+  onMeleeHit(dmg, e) {
+    if (this.rally > 0) {
+      const back = Math.min(this.rally, Math.max(2, dmg * 0.12));
+      this.rally -= back; this.heal(back);
+    }
+  }
+  onKill(e, item, src) {
+    const g = this.g;
+    if (src === 'melee' && this.perks.has('gravedue')) this.heal(Math.max(1, Math.round(this.maxHp * 0.03)));
+    if (this.perks.has('tailwind')) this.haste = 5;
+    if (item && hasAffix(item, 'leech')) this.heal(Math.max(1, Math.round(this.maxHp * 0.02)));
+    if (item && hasAffix(item, 'recharge') && src === 'melee') for (const w of this.weapons) if (w && w.ammoMax) w.ammo = Math.min(w.ammoMax, w.ammo + 2);
+    if (this.curse > 0) {
+      this.curse--;
+      if (this.curse <= 0) { g.fx.text(this.x, this.y - 52, 'THE CURSE LIFTS', { color: '#58d6c9', size: 10, life: 1.6 }); g.audio.play('scroll'); g.fx.ring(this.x, this.y - 18, { r: 80, color: '#58d6c9', life: 0.5 }); }
+      else g.fx.text(this.x, this.y - 52, this.curse + ' to go', { color: '#ff5a8a', size: 7, life: 0.9 });
+    }
+  }
+  die(h) {
+    if (this.dead) return;
+    const g = this.g;
+    this.dead = true; this.deadT = 0; this.atk = null; this.state = 'dead'; this.h = MOVE.bodyH;
+    this.vx = (h && h.dir ? h.dir : -this.facing) * 160; this.vy = -260;
+    g.fx.stop(0.25); g.fx.slow(1.6, 0.25); g.fx.addShake(10); g.fx.flash('#ffffff', 0.6);
+    g.fx.burst(this.x, this.y - 20, 40, { colors: ['#58d6c9', '#bff5ee', '#ffffff'], speed: 220, life: 1.2, gravity: -40, glow: true });
+    g.audio.play('death');
+    g.onPlayerDeath();
+  }
+
+  // ------------------------------------------------------------ drawing data
+  figure() {
+    const L = LOOKS.sexton;
+    let pose, anim, weapon = null, offhand = null, shield = null;
+    const a = this.atk;
+    const primary = this.weapons.find((w) => w && w.def.kind === 'melee') || this.weapons[0];
+    if (primary && primary.def.kind !== 'shield') weapon = primary.def.hold;
+    const sh = this.guardItem();
+    if (this.dead) { pose = poseHurt(L, 0); pose.rot = clamp(this.deadT * 4, 0, 1) * 1.5 * -1; pose.pivotY = -6; anim = 'dead'; }
+    else if (this.state === 'roll') { pose = poseRoll(L, this.stateT / MOVE.rollTime); anim = 'roll'; }
+    else if (this.state === 'climb') { pose = poseClimb(L, this.runPhase); anim = 'climb'; }
+    else if (this.state === 'ledge') { pose = poseLedge(L, this.stateT / MOVE.mantleTime); anim = 'ledge'; }
+    else if (this.state === 'slam') { pose = poseSlam(L); anim = 'slam'; }
+    else if (this.state === 'heal') { pose = poseDrink(L, this.stateT / 0.7); anim = 'heal'; weapon = null; }
+    else if (this.state === 'guard') { pose = poseGuard(L, this.stateT); anim = 'guard'; shield = 'buckler'; }
+    else if (this.state === 'attack' && a) {
+      pose = poseSwing(L, a.move, a.t, this.onGround); anim = 'atk' + a.idx + a.item.uid;
+      weapon = a.item.def.hold;
+      if (a.item.def.hold === 'bow') { offhand = 'bow'; weapon = null; pose.off = 0; pose.handB = [9, -1]; pose.handF = [9 - (pose.draw || 0) * 8, -1]; }
+    }
+    else if (this.hurtT > 0) { pose = poseHurt(L, 1 - this.hurtT / 0.28); anim = 'hurt'; }
+    else if (this.castT > 0) { pose = (this.castKind === 'firepot' || this.castKind === 'rimeflask') ? poseThrow(L, 1 - this.castT / 0.3) : poseCast(L, 1 - this.castT / 0.3); anim = 'cast'; }
+    else if (!this.onGround) { pose = poseAir(L, this.vy); anim = 'air'; }
+    else if (Math.abs(this.vx) > 24) { pose = poseRun(L, this.runPhase, clamp(Math.abs(this.vx) / MOVE.runSpeed, 0.5, 1.15)); anim = 'run'; }
+    else { pose = poseIdle(L, this.animT); anim = 'idle'; }
+    if (this.landT > 0 && this.onGround) { const k = this.landT / 0.16; pose.sy = (pose.sy || 1) * (1 - 0.14 * k); pose.sx = (pose.sx || 1) * (1 + 0.1 * k); }
+    // short cross-fade between animations so nothing pops
+    if (anim !== this.lastAnim) { this.prevPose = this.pose; this.blendT = (anim === 'roll' || anim.startsWith('atk') || anim === 'hurt') ? 0.04 : 0.09; this.blendMax = this.blendT; this.lastAnim = anim; }
+    if (this.blendT > 0 && this.prevPose && !pose.rot && !this.prevPose.rot) { pose = blendPose(this.prevPose, pose, 1 - this.blendT / this.blendMax); this.blendT -= 1 / 60; }
+    this.pose = pose;
+    if (sh && !shield && this.state !== 'roll') shield = null;
+    const blink = this.invuln > 0 && this.state !== 'roll' && this.state !== 'slam' && this.state !== 'ledge' && !this.dead && (Math.floor(this.animT * 22) & 1);
+    return {
+      x: this.x, y: this.y + (this.state === 'roll' ? 1 : 0), facing: this.facing, look: L, pose, weapon, offhand, shield, t: this.animT, vx: this.vx, vy: this.vy,
+      flash: this.parryFlash > 0 ? 1 : this.blockFlash > 0 ? 0.6 : 0, flashColor: '#ffffff', alpha: blink ? 0.45 : 1,
+      whipLen: a && a.move.anim === 'whip' ? a.move.reach - 10 : 0, shieldColor: '#7f8a99', shieldFlash: this.parryFlash > 0 ? 0.8 : 0,
+    };
+  }
+}

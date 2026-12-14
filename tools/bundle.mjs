@@ -1,0 +1,39 @@
+// Builds dist/tollbound.html: the whole game in one self-contained file (no network, no build
+// dependencies). Each module becomes a function scope; imports become lookups on its exports.
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { dirname, resolve, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const entry = resolve(root, 'src/main.js');
+const mods = new Map();         // absolute path -> { id, code, deps }
+const order = [];
+
+async function load(file) {
+  if (mods.has(file)) return;
+  const m = { id: 'm' + mods.size, deps: [] };
+  mods.set(file, m);
+  let src = await readFile(file, 'utf8');
+  const imports = [];
+  src = src.replace(/^import\s*\{([^}]*)\}\s*from\s*'([^']+)';?[ \t]*$/gm, (all, names, spec) => {
+    const dep = resolve(dirname(file), spec);
+    imports.push({ names: names.replace(/\s+/g, ' ').trim(), dep });
+    return '';
+  });
+  if (/^import\s/m.test(src)) throw new Error('unsupported import form in ' + file);
+  for (const im of imports) { await load(im.dep); m.deps.push(im.dep); }
+  const names = [];
+  src = src.replace(/^export\s+(async\s+function|function|class|const|let)\s+([A-Za-z_$][\w$]*)/gm, (all, kind, name) => { names.push(name); return `${kind} ${name}`; });
+  if (/^export\s/m.test(src)) throw new Error('unsupported export form in ' + file);
+  const head = imports.map((im) => `const { ${im.names} } = ${mods.get(im.dep).id};`).join('\n');
+  m.code = `// ---- ${relative(root, file)}\nconst ${m.id} = (() => {\n${head}\n${src.trim()}\nreturn { ${names.join(', ')} };\n})();\n`;
+  order.push(m);
+}
+
+await load(entry);
+const js = '"use strict";\n' + order.map((m) => m.code).join('\n');
+let html = await readFile(resolve(root, 'index.html'), 'utf8');
+html = html.replace('<script type="module" src="src/main.js"></script>', () => `<script>\n${js.replace(/<\/script/g, '<\\/script')}\n</script>`);
+await mkdir(resolve(root, 'dist'), { recursive: true });
+await writeFile(resolve(root, 'dist/tollbound.html'), html);
+console.log(`dist/tollbound.html  ${(html.length / 1024).toFixed(0)} KB  (${order.length} modules)`);

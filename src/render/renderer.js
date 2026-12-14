@@ -1,0 +1,225 @@
+// Draws the world into a 640x360 pixel buffer: backdrop, baked terrain, actors, effects,
+// then a soft light map multiplied over everything and an additive glow pass.
+import { clamp, lerp, TAU, damp, mixHex, easeOut, easeOut3 } from '../core/util.js';
+import { T, F_LIQUID } from '../world/tiles.js';
+import { makeCanvas, Terrain } from './terrain.js';
+import { Background } from './background.js';
+import { drawFigure } from './rig.js';
+import { drawProjectile, drawZone, drawTrap, drawPickup } from '../game/entities.js';
+import { Ambience } from '../game/fx.js';
+
+export const VIEW_W = 640;
+export const VIEW_H = 360;
+const LIGHT_DIV = 2;
+
+const lightSprites = new Map();
+function lightSprite(color) {
+  let c = lightSprites.get(color);
+  if (!c) {
+    c = makeCanvas(128, 128);
+    const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, color); g.addColorStop(0.35, mixHex(color, '#000000', 0.45)); g.addColorStop(0.7, mixHex(color, '#000000', 0.85)); g.addColorStop(1, '#000000');
+    x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+    lightSprites.set(color, c);
+  }
+  return c;
+}
+
+export class Renderer {
+  constructor() {
+    this.cv = makeCanvas(VIEW_W, VIEW_H); this.ctx = this.cv.getContext('2d');
+    this.ctx.imageSmoothingEnabled = false;
+    this.lightCv = makeCanvas(VIEW_W / LIGHT_DIV, VIEW_H / LIGHT_DIV); this.lctx = this.lightCv.getContext('2d');
+    this.cam = { x: 0, y: 0, lookX: 0, lookY: 0, downT: 0 };
+    this.terrain = null; this.bg = null; this.motes = null;
+    this.vignette = makeCanvas(VIEW_W, VIEW_H);
+    const v = this.vignette.getContext('2d'), g = v.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.42, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.68);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.62)');
+    v.fillStyle = g; v.fillRect(0, 0, VIEW_W, VIEW_H);
+    this.lights = [];
+  }
+  setLevel(g) {
+    const pal = g.palette;
+    this.terrain = new Terrain(g.level, pal);
+    this.bg = new Background(g.level.biomeDef, VIEW_W, VIEW_H);
+    this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc');
+    this.ambient = mixHex('#000000', pal.ambient, g.level.outdoor ? 0.86 : 0.6);
+    this.snap(g);
+  }
+  target(g) {
+    const p = g.player, L = g.level, c = this.cam;
+    let tx = p.x + c.lookX - VIEW_W / 2, ty = p.y - 46 + c.lookY - VIEW_H / 2;
+    tx = L.pxW <= VIEW_W ? (L.pxW - VIEW_W) / 2 : clamp(tx, 0, L.pxW - VIEW_W);
+    ty = L.pxH <= VIEW_H ? (L.pxH - VIEW_H) / 2 : clamp(ty, 0, L.pxH - VIEW_H);
+    return [tx, ty];
+  }
+  snap(g) { this.cam.lookX = g.player.facing * 26; this.cam.lookY = 0; const [x, y] = this.target(g); this.cam.x = x; this.cam.y = y; }
+  updateCamera(g, dt) {
+    const p = g.player, c = this.cam;
+    c.lookX = lerp(c.lookX, p.facing * 30 + clamp(p.vx * 0.12, -24, 24), damp(3, dt));
+    const still = p.onGround && Math.abs(p.vx) < 5 && p.state === 'normal';
+    c.downT = still && g.input.held.down ? c.downT + dt : 0;
+    const fall = !p.onGround && p.vy > 300 ? clamp((p.vy - 300) * 0.16, 0, 60) : 0;
+    c.lookY = lerp(c.lookY, (c.downT > 0.35 ? 84 : 0) + fall, damp(4, dt));
+    const [tx, ty] = this.target(g);
+    c.x = lerp(c.x, tx, damp(9, dt));
+    c.y = lerp(c.y, ty, damp(p.onGround ? 7 : 10, dt));
+    if (this.motes) this.motes.update(dt, c, VIEW_W, VIEW_H);
+  }
+  toScreen(x, y) { return [x - this.ox, y - this.oy]; }
+
+  light(x, y, r, color, a = 1) { this.lights.push(x, y, r, color, a); }
+
+  draw(g) {
+    const ctx = this.ctx, L = g.level, fx = g.fx, p = g.player, time = g.time;
+    const zoom = 1 + fx.zoom;
+    const ox = this.ox = Math.round(this.cam.x + fx.shakeX + fx.kickX), oy = this.oy = Math.round(this.cam.y + fx.shakeY + fx.kickY);
+    const x0 = ox - 40, x1 = ox + VIEW_W + 40, y0 = oy - 60, y1 = oy + VIEW_H + 60;
+    const vis = (o) => o.x > x0 && o.x < x1 && o.y > y0 && o.y < y1 + 40;
+    this.lights.length = 0;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    this.bg.draw(ctx, ox, oy, time, L.pxH);
+    this.terrain.draw(ctx, 'back', ox, oy, VIEW_W, VIEW_H);
+
+    ctx.save(); ctx.translate(-ox, -oy);
+    for (const pr of g.props) {
+      if (pr.dead || !vis(pr) || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
+      pr.draw(ctx, g);
+      const li = pr.light(g); if (li) this.light(li.x, li.y, li.r, li.color, li.a);
+    }
+    for (const z of g.zones) { drawZone(ctx, z, time); if (z.type === 'fire') this.light(z.x, z.y - 6, z.w * 1.3, '#ff9a4a', 0.7); }
+    for (const tr of g.traps) drawTrap(ctx, tr, time);
+    for (const c of g.pickups) { if (!vis(c) || L.hiddenAtPx(c.x, c.y - 4)) continue; drawPickup(ctx, c, time); if (c.type === 'res') this.light(c.x, c.y, 22, '#58d6c9', 0.6); else if (c.type === 'gem') this.light(c.x, c.y - 8, 40, '#ffd76a', 0.6); }
+    for (const e of g.enemies) {
+      if (!vis(e)) continue;
+      e.draw(ctx, g);
+      if (e.elite && !e.dead) this.light(e.x, e.y - e.h / 2, 80, e.guardian ? '#58d6c9' : '#ff5a8a', 0.55);
+      else if (e.def.boss && !e.dead) this.light(e.x, e.y - e.h / 2, 150, e.type === 'founder' ? '#ff8a3a' : '#9ec0ff', e.enraged ? 0.9 : 0.6);
+      else if ((e.type === 'thrall' || e.type === 'tallow') && !e.dead) this.light(e.x, e.y - e.h * 0.8, 54, '#ffb060', 0.6);
+    }
+    if (!g.hidePlayer) {
+      const f = p.figure();
+      drawFigure(ctx, f);
+      if (p.critNext > 0 || p.riposte > 0) { ctx.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ctx.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ctx.globalAlpha = 1; }
+      if (p.barrier > 0) { ctx.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ctx.strokeStyle = '#c8d2e0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(p.x, p.y - 18, 13, 22, 0, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; }
+      if (p.curse > 0 && Math.random() < 0.3) fx.part({ x: p.x + (Math.random() - 0.5) * 12, y: p.y - Math.random() * 34, vx: 0, vy: -24, life: 0.6, max: 0.6, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
+      this.light(p.x, p.y - 20, 138, '#d8f2ee', 0.95);
+    }
+    for (const s of g.projectiles) { if (!vis(s)) continue; drawProjectile(ctx, s); if (s.glow) this.light(s.x, s.y, s.glow, s.color, 0.8); }
+    ctx.restore();
+
+    this.terrain.draw(ctx, 'front', ox, oy, VIEW_W, VIEW_H);
+    this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
+
+    // ---- effects
+    ctx.save(); ctx.translate(-ox, -oy);
+    for (const q of fx.parts) {
+      if (q.glow) continue;
+      const k = q.life / q.max, sz = q.shrink ? q.size * (0.35 + 0.65 * k) : q.size;
+      ctx.globalAlpha = q.shrink ? 1 : clamp(k * 3, 0, 1); ctx.fillStyle = q.color;
+      ctx.fillRect(Math.round(q.x - sz / 2), Math.round(q.y - sz / 2), Math.max(1, Math.round(sz)), Math.max(1, Math.round(sz)));
+    }
+    ctx.globalAlpha = 1;
+    this.drawSlashes(ctx, fx);
+    ctx.globalCompositeOperation = 'lighter';
+    for (const q of fx.parts) {
+      if (!q.glow) continue;
+      const k = clamp(q.life / q.max, 0, 1), sz = q.shrink ? q.size * (0.3 + 0.7 * k) : q.size;
+      ctx.globalAlpha = 0.5 + 0.5 * k; ctx.fillStyle = q.color;
+      ctx.fillRect(Math.round(q.x - sz / 2), Math.round(q.y - sz / 2), Math.max(1, Math.round(sz)), Math.max(1, Math.round(sz)));
+    }
+    for (const b of fx.beams) {
+      const k = b.life / b.max;
+      ctx.globalAlpha = k; ctx.strokeStyle = b.color; ctx.lineWidth = Math.max(1, b.width * k); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(b.x0, b.y0); ctx.lineTo(b.x1, b.y1); ctx.stroke();
+      ctx.globalAlpha = k * 0.8; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1, b.width * k * 0.3); ctx.beginPath(); ctx.moveTo(b.x0, b.y0); ctx.lineTo(b.x1, b.y1); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    for (const r of fx.rings) {
+      const k = 1 - r.life / r.max, rad = lerp(r.r, r.r1, easeOut3(k));
+      ctx.globalAlpha = 1 - k; ctx.strokeStyle = r.color; ctx.lineWidth = Math.max(1, r.width * (1 - k * 0.6));
+      ctx.beginPath(); ctx.arc(r.x, r.y, rad, 0, TAU); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // health bars for anything wounded
+    for (const e of g.enemies) {
+      if (e.dead || e.def.boss || !vis(e) || (e.hp >= e.maxHp && !e.elite)) continue;
+      const w = Math.round(clamp(e.w * 1.5, 16, 34)), bx = Math.round(e.x - w / 2), by = Math.round((e.def.brain === 'ceiling' ? e.y + 6 : e.y - e.h - 7));
+      ctx.fillStyle = '#07090d'; ctx.fillRect(bx - 1, by - 1, w + 2, 4);
+      ctx.fillStyle = e.elite ? '#ff5a8a' : '#e0503a'; ctx.fillRect(bx, by, Math.max(0, Math.round(w * e.hp / e.maxHp)), 2);
+      if (e.def.guard && e.guard > 0) { ctx.fillStyle = '#dfe8f4'; ctx.fillRect(bx, by + 2, Math.round(w * (1 - e.guard / e.def.guard)), 1); }
+      let ix = bx;
+      for (const [on, col] of [[e.st.burn > 0, '#ff8a3a'], [e.st.bleed > 0, '#e0405a'], [e.st.poison > 0, '#9dff6a'], [e.st.frost > 0 || e.st.frozen > 0, '#9adfff'], [e.st.root > 0, '#dfe8f4']]) if (on) { ctx.fillStyle = '#07090d'; ctx.fillRect(ix - 1, by - 6, 5, 5); ctx.fillStyle = col; ctx.fillRect(ix, by - 5, 3, 3); ix += 6; }
+    }
+    ctx.restore();
+
+    for (const l of fx.lights) this.light(l.x, l.y, l.r, l.color, l.a * (l.life / l.max));
+
+    // ---- light map
+    const lc = this.lctx, s = 1 / LIGHT_DIV;
+    lc.globalCompositeOperation = 'source-over'; lc.globalAlpha = 1; lc.fillStyle = this.ambient; lc.fillRect(0, 0, this.lightCv.width, this.lightCv.height);
+    lc.globalCompositeOperation = 'lighter';
+    const A = this.lights;
+    for (let i = 0; i < A.length; i += 5) {
+      const r = A[i + 2];
+      lc.globalAlpha = clamp(A[i + 4], 0, 1);
+      lc.drawImage(lightSprite(A[i + 3]), (A[i] - ox - r) * s, (A[i + 1] - oy - r) * s, r * 2 * s, r * 2 * s);
+    }
+    ctx.globalCompositeOperation = 'multiply'; ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.lightCv, 0, 0, VIEW_W, VIEW_H);
+    // a little of the light comes back as glow
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.13;
+    ctx.drawImage(this.lightCv, 0, 0, VIEW_W, VIEW_H);
+    ctx.imageSmoothingEnabled = false; ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+
+    // ---- drifting motes, vignette, flashes
+    if (this.motes) {
+      ctx.fillStyle = this.motes.color;
+      for (const m of this.motes.p) { ctx.globalAlpha = m.a * 0.7; ctx.fillRect(Math.round(m.x - this.cam.x * m.z), Math.round(m.y - this.cam.y * m.z), Math.ceil(m.size), Math.ceil(m.size)); }
+      ctx.globalAlpha = 1;
+    }
+    ctx.drawImage(this.vignette, 0, 0);
+    if (fx.screenFlash > 0) { ctx.globalAlpha = clamp(fx.screenFlash, 0, 1); ctx.fillStyle = fx.screenFlashColor; ctx.fillRect(0, 0, VIEW_W, VIEW_H); ctx.globalAlpha = 1; }
+    this.zoom = zoom;
+  }
+
+  drawLiquid(ctx, L, color, ox, oy, time) {
+    const cx0 = Math.floor(ox / T), cx1 = Math.floor((ox + VIEW_W) / T), cy0 = Math.floor(oy / T), cy1 = Math.floor((oy + VIEW_H) / T);
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+      if (!(L.flag(cx, cy) & F_LIQUID)) continue;
+      const x = cx * T - ox, y = cy * T - oy, top = !(L.flag(cx, cy - 1) & F_LIQUID);
+      ctx.globalAlpha = 0.5; ctx.fillStyle = color;
+      if (top) {
+        for (let k = 0; k < T; k += 4) { const h = 5 + Math.round(Math.sin(time * 2.2 + (cx * T + k) * 0.11) * 1.5); ctx.fillRect(x + k, y + h, 4, T - h); }
+        ctx.globalAlpha = 0.85; ctx.fillStyle = mixHex(color, '#ffffff', 0.5);
+        for (let k = 0; k < T; k += 4) { const h = 5 + Math.round(Math.sin(time * 2.2 + (cx * T + k) * 0.11) * 1.5); ctx.fillRect(x + k, y + h, 4, 1); }
+      } else ctx.fillRect(x, y, T, T);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawSlashes(ctx, fx) {
+    for (const s of fx.slashes) {
+      const k = 1 - s.life / s.max, f = s.facing;
+      const cx = s.follow ? s.follow.x : s.x, cy = (s.follow ? s.follow.y : s.y) + (s.oy || 0);
+      ctx.fillStyle = s.color;
+      if (s.thrust) {
+        const len = s.len * easeOut(clamp(k * 2.2, 0, 1)), w = (s.thin ? 1.5 : 3) * (1 - k);
+        ctx.globalAlpha = 0.85 * (1 - k);
+        ctx.beginPath(); ctx.moveTo(cx + f * 6, cy - w); ctx.lineTo(cx + f * len, cy); ctx.lineTo(cx + f * 6, cy + w); ctx.closePath(); ctx.fill();
+        continue;
+      }
+      // a crescent that sweeps from a0 to a1 and thins out behind the blade
+      const head = lerp(s.a0, s.a1, easeOut3(clamp(k * 1.7, 0, 1))), tail = lerp(s.a0, s.a1, easeOut3(clamp(k * 1.7 - 0.45, 0, 1)));
+      const n = 10, R = s.r, wide = (s.wide || 1) * 7;
+      ctx.globalAlpha = 0.9 * (1 - k * k);
+      ctx.beginPath();
+      for (let i = 0; i <= n; i++) { const a = lerp(tail, head, i / n); ctx.lineTo(cx + f * Math.cos(a) * R, cy + Math.sin(a) * R); }
+      for (let i = n; i >= 0; i--) { const u = i / n, a = lerp(tail, head, u), r2 = R - wide * u * (1 - k * 0.5); ctx.lineTo(cx + f * Math.cos(a) * r2, cy + Math.sin(a) * r2); }
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
