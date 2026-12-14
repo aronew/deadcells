@@ -122,6 +122,30 @@ Every melee hit is sold in layers:
 - **Sound** layers a pitched whoosh per cut (rising through the string, lower for heavy weapons) with a thump and a
   knock on contact, a ringing crit, and a low slam on a kill.
 
+## How enemies think
+
+Mobs share one brain (`src/game/enemies.js`), built to the roguevania kit's enemy AI rules:
+
+- **Seeing.** A mob sees 15 cells ahead and 7 behind, from 2 rows above it to 1 below, with a clear line of sight.
+  Each second it sees you adds 3 threat (less if you are on another row); being hit adds the damage, and a touch
+  adds 15. At 1 threat (about a third of a second) you are its target. It forgets you about 3 s after losing
+  sight, or at once if you get 15 cells away.
+- **Moving.** Until then it paces its platform end to end. Every mob takes a moment to turn round (0.2 s for a
+  Cantor, 1 s for a Kiln Thrall), which is the window for a hit in the back. There is no path-finder: walkers only
+  chase along their own floor.
+- **Attacking.** Skills are tried in a fixed order and the first that reaches you is used. Where it lands and which
+  way it faces are fixed when the wind-up starts, so rolling out of it works. The "!" and its sound come 0.32 s
+  before the hit, also at the screen edge for a mob off screen. Cooldowns start after the recovery, with 1 s between
+  any two attacks. Mobs of the same kind within 25 cells hold off so a pack swings in turn.
+- **Hit reactions.** A hit makes a mob flinch for at most 0.1 s (less for each hit in a row). The flinch stops it
+  starting an attack but never cancels a wind-up, and there is none in the last 0.52 s of a wind-up or just after.
+  Damage dealt during a wind-up fills **breach**: at 100 (about 45% of its life) the attack is broken, with a 1.4 s
+  stun and a beat of slow motion. Touching a mob does no damage: it only shoves you.
+- **Elites** barely move when hit. At 55% life they enrage once, stunning themselves for 1 s and throwing you
+  back, and from then on they blink behind you when you get away.
+- **Bosses** deal their attacks from a shuffled deck, never the same one twice in a row, and wait 1 s when
+  everything is cooling down. Their phase changes still play out in full.
+
 ## Art
 
 The backdrops, doors, props, pickups, item and rite icons, HUD frames, menu panels, logo and title key art were

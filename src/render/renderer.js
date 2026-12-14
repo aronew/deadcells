@@ -203,6 +203,18 @@ export class Renderer {
 
     // ---- vignette, flashes
     ctx.drawImage(this.vignette, 0, 0);
+    // a mob about to strike from off screen shows its "!" at the screen edge
+    for (const e of g.enemies) {
+      if (e.dead || !e.telegraphing || !e.telegraphing()) continue;
+      const sx = e.x - ox, sy = e.y - e.h / 2 - oy;
+      if (sx >= 0 && sx <= RW && sy >= 0 && sy <= RH) continue;
+      if (sx < -RW || sx > RW * 2 || sy < -RH || sy > RH * 2) continue;
+      const mx = clamp(sx, 10, RW - 10), my = clamp(sy, 12, RH - 12);
+      const red = e.atk.a.tele === 'r', blink = (time * 12 | 0) % 2;
+      ctx.fillStyle = '#07090d'; ctx.fillRect(Math.round(mx) - 4, Math.round(my) - 7, 9, 14);
+      ctx.fillStyle = red ? (blink ? '#ff5a4a' : '#ffb0a0') : (blink ? '#ffd76a' : '#fff2c0');
+      ctx.fillRect(Math.round(mx) - 1, Math.round(my) - 5, 3, 6); ctx.fillRect(Math.round(mx) - 1, Math.round(my) + 3, 3, 2);
+    }
     if (fx.screenFlash > 0) { ctx.globalAlpha = clamp(fx.screenFlash, 0, 1); ctx.fillStyle = fx.screenFlashColor; ctx.fillRect(0, 0, RW, RH); ctx.globalAlpha = 1; }
     this.zoom = zoom;
     for (let i = 0; i < moved.length; i += 3) { moved[i].x = moved[i + 1]; moved[i].y = moved[i + 2]; }

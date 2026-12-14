@@ -37,6 +37,7 @@ export function tickStatus(e, dt, g) {
 export const BLOOD = { default: '#9de8d8' };
 
 // A player-owned hit landing on an enemy. Returns {blocked, dmg, killed, crit}.
+const AI_MICRO = 0.1;   // a flinch: at most 0.1 s, blocks starting attacks only
 export function hitEnemy(g, e, h) {
   if (e.dead || e.invuln > 0) return { blocked: false, dmg: 0 };
   const p = g.player, fx = g.fx;
@@ -53,7 +54,7 @@ export function hitEnemy(g, e, h) {
       e.vx += dir * 30;
       if (e.guard >= e.def.guard) { e.guard = 0; e.stunFor(1.6); fx.text(e.x, e.y - e.h - 8, 'GUARD BROKEN', { color: '#ffd76a', size: 8 }); g.audio.play('break'); }
       else fx.text(e.x, e.y - e.h - 4, 'blocked', { color: '#9aa6b8', size: 7 });
-      if (!e.aggro) e.notice();
+      if (e.def.boss) { if (!e.aggro) e.notice(); } else e.addThreat(h.dmg || 10, 50);
       return { blocked: true, dmg: 0 };
     }
   }
@@ -79,8 +80,10 @@ export function hitEnemy(g, e, h) {
   dmg = Math.max(1, Math.round(dmg));
   e.hp -= dmg;
   e.flash = h.src === 'dot' ? Math.max(e.flash, 0.3) : 1; e.lastHit = g.time;
-  if (!e.aggro) e.notice(true);
-  // ---- statuses
+  // damage taken is threat; during a wind-up it is also breach
+  if (e.def.boss) { if (!e.aggro) e.notice(true); }
+  else { e.addThreat(dmg, 50); if (h.src !== 'dot' || e.windingUp()) e.addBreach(dmg * (h.breach ? 2 : 1)); }
+  if (!e.def.boss) e.checkEnrage();
   const scale = levelMult(item ? item.level : Math.max(1, g.run.tier)) * p.statMult(item ? item.def.stats : ['cunning']);
   if (h.status) applyStatus(e, h.status, scale);
   if (item && h.src !== 'dot') {
@@ -93,7 +96,8 @@ export function hitEnemy(g, e, h) {
     e.poise += h.poise ?? 20;
     const kb = (h.kb ?? 120) * (e.def.kbResist ?? 1) * (crit ? 1.3 : 1);
     if (!e.def.rooted) { e.vx += dir * kb; if (h.lift && e.onGround) e.vy = -h.lift; }
-    if (e.poise >= e.def.poise) { e.poise = 0; e.stagger(e.def.superArmor ? 1.8 : 0.28, !!e.def.superArmor); }
+    if (e.def.boss) { if (e.poise >= e.def.poise) { e.poise = 0; e.stagger(1.8, true); } }
+    else { e.poise = 0; if (!e.superArmour()) e.stagger(AI_MICRO, false); }
   }
   // ---- feel
   if (h.src !== 'dot') {

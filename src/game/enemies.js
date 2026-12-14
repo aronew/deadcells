@@ -1,6 +1,12 @@
 // The citadel's residents. Every attack is Prepare -> Release -> Recover: a readable wind-up
 // (yellow glint = can be parried, red = must be dodged), a short active window, and a recovery
 // that is the player's opening.
+//
+// Every mob runs the shared brain of the roguevania level kit (reference/enemy-ai.md, decoded from a
+// shipped game): threat builds while it sees you, patrols pace a platform end to end with a turn
+// delay, skills are tried in a fixed order, the hit area is captured when the wind-up starts, the
+// "!" shows 0.32 s before release, damage during a wind-up builds breach, and same-type neighbours
+// stagger their attacks.
 import { clamp, lerp, approach, rnd, TAU } from '../core/util.js';
 import { T, isSolidTile, SPIKE, F_LIQUID } from '../world/tiles.js';
 import { moveBody, lineOfSight, groundBelow, boxHitsSolid } from './physics.js';
@@ -11,6 +17,29 @@ import { dropBrass, dropResonance } from './entities.js';
 
 export const hpScale = (tier) => Math.pow(1.42, Math.max(0, tier - 1));
 export const dmgScale = (tier) => Math.pow(1.22, Math.max(0, tier - 1));
+
+// The kit's shared-brain numbers (seconds, and cells turned into pixels).
+export const AI = {
+  detectAhead: 15 * T, detectBehind: 7 * T,     // sight along the floor
+  bandUp: 2 * T + 4, bandDown: T + 4,            // the rows a walker watches: 2 above to 1 below
+  threatPerSec: 3, threatCap: 25,                // while the hero is seen
+  touchThreat: 15, touchThreatCap: 50,
+  threatGrace: 1.7, threatDecay: 16,             // decay starts 1.7 s after the last rise
+  acquire: 1.0,                                  // about 0.33 s of being seen
+  unreachableMul: 0.4,                           // a target on another row builds threat slower
+  attackDistance: 15 * T,                        // beyond this the target is dropped
+  turnDelay: 0.28,                               // the backstab window
+  globalCooldown: 1.0,                           // per mob, after any attack
+  telegraph: 0.32,                               // the "!" before release
+  superTail: 0.52, superAfter: 0.2,              // no flinch at the end of a wind-up and just after
+  staggerRadius: 25 * T, staggerFactor: 0.6,     // same-type pack stagger
+  breachAt: 100, breachStun: 1.4, breachDecay: 20, eliteBreachMul: 0.08,
+  breachLife: 0.45,                              // port: breach 100 = this share of the mob's life
+  microStunMax: 0.1,                             // a flinch blocks starting attacks only
+  contactPushEvery: 0.3, contactStun: 0.1,
+  enrageAt: 0.55, enrageSelfStun: 1, enrageStunOthers: 0.35,
+  eliteTeleRange: 40 * T, eliteTeleCharge: 0.5, eliteTeleBehind: 3 * T,
+};
 
 // Lob something on an arc from (sx,sy) so that it lands on (tx,ty).
 export function lobVelocity(sx, sy, tx, ty, grav, tMin = 0.55, tMax = 1.15) {
@@ -32,15 +61,15 @@ function fireBolt(e, g, A) {
   g.shoot({ kind: 'bolt', owner: 'enemy', x: hand.x, y: hand.y, vx: Math.cos(a) * 340, vy: Math.sin(a) * 340, gravity: 40, dmg: 11 * e.dmgMul, life: 1.6, attacker: e });
   g.audio.play('bow', 0.6, 0.85);
 }
+// The aim is fixed where the hero stood when the wind-up began: stepping out of the line is the answer.
 function aimTick(e, g, dt, phase, A) {
-  if (phase !== 'windup') return;
-  const p = g.player, a = A.a;
-  if (A.t < a.windup * 0.72 || A.aim === undefined) A.aim = Math.atan2((p.y - p.h * 0.55) - (e.y - e.h * 0.62), p.x - e.x);
+  if (phase !== 'windup' || A.aim !== undefined) return;
+  A.aim = Math.atan2((A.ty - g.player.h * 0.55) - (e.y - e.h * 0.62), A.tx - e.x);
 }
 
 export const ENEMY_DEFS = {
   husk: {
-    name: 'Drowned Husk', look: 'husk', brain: 'walker', w: 14, h: 32, hp: 58, speed: 58, poise: 22, brass: 5, weapon: 'hook', sight: 210, blood: '#8fe0c0',
+    name: 'Drowned Husk', look: 'husk', brain: 'walker', w: 14, h: 32, hp: 58, speed: 58, poise: 22, brass: 5, weapon: 'hook', turn: 0.3, blood: '#8fe0c0',
     attacks: [
       { id: 'swipe', range: 34, windup: 0.52, active: 0.12, recover: 0.6, cd: 1.3, tele: 'y', dmg: 13, reach: 30, a0: -2.4, a1: 1.0, lunge: 120 },
       { id: 'flail', range: 30, windup: 0.3, active: 0.1, recover: 0.75, cd: 3.4, w: 0.5, tele: 'y', dmg: 9, reach: 28, a0: 1.2, a1: -1.6, lunge: 60, next: 'flail2' },
@@ -48,44 +77,44 @@ export const ENEMY_DEFS = {
     ],
   },
   lunger: {
-    name: 'Gaffer', look: 'lunger', brain: 'walker', w: 13, h: 34, hp: 50, speed: 84, poise: 34, brass: 7, weapon: 'pike', sight: 260, keep: 70, blood: '#e0705a',
+    name: 'Gaffer', look: 'lunger', brain: 'walker', w: 13, h: 34, hp: 50, speed: 84, poise: 34, brass: 7, weapon: 'pike', turn: 0.75, keep: 70, blood: '#e0705a',
     attacks: [
-      { id: 'lunge', range: 170, min: 48, vrange: 26, windup: 0.6, active: 0.32, recover: 0.85, cd: 2.2, tele: 'y', dmg: 17, reach: 30, anim: 'thrust', dash: 460, track: 0.75, up: 30, kb: 240, slash: false,
+      { id: 'lunge', range: 170, min: 48, vrange: 26, windup: 0.6, active: 0.32, recover: 0.85, cd: 2.2, tele: 'y', dmg: 17, reach: 30, anim: 'thrust', dash: 460, up: 30, kb: 240, slash: false,
         tick: (e, g, dt, ph) => { if (ph === 'active' && Math.random() < 0.7) g.fx.part({ x: e.x - e.facing * 8, y: e.y - rnd(4, 24), vx: -e.facing * 40, vy: 0, life: 0.2, max: 0.2, size: 2, color: '#ffb0a0', gravity: 0, drag: 2, shrink: true }); if (ph === 'active' && e.hitWall) e.atk.t = 99; },
         end: (e) => { e.vx *= 0.2; } },
       { id: 'jab', range: 44, windup: 0.36, active: 0.1, recover: 0.5, cd: 1.5, tele: 'y', dmg: 10, reach: 40, anim: 'thrust', lunge: 60, up: 30, slash: false },
     ],
   },
   archer: {
-    name: 'Rook-keeper', look: 'archer', brain: 'ranged', w: 13, h: 33, hp: 38, speed: 64, poise: 15, brass: 6, offhand: 'bow', sight: 300, vsight: 150, tooClose: 84, far: 290, blood: '#c9a0ff',
+    name: 'Rook-keeper', look: 'archer', brain: 'ranged', w: 13, h: 33, hp: 38, speed: 64, poise: 15, brass: 6, offhand: 'bow', turn: 0.35, vsight: 150, tooClose: 84, far: 290, blood: '#c9a0ff',
     attacks: [{ id: 'shoot', range: 310, vrange: 150, windup: 0.85, active: 0.05, recover: 0.5, cd: 2.5, tele: 'y', anim: 'shoot', bow: true, twoHand: true, aimLine: true, sound: null, tick: aimTick, release: fireBolt }],
   },
   warden: {
-    name: 'Bulwark', look: 'warden', brain: 'walker', w: 17, h: 37, hp: 105, speed: 42, poise: 85, guard: 100, brass: 11, weapon: 'mace', shield: 'tower', sight: 220, turn: 0.55, kbResist: 0.5, blood: '#d8b45a',
+    name: 'Bulwark', look: 'warden', brain: 'walker', w: 17, h: 37, hp: 105, speed: 42, poise: 85, guard: 100, brass: 11, weapon: 'mace', shield: 'tower', turn: 0.45, kbResist: 0.5, blood: '#d8b45a',
     attacks: [
       { id: 'bash', range: 34, windup: 0.42, active: 0.12, recover: 0.7, cd: 2.0, tele: 'y', dmg: 12, reach: 26, anim: 'thrust', lunge: 190, kb: 300, slash: false, up: 34 },
       { id: 'crush', range: 46, windup: 0.75, active: 0.14, recover: 0.95, cd: 2.6, tele: 'y', dmg: 23, reach: 40, a0: -2.9, a1: 1.3, heavy: true, lunge: 70 },
     ],
   },
   tallow: {
-    name: 'Tallowman', look: 'tallow', brain: 'ranged', w: 17, h: 34, hp: 54, speed: 46, poise: 30, brass: 8, weapon: 'pot', sight: 260, vsight: 160, tooClose: 70, far: 230, blood: '#f4e8c0',
+    name: 'Tallowman', look: 'tallow', brain: 'ranged', w: 17, h: 34, hp: 54, speed: 46, poise: 30, brass: 8, weapon: 'pot', turn: 0.5, vsight: 160, tooClose: 70, far: 230, blood: '#f4e8c0',
     attacks: [{ id: 'lob', range: 250, vrange: 170, windup: 0.62, active: 0.05, recover: 0.7, cd: 2.7, tele: 'r', anim: 'throw', sound: 'throw',
-      release: (e, g) => { const p = g.player, sx = e.x + e.facing * 8, sy = e.y - e.h * 0.9, v = lobVelocity(sx, sy, p.x + p.vx * 0.3, p.y - 4, 720);
+      release: (e, g, A) => { const sx = e.x + e.facing * 8, sy = e.y - e.h * 0.9, v = lobVelocity(sx, sy, A.tx, A.ty - 4, 720);
         g.shoot({ kind: 'firepot', owner: 'enemy', x: sx, y: sy, vx: v.vx, vy: v.vy, gravity: 720, dmg: 13 * e.dmgMul, life: 3, explode: 'enemyfire', arc: true, attacker: e, r: 5 }); } }],
     onDeath: (e, g) => { g.addZone({ type: 'fire', owner: 'enemy', x: e.x, y: e.y, w: 50, life: 2.6, dmg: 4 * e.dmgMul }); g.fx.burst(e.x, e.y - 16, 16, { color: '#ffb060', speed: 140, life: 0.5, glow: true }); },
   },
   chanter: {
-    name: 'Cantor', look: 'chanter', brain: 'ranged', w: 13, h: 36, hp: 46, speed: 40, poise: 20, brass: 10, weapon: 'censer', sight: 300, vsight: 170, tooClose: 60, far: 260, blink: true, blood: '#c08aff',
+    name: 'Cantor', look: 'chanter', brain: 'ranged', w: 13, h: 36, hp: 46, speed: 40, poise: 20, brass: 10, weapon: 'censer', turn: 0.2, vsight: 170, tooClose: 60, far: 260, blink: true, blood: '#c08aff',
     attacks: [
       { id: 'sigil', range: 280, vrange: 170, windup: 0.6, active: 0.05, recover: 0.6, cd: 3.0, tele: 'r', anim: 'cast', sound: 'cast',
-        release: (e, g) => { const p = g.player; const n = e.elite ? 3 : 1;
-          for (let i = 0; i < n; i++) g.addZone({ type: 'sigil', x: p.x + p.vx * 0.25 + (i - (n - 1) / 2) * 52, y: g.groundAt(p.x, p.y - 8), r: 20, h: 96, delay: 0.85 + i * 0.12, life: 2, dmg: 15 * e.dmgMul, attacker: e, color: '#c08aff' }); } },
+        release: (e, g, A) => { const n = e.elite ? 3 : 1;
+          for (let i = 0; i < n; i++) g.addZone({ type: 'sigil', x: A.tx + (i - (n - 1) / 2) * 52, y: g.groundAt(A.tx, A.ty - 8), r: 20, h: 96, delay: 0.85 + i * 0.12, life: 2, dmg: 15 * e.dmgMul, attacker: e, color: '#c08aff' }); } },
       { id: 'wisps', range: 300, vrange: 170, windup: 0.7, active: 0.05, recover: 0.5, cd: 5.5, w: 0.7, tele: 'y', anim: 'cast', sound: 'cast',
         release: (e, g) => { for (const d of [-0.5, 0.5]) g.shoot({ kind: 'wisp', owner: 'enemy', x: e.x, y: e.y - e.h - 4, vx: e.facing * 70, vy: -90 * (d + 1), homing: 2.0, accel: 60, maxSpeed: 150, dmg: 9 * e.dmgMul, life: 4, attacker: e }); } },
     ],
   },
   thrall: {
-    name: 'Kiln Thrall', look: 'thrall', brain: 'walker', w: 24, h: 46, hp: 250, speed: 36, poise: 170, superArmor: true, brass: 22, weapon: null, sight: 240, turn: 0.5, kbResist: 0.15, blood: '#ffb060', res: 0.5,
+    name: 'Kiln Thrall', look: 'thrall', brain: 'walker', w: 24, h: 46, hp: 250, speed: 36, poise: 170, superArmor: true, brass: 22, weapon: null, turn: 1.0, kbResist: 0.15, blood: '#ffb060', res: 0.5,
     attacks: [
       { id: 'slam', range: 60, windup: 0.95, active: 0.12, recover: 1.0, cd: 2.6, tele: 'r', dmg: 26, reach: 46, a0: -3.0, a1: 1.5, heavy: true, twoHand: true, release: (e, g) => spawnShock(e, g, 15 * e.dmgMul) },
       { id: 'vent', range: 120, min: 24, windup: 0.7, active: 0.5, recover: 0.8, cd: 4.2, tele: 'r', anim: 'cast', sound: 'vent', dmg: 0,
@@ -94,11 +123,11 @@ export const ENEMY_DEFS = {
     ],
   },
   gloomwing: {
-    name: 'Gloomwing', brain: 'flyer', w: 14, h: 12, hp: 20, speed: 120, poise: 5, brass: 4, flying: true, sight: 230, vsight: 200, allSeeing: true, noBack: true, blood: '#8a70b0',
+    name: 'Gloomwing', brain: 'flyer', w: 14, h: 12, hp: 20, speed: 120, poise: 5, brass: 4, flying: true, vsight: 200, allSeeing: true, noBack: true, blood: '#8a70b0',
     attacks: [{ id: 'swoop', range: 150, vrange: 150, windup: 0.44, active: 0.42, recover: 0.55, cd: 2.2, tele: 'y', dmg: 9, sound: 'screech',
       tick: (e, g, dt, ph, A) => {
         const p = g.player;
-        if (ph === 'windup') { e.vx = approach(e.vx, 0, 600 * dt); e.vy = approach(e.vy, -30, 600 * dt); if (A.t < A.a.windup * 0.75 || !A.dir) { const dx = p.x - e.x, dy = p.y - p.h * 0.5 - (e.y - 6), d = Math.hypot(dx, dy) || 1; A.dir = [dx / d, dy / d]; } }
+        if (ph === 'windup') { e.vx = approach(e.vx, 0, 600 * dt); e.vy = approach(e.vy, -30, 600 * dt); if (!A.dir) { const dx = A.tx - e.x, dy = A.ty - p.h * 0.5 - (e.y - 6), d = Math.hypot(dx, dy) || 1; A.dir = [dx / d, dy / d]; } }
         else if (ph === 'active') {
           e.vx = A.dir[0] * 340; e.vy = A.dir[1] * 340;
           if (!A.hit && Math.abs(p.x - e.x) < 14 && e.y - 6 > p.y - p.h - 6 && e.y - 6 < p.y + 6) { const r = hurtPlayer(g, { dmg: A.a.dmg * e.dmgMul, dir: Math.sign(A.dir[0]) || 1, x: e.x, attacker: e, kb: 150 }); if (r && r !== 'dodge') A.hit = true; if (r === 'parry') e.atk = null; }
@@ -107,7 +136,7 @@ export const ENEMY_DEFS = {
       } }],
   },
   skitter: {
-    name: 'Skitterling', brain: 'walker', w: 12, h: 9, hp: 14, speed: 118, poise: 4, brass: 2, drops: true, sight: 200, keep: 30, noBack: true, blood: '#b0e890', res: 0.06,
+    name: 'Skitterling', brain: 'walker', w: 12, h: 9, hp: 14, speed: 118, poise: 4, brass: 2, drops: true, turn: 0.28, keep: 30, noBack: true, blood: '#b0e890', res: 0.06,
     attacks: [{ id: 'hop', range: 78, vrange: 40, windup: 0.26, active: 0.1, recover: 0.45, cd: 1.3, tele: 'none', dmg: 7, sound: 'hop',
       release: (e, g, A) => { e.vx = e.facing * 215; e.vy = -235; e.onGround = false; A.hold = true; },
       tick: (e, g, dt, ph, A) => {
@@ -118,9 +147,9 @@ export const ENEMY_DEFS = {
       } }],
   },
   spitter: {
-    name: 'Brine Polyp', brain: 'ceiling', w: 16, h: 22, hp: 30, speed: 0, poise: 999, brass: 5, flying: true, rooted: true, sight: 270, vsight: 260, allSeeing: true, noBack: true, blood: '#9dff6a',
+    name: 'Brine Polyp', brain: 'ceiling', w: 16, h: 22, hp: 30, speed: 0, poise: 999, brass: 5, flying: true, rooted: true, vsight: 260, allSeeing: true, noBack: true, blood: '#9dff6a',
     attacks: [{ id: 'spit', range: 270, vrange: 280, windup: 0.6, active: 0.05, recover: 0.5, cd: 2.5, tele: 'r', sound: 'spit',
-      release: (e, g) => { const p = g.player, sx = e.x, sy = e.y - 2, v = lobVelocity(sx, sy, p.x + p.vx * 0.25, p.y - 6, 620, 0.5, 1.0);
+      release: (e, g, A) => { const sx = e.x, sy = e.y - 2, v = lobVelocity(sx, sy, A.tx, A.ty - 6, 620, 0.5, 1.0);
         g.shoot({ kind: 'glob', owner: 'enemy', x: sx, y: sy, vx: v.vx, vy: v.vy, gravity: 620, dmg: 10 * e.dmgMul, life: 3, explode: 'glob', arc: true, attacker: e, r: 4 }); } }],
     init: (e, s, g) => {
       // hang from the ceiling above the marker
@@ -133,24 +162,30 @@ export const ENEMY_DEFS = {
 for (const id in ENEMY_DEFS) ENEMY_DEFS[id].id = id;
 
 // ------------------------------------------------------------------ brains
+// The kit's loop: threat and target are updated in Enemy.sense(), a pending turn blocks everything
+// else, then the brain moves and tries its skills in their listed order.
+function tryAttack(e, adx, dy) {
+  if (e.gcd > 0 || e.microT > 0 || e.g.player.dead) return false;
+  const a = e.pickAttack(adx, dy);
+  if (!a) return false;
+  e.startAttack(a);
+  return true;
+}
+
 function brainWalker(e, g, dt) {
   const p = g.player, def = e.def;
   const dx = p.x - e.x, dy = p.y - e.y, adx = Math.abs(dx);
   e.want = 0;
   if (e.atk) { e.runAttack(dt); return; }
-  if (!e.aggro) { e.look(dx, dy, adx); e.patrol(dt); return; }
-  if (e.alertT > 0) { e.alertT -= dt; e.facing = Math.sign(dx) || e.facing; return; }
-  e.loseInterest(dt, adx, dy);
+  if (!e.aggro) { e.patrol(dt); return; }
   const want = Math.sign(dx) || e.facing;
-  if (want !== e.facing) { e.turnT = (e.turnT || 0) + dt; if (e.turnT >= (def.turn ?? 0.14)) { e.facing = want; e.turnT = 0; } } else e.turnT = 0;
-  if (e.gcd <= 0 && e.facing === want && !p.dead && e.onGround) {
-    const a = e.pickAttack(adx, dy);
-    if (a) { e.startAttack(a); return; }
-  }
+  // a skill that needs facing pays the turn delay first
+  if (want !== e.facing) { e.turnTo(want); return; }
+  if (e.onGround && tryAttack(e, adx, dy)) return;
+  // chase on its own platform only, within 2 rows; there is no path-finder
   const keep = def.keep ?? 22;
   let dir = 0;
-  if (adx > keep + 6) dir = want; else if (adx < keep - 14) dir = -want;
-  if (Math.abs(dy) > 60 && adx < 26) dir = 0;
+  if (Math.abs(dy) <= AI.bandUp + 12) { if (adx > keep + 6) dir = want; else if (adx < keep - 14) dir = -want; }
   if (dir && !e.canStep(dir)) dir = 0;
   e.want = dir * def.speed * (e.enraged ? 1.25 : 1) * (e.st.frost > 0 ? 0.6 : 1);
 }
@@ -160,20 +195,16 @@ function brainRanged(e, g, dt) {
   const dx = p.x - e.x, dy = p.y - e.y, adx = Math.abs(dx);
   e.want = 0;
   if (e.atk) { e.runAttack(dt); return; }
-  if (!e.aggro) { e.look(dx, dy, adx); e.patrol(dt); return; }
-  if (e.alertT > 0) { e.alertT -= dt; e.facing = Math.sign(dx) || e.facing; return; }
-  e.loseInterest(dt, adx, dy);
+  if (!e.aggro) { e.patrol(dt); return; }
   const want = Math.sign(dx) || e.facing;
-  e.facing = want;
+  if (want !== e.facing) { e.turnTo(want); return; }
   const los = e.hasLos();
   if (def.blink) {
     e.blinkCd = (e.blinkCd || 0) - dt;
     if (adx < 66 && Math.abs(dy) < 50 && e.blinkCd <= 0) { e.blinkAway(); return; }
   }
-  if (e.gcd <= 0 && los && !p.dead && e.onGround) {
-    const a = e.pickAttack(adx, dy);
-    if (a) { e.startAttack(a); return; }
-  }
+  if (los && e.onGround && tryAttack(e, adx, dy)) return;
+  // hold, or back off when the hero is close
   let dir = 0;
   if (adx < def.tooClose && Math.abs(dy) < 60) dir = -want; else if ((adx > def.far || !los) && Math.abs(dy) < 60) dir = want;
   if (dir && !e.canStep(dir)) dir = 0;
@@ -185,12 +216,10 @@ function brainFlyer(e, g, dt) {
   const dx = p.x - e.x, dy = (p.y - p.h * 0.5) - (e.y - 6), adx = Math.abs(dx);
   if (e.atk) { e.runAttack(dt); return; }
   if (!e.aggro) {
-    e.look(dx, p.y - e.y, adx);
+    // hovering until it wakes
     e.vx = approach(e.vx, 0, 200 * dt); e.vy = approach(e.vy, Math.sin(e.t * 2.2) * 12 + (e.home.y - e.y) * 0.8, 200 * dt);
     return;
   }
-  if (e.alertT > 0) { e.alertT -= dt; e.facing = Math.sign(dx) || e.facing; e.vx *= 0.9; e.vy = approach(e.vy, -40, 300 * dt); return; }
-  e.loseInterest(dt, adx, dy);
   e.facing = Math.sign(dx) || e.facing;
   const side = e.side || (e.side = Math.random() < 0.5 ? -1 : 1);
   if (Math.random() < dt * 0.25) e.side = -e.side;
@@ -198,10 +227,7 @@ function brainFlyer(e, g, dt) {
   const sp = def.speed * (e.st.frost > 0 ? 0.6 : 1);
   e.vx = approach(e.vx, clamp((tx - e.x) * 3, -sp, sp), 420 * dt);
   e.vy = approach(e.vy, clamp((ty - e.y + 6) * 3, -sp, sp), 420 * dt);
-  if (e.gcd <= 0 && !p.dead && e.hasLos()) {
-    const a = e.pickAttack(Math.hypot(dx, dy), 0);
-    if (a) e.startAttack(a);
-  }
+  if (e.hasLos()) tryAttack(e, Math.hypot(dx, dy), 0);
 }
 
 function brainCeiling(e, g, dt) {
@@ -209,13 +235,8 @@ function brainCeiling(e, g, dt) {
   const dx = p.x - e.x, dy = p.y - e.y, adx = Math.abs(dx);
   e.aim = clamp(dx / 120, -1, 1);
   if (e.atk) { e.runAttack(dt); return; }
-  if (!e.aggro) { if (dy > -10) e.look(dx, dy, adx); return; }
-  if (e.alertT > 0) { e.alertT -= dt; return; }
-  e.loseInterest(dt, adx, dy);
-  if (e.gcd <= 0 && !p.dead && dy > 10 && e.hasLos()) {
-    const a = e.pickAttack(adx, dy);
-    if (a) e.startAttack(a);
-  }
+  if (!e.aggro) return;
+  if (dy > 10 && e.hasLos()) tryAttack(e, adx, dy);
 }
 
 const BRAINS = { walker: brainWalker, ranged: brainRanged, flyer: brainFlyer, ceiling: brainCeiling };
@@ -239,39 +260,93 @@ export class Enemy {
     this.poise = 0; this.guard = 0; this.guardFlash = 0; this.stun = 0; this.staggerT = 0;
     this.flash = 0; this.invuln = 0; this.lastHit = -9;
     this.cds = {}; this.gcd = rnd(0.2, 0.7);
+    this.threat = 0; this.sinceThreat = 99; this.breach = 0; this.turnT = 0; this.turnDir = 0;
+    this.microT = 0; this.recentHits = 0; this.lastFlinch = -9; this.contactT = 0;
+    this.raged = false; this.teleT = 0; this.teleCd = 0;
     this.atk = null; this.t = rnd(0, 10); this.runPhase = rnd(0, 6); this.want = 0;
     this.home = { x: s.x, y: s.y }; this.patrolDir = 0; this.patrolT = rnd(0.5, 3);
     this.dead = false; this.deadT = 0; this.active = false; this.dotAcc = 0; this.room = s.room;
     this.attacks = def.attacks || [];
     if (this.elite) {
-      this.def = { ...def, poise: def.poise * 2.4, kbResist: (def.kbResist ?? 1) * 0.45, name: 'Elite ' + def.name };
+      // knock-back resistance of at least 0.75 (kit): at most a quarter of the push lands
+      this.def = { ...def, poise: def.poise * 2.4, kbResist: Math.min(0.25, def.kbResist ?? 1), name: 'Elite ' + def.name };
       if (def.brain === 'walker' || def.brain === 'ranged') this.attacks = [...this.attacks, ELITE_QUAKE];
     }
     if (def.init) def.init(this, s, g);
   }
 
   // ---- reactions used by the combat rules
+  // Aggro. Sight and damage feed threat; at 1.0 the hero becomes the target.
   notice(force = false, quiet = false) {
     if (this.aggro || this.dead) return;
-    this.aggro = true; this.alertT = force ? 0.1 : 0.4; this.bored = 0;
-    this.alertShow = 0.7;
-    if (!quiet) {
-      this.g.audio.play('alert', 0.5);
-      for (const o of this.g.enemies) if (o !== this && !o.aggro && !o.dead && o.active && Math.abs(o.x - this.x) < 150 && Math.abs(o.y - this.y) < 60) o.notice(false, true);
-    }
+    this.aggro = true; this.alertShow = 0.7; this.bored = 0;
+    this.threat = Math.max(this.threat, AI.acquire); this.sinceThreat = 0;
+    if (!quiet) this.g.audio.play('alert', 0.5);
+  }
+  addThreat(n, cap = AI.threatCap) {
+    if (this.dead) return;
+    if (this.threat < cap) this.threat = Math.min(Math.max(cap, this.threat), this.threat + n);
+    this.sinceThreat = 0;
+    if (!this.aggro && this.threat >= AI.acquire) this.notice();
+  }
+  // A stun, breach or lost target resets the wind-up and starts the skill's full cooldown.
+  interrupt() {
+    const A = this.atk;
+    if (!A) return;
+    this.cds[A.a.id] = Math.max(this.cds[A.a.id] || 0, A.a.cd ?? 1.5);
+    if (A.a.end) A.a.end(this, this.g);
+    this.atk = null;
   }
   stunFor(t) {
     if (this.dead) return;
     if (this.def.boss) t *= 0.55;
-    this.stun = Math.max(this.stun, t); this.atk = null; this.want = 0;
+    this.stun = Math.max(this.stun, t); this.interrupt(); this.want = 0; this.turnT = 0;
     if (!this.aggro) this.notice(true, true);
   }
+  // Flinch. A wind-up is never cancelled by a flinch (only by a stun or a breach); outside one, a hit
+  // is a micro-stun of at most 0.1 s, shorter for each hit in a row, that blocks starting attacks.
   stagger(t, heavy) {
     if (this.dead) return;
-    if (heavy) { this.stun = Math.max(this.stun, t); this.g.fx.text(this.x, this.y - this.h - 10, 'STAGGERED', { color: '#ffd76a', size: 8 }); this.g.audio.play('break'); }
-    else this.staggerT = Math.max(this.staggerT, t);
-    if (this.atk && this.atk.a.end) this.atk.a.end(this, this.g);
-    this.atk = null; this.gcd = Math.max(this.gcd, 0.3);
+    if (heavy) { this.stun = Math.max(this.stun, t); this.g.fx.text(this.x, this.y - this.h - 10, 'STAGGERED', { color: '#ffd76a', size: 8 }); this.g.audio.play('break'); this.interrupt(); return; }
+    if (this.atk || this.def.superArmor) return;
+    const g = this.g;
+    this.recentHits = g.time - this.lastFlinch < 1 ? this.recentHits + 1 : 0;
+    this.lastFlinch = g.time;
+    const d = Math.min(t, AI.microStunMax) / (1 + this.recentHits);
+    this.microT = Math.max(this.microT, d); this.staggerT = Math.max(this.staggerT, d);
+  }
+  windingUp() { return !!this.atk && !this.atk.released; }
+  // the last 0.52 s of a wind-up and 0.2 s after release
+  superArmour() {
+    const A = this.atk;
+    if (!A) return false;
+    return A.released ? A.t - A.a.windup < AI.superAfter : A.a.windup - A.t <= AI.superTail;
+  }
+  // Damage taken during a wind-up builds breach; at 100 it interrupts with a 1.4 s stun.
+  addBreach(dmg) {
+    if (!this.windingUp() || this.def.boss || this.dead) return;
+    this.breach += dmg * 100 / (AI.breachLife * this.maxHp) * (this.elite ? AI.eliteBreachMul : 1 - (this.def.breachRes ?? 0));
+    if (this.breach < AI.breachAt) return;
+    const g = this.g;
+    this.breach = 0;
+    this.stunFor(AI.breachStun);
+    g.fx.slow(0.3, 0.4); g.fx.addShake(5);
+    g.fx.text(this.x, this.y - this.h - 10, 'BREACH', { color: '#ffd76a', size: 9 });
+    g.fx.ring(this.x, this.y - this.h / 2, { r: 34, color: '#ffd76a', life: 0.25, width: 3 });
+    g.audio.play('break');
+  }
+  // Elites enrage once at 55% life: a 1 s self-stun and a shove; afterwards they teleport behind the hero.
+  checkEnrage() {
+    if (!this.elite || this.raged || this.dead || this.hp <= 0 || this.hp > this.maxHp * AI.enrageAt) return;
+    const g = this.g, p = g.player;
+    this.raged = true; this.enraged = true;
+    this.interrupt(); this.stun = Math.max(this.stun, AI.enrageSelfStun);
+    g.fx.ring(this.x, this.y - this.h / 2, { r: 90, color: '#ff5a5a', life: 0.4, width: 4 }); g.fx.addShake(7); g.audio.play('roar', 0.8);
+    g.fx.text(this.x, this.y - this.h - 12, 'ENRAGED', { color: '#ff7a6a', size: 9 });
+    if (!p.dead && Math.abs(p.x - this.x) < 3.5 * T && Math.abs(p.y - this.y) < 2 * T && p.invuln <= 0) {
+      const d = Math.sign(p.x - this.x) || 1;
+      p.vx = d * 320; p.vy = -180; p.hurtT = Math.max(p.hurtT, AI.enrageStunOthers);
+    }
   }
   blocks(h, dir) {
     return !!this.def.shield && this.stun <= 0 && this.st.frozen <= 0 && this.staggerT <= 0 && dir === -this.facing && !(this.atk && this.atk.t > this.atk.a.windup);
@@ -308,15 +383,39 @@ export class Enemy {
     if (g.time - (this.losAt || -1) > 0.15) { this.losAt = g.time; this.los = lineOfSight(g.level, this.x, this.y - this.h * 0.7, p.x, p.y - p.h * 0.6, g.level.blockers); }
     return this.los;
   }
-  look(dx, dy, adx) {
+  // The kit's detection: 15 cells ahead, 7 behind, from 2 rows above to 1 below (ranged and flying
+  // mobs watch a taller band), with a line of sight; doors block it.
+  detects() {
     const p = this.g.player, def = this.def;
-    if (p.dead) return;
-    if (adx > (def.sight ?? 220) || Math.abs(dy) > (def.vsight ?? 78)) return;
-    if (adx > 46 && Math.sign(dx) !== this.facing && !def.allSeeing) return;
-    if (this.hasLos()) this.notice();
+    if (p.dead) return false;
+    const dx = p.x - this.x, dy = p.y - this.y;
+    const ahead = Math.sign(dx) === this.facing || Math.abs(dx) < 8 || def.allSeeing;
+    if (Math.abs(dx) > (ahead ? AI.detectAhead : AI.detectBehind)) return false;
+    if (def.brain === 'walker') { if (dy < -AI.bandUp || dy > AI.bandDown) return false; }
+    else if (Math.abs(dy) > (def.vsight ?? 150)) return false;
+    return this.hasLos();
   }
-  loseInterest(dt, adx, dy) {
-    if (adx > 520 || Math.abs(dy) > 230 || this.g.player.dead) { this.bored += dt; if (this.bored > 2.5) { this.aggro = false; this.bored = 0; } } else this.bored = 0;
+  // Threat: +3/s while seen (x0.4 off its row for walkers), decaying 16/s from 1.7 s after the last
+  // rise. The target is dropped at once when the hero dies or is over 15 cells away, and otherwise
+  // when threat runs out, about 3.3 s after it was last seen.
+  sense(dt) {
+    const p = this.g.player;
+    if (this.detects()) {
+      const off = this.def.brain === 'walker' && Math.abs(p.y - this.y) > T * 1.5;
+      this.addThreat(AI.threatPerSec * dt * (off ? AI.unreachableMul : 1));
+    } else {
+      this.sinceThreat += dt;
+      if (this.sinceThreat > AI.threatGrace) this.threat = Math.max(0, this.threat - AI.threatDecay * dt);
+    }
+    if (this.aggro && (p.dead || this.threat <= 0 || Math.abs(p.x - this.x) > AI.attackDistance)) {
+      this.aggro = false; this.threat = 0;
+      if (this.windingUp()) this.interrupt();
+    }
+  }
+  // A turn waits the mob's turn delay; nothing else runs while it is pending.
+  turnTo(dir) {
+    if (dir === this.facing) return;
+    if (this.turnT <= 0) { this.turnT = this.def.turn ?? AI.turnDelay; this.turnDir = dir; }
   }
   canStep(dir) {
     const L = this.g.level, x = this.x + dir * (this.w / 2 + 5);
@@ -331,14 +430,11 @@ export class Enemy {
     }
     return true;
   }
+  // End-to-end pacing: walk to the end of the platform (or the edge of a hazard), turn, walk back.
   patrol(dt) {
     if (this.def.brain !== 'walker' && this.def.brain !== 'ranged') return;
-    this.patrolT -= dt;
-    if (this.patrolT <= 0) { this.patrolT = rnd(1.4, 3.6); this.patrolDir = this.patrolDir ? 0 : (Math.random() < 0.5 ? -1 : 1); }
-    let dir = this.patrolDir;
-    if (dir && (!this.canStep(dir) || (this.x - this.home.x) * dir > 80)) { this.patrolDir = -dir; dir = 0; this.patrolT = Math.min(this.patrolT, 0.8); }
-    if (dir) this.facing = dir;
-    this.want = dir * this.def.speed * 0.42;
+    if (!this.canStep(this.facing)) { this.turnTo(-this.facing); return; }
+    this.want = this.facing * this.def.speed * (this.st.frost > 0 ? 0.6 : 1);
   }
   blinkAway() {
     const g = this.g, L = g.level, p = g.player;
@@ -361,30 +457,43 @@ export class Enemy {
   }
 
   // ---- attacks
+  // No random weighting: skills are tried in their listed order and the first whose area reaches the
+  // hero wins. Variety comes from ranges, cooldowns and conditions.
   pickAttack(adx, dy) {
-    let best = null, bw = 0;
     for (const a of this.attacks) {
       if ((this.cds[a.id] || 0) > 0 || a.chainOnly) continue;
       if (adx > a.range * (this.scale > 1 ? 1.1 : 1) || adx < (a.min || 0) || Math.abs(dy) > (a.vrange ?? 44)) continue;
       if (a.can && !a.can(this, this.g)) continue;
-      const w = (a.w ?? 1) * (0.5 + Math.random());
-      if (w > bw) { bw = w; best = a; }
+      return a;
     }
-    return best;
+    return null;
   }
   startAttack(a) {
-    this.atk = { a, t: 0, hit: false, released: false, hold: false };
-    this.cds[a.id] = (a.cd ?? 1.5) * (this.enraged ? 0.7 : 1);
+    const g = this.g, p = g.player;
+    // the area is captured now: facing and the hero's spot stay as they were when the wind-up began
+    this.atk = { a, t: 0, hit: false, released: false, hold: false, told: false, tx: p.x, ty: p.y, facing: this.facing };
     this.want = 0;
-    if (a.start) a.start(this, this.g, this.atk);
-    if (a.tele !== 'none') this.g.audio.play(a.tele === 'r' ? 'telegraphRed' : 'telegraph', 0.55);
+    if (this.def.boss) this.cds[a.id] = (a.cd ?? 1.5) * (this.enraged ? 0.7 : 1);
+    else {
+      // same-type neighbours within 25 cells wait, so a pack staggers instead of swinging together
+      const lock = (a.windup + (a.cd ?? 1.5)) * AI.staggerFactor;
+      for (const o of g.enemies) if (o !== this && !o.dead && o.type === this.type && Math.hypot(o.x - this.x, o.y - this.y) <= AI.staggerRadius) o.cds[a.id] = Math.max(o.cds[a.id] || 0, lock);
+    }
+    if (a.start) a.start(this, g, this.atk);
   }
   runAttack(dt) {
     const g = this.g, p = g.player, A = this.atk, a = A.a;
     A.t += dt * (this.enraged ? 1.15 : 1) * (this.st.frost > 0 ? 0.7 : 1);
     const w = a.windup, act = a.active ?? 0.12, rec = a.recover ?? 0.5;
     if (A.t < w) {
-      if (A.t < w * (a.track ?? 0.6) && !a.noTurn) this.facing = Math.sign(p.x - this.x) || this.facing;
+      if (this.def.boss) { if (A.t < w * (a.track ?? 0.6) && !a.noTurn) this.facing = Math.sign(p.x - this.x) || this.facing; }
+      else {
+        this.facing = A.facing;
+        // a walker knocked off its feet loses the wind-up
+        if (!this.onGround && !this.def.flying) { this.interrupt(); return; }
+      }
+      // the "!" and its sound come 0.32 s before release
+      if (!A.told && w - A.t <= AI.telegraph) { A.told = true; if (a.tele !== 'none') g.audio.play(a.tele === 'r' ? 'telegraphRed' : 'telegraph', 0.55); }
       if (a.tick) a.tick(this, g, dt, 'windup', A);
       return;
     }
@@ -406,7 +515,10 @@ export class Enemy {
     if (a.dash && !A.braked) { A.braked = true; this.vx *= 0.4; }
     if (a.tick) a.tick(this, g, dt, 'recover', A);
     if (this.atk === A && A.t >= w + act + rec) {
-      this.atk = null; this.gcd = a.gcd ?? 0.4;
+      // recovery is over: the skill's cooldown and the 1 s global cooldown start now
+      this.atk = null;
+      if (this.def.boss) this.gcd = a.gcd ?? 0.4;
+      else { this.cds[a.id] = Math.max(this.cds[a.id] || 0, (a.cd ?? 1.5) * (this.enraged ? 0.7 : 1)); this.gcd = a.gcd ?? AI.globalCooldown; }
       if (a.end) a.end(this, g);
       if (a.next) { const n = this.attacks.find((q) => q.id === a.next); if (n) this.startAttack(n); }
     }
@@ -419,7 +531,7 @@ export class Enemy {
     const res = hurtPlayer(g, { dmg: a.dmg * this.dmgMul, dir: f, x: this.x, attacker: this, unblockable: a.tele === 'r', kb: a.kb ?? 190, lift: a.lift, status: a.status });
     if (res && res !== 'dodge') A.hit = true;
     if (res === 'parry') {
-      if (!this.def.boss) { if (a.end) a.end(this, g); this.atk = null; }
+      if (!this.def.boss) this.interrupt();
       else if (this.poise >= this.def.poise) { this.poise = 0; this.stagger(1.8, true); }
     } else if (res === 'block') this.vx = -f * 100;
   }
@@ -445,11 +557,18 @@ export class Enemy {
     if (this.guard > 0 && g.time - this.lastHit > 2.5) this.guard = Math.max(0, this.guard - 35 * dt);
     for (const k in this.cds) if (this.cds[k] > 0) this.cds[k] -= dt;
     if (this.gcd > 0) this.gcd -= dt;
+    if (this.microT > 0) this.microT -= dt;
+    if (this.teleCd > 0) this.teleCd -= dt;
+    if (!this.windingUp() && this.breach > 0) this.breach = Math.max(0, this.breach - AI.breachDecay * dt);
     this.want = 0;
     const frozen = st.frozen > 0;
-    if (frozen) { if (this.atk && this.atk.a.end) this.atk.a.end(this, g); this.atk = null; }
+    if (!def.boss) { this.sense(dt); this.touch(dt); }
+    if (frozen) this.interrupt();
     else if (this.stun > 0) { this.stun -= dt; }
     else if (this.staggerT > 0) { this.staggerT -= dt; }
+    else if (this.teleT > 0) { this.teleT -= dt; if (this.teleT <= 0) this.teleportBehind(); }
+    else if (this.turnT > 0 && !this.atk && !def.boss) { this.turnT -= dt; if (this.turnT <= 0) this.facing = this.turnDir; }
+    else if (this.raged && this.aggro && !this.atk && this.teleCd <= 0 && this.wantsTeleport()) { this.teleT = AI.eliteTeleCharge; this.teleCd = 2; g.audio.play('blink', 0.5, 0.7); }
     else this.think(dt);
     // ---- physics
     if (def.rooted) return;
@@ -476,8 +595,44 @@ export class Enemy {
     if (this.y > L.pxH + 80) { this.dead = true; this.deadT = 1; }
   }
   think(dt) { BRAINS[this.def.brain](this, this.g, dt); }
+  // Touching a mob does no damage: it shoves the hero (at most every 0.3 s) and raises threat.
+  touch(dt) {
+    const p = this.g.player;
+    if (this.contactT > 0) this.contactT -= dt;
+    if (p.dead || this.def.flying || this.contactT > 0 || p.state === 'roll') return;
+    if (Math.abs(p.x - this.x) > (p.w + this.w) / 2 || p.y < this.y - this.h || p.y - p.h > this.y) return;
+    const d = Math.sign(p.x - this.x) || -this.facing;
+    p.vx = d * 150; p.bumpT = AI.contactStun;
+    this.contactT = AI.contactPushEvery;
+    this.addThreat(AI.touchThreat, AI.touchThreatCap);
+  }
+  // An enraged elite blinks behind a hero it cannot walk to.
+  wantsTeleport() {
+    const p = this.g.player, dx = p.x - this.x, dy = p.y - this.y;
+    if (this.def.flying || this.def.rooted || Math.hypot(dx, dy) > AI.eliteTeleRange) return false;
+    return Math.abs(dy) > AI.bandUp + 12 || Math.abs(dx) > 8 * T;
+  }
+  teleportBehind() {
+    const g = this.g, L = g.level, p = g.player;
+    if (p.dead) return;
+    for (const side of [-p.facing, p.facing]) {
+      const nx = p.x + side * AI.eliteTeleBehind, ny = g.groundAt(nx, p.y - 8);
+      if (Math.abs(ny - p.y) > T * 2 || boxHitsSolid(L, nx - this.w / 2, ny - this.h, nx + this.w / 2, ny, L.blockers)) continue;
+      const from = { x: this.x, y: this.y };
+      this.x = nx; this.y = ny; this.vx = 0; this.vy = 0; this.home = { x: nx, y: ny };
+      this.facing = Math.sign(p.x - nx) || 1; this.gcd = Math.max(this.gcd, 0.35);
+      for (const q of [from, this]) g.fx.burst(q.x, q.y - this.h / 2, 18, { color: '#ff5a5a', speed: 120, life: 0.4, gravity: -40, glow: true });
+      g.audio.play('blink', 0.7, 0.9);
+      return;
+    }
+  }
 
   // ---- drawing
+  // the "!" shows for the last 0.32 s of a wind-up (from the start of a shorter one)
+  telegraphing() {
+    const A = this.atk;
+    return !!A && !A.released && A.a.tele !== 'none' && A.a.windup - A.t <= AI.telegraph;
+  }
   pose(L) {
     const A = this.atk;
     if (this.st.frozen > 0) return this.lastPose || poseIdle(L, 0);
@@ -506,7 +661,7 @@ export class Enemy {
     let flash = frozen ? 0.8 : this.flash > 0.05 ? this.flash : 0, flashColor = frozen ? '#9adfff' : '#ffffff';
     if (!flash && A && A.t < A.a.windup && A.a.tele !== 'none') {
       const left = A.a.windup - A.t;
-      if (left < 0.16) { flash = 0.7; flashColor = A.a.tele === 'r' ? '#ff5a4a' : '#ffe066'; }
+      if (left < 0.16 && A.a.tele !== 'none') { flash = 0.7; flashColor = A.a.tele === 'r' ? '#ff5a4a' : '#ffe066'; }
     }
     if (!flash && this.guardFlash > 0) { flash = 0.5; flashColor = '#dfe8f4'; }
     if (!flash && this.st.root > 0) { flash = 0.3; flashColor = '#dfe8f4'; }
@@ -542,15 +697,15 @@ export class Enemy {
     const topY = (head ? head.headY : (def.brain === 'ceiling' ? this.y + 4 : this.y - this.h)) - 9;
     const topX = head ? head.headX : this.x;
     // wind-up glint: the instant to read
-    if (A && A.t < A.a.windup && A.a.tele !== 'none') {
-      const k = clamp(A.t / 0.3, 0, 1), col = A.a.tele === 'r' ? '#ff4a4a' : '#ffe066';
+    if (A && this.telegraphing()) {
+      const k = clamp((AI.telegraph - (A.a.windup - A.t)) / 0.3, 0, 1), col = A.a.tele === 'r' ? '#ff4a4a' : '#ffe066';
       const r = 3 + 6 * Math.sin(k * Math.PI) + (A.a.windup - A.t < 0.16 ? 2 : 0);
       const gx = Math.round(topX), gy = Math.round(topY - 2);
       ctx.fillStyle = col; ctx.beginPath();
       ctx.moveTo(gx, gy - r); ctx.lineTo(gx + r * 0.28, gy - r * 0.28); ctx.lineTo(gx + r, gy); ctx.lineTo(gx + r * 0.28, gy + r * 0.28);
       ctx.lineTo(gx, gy + r); ctx.lineTo(gx - r * 0.28, gy + r * 0.28); ctx.lineTo(gx - r, gy); ctx.lineTo(gx - r * 0.28, gy - r * 0.28); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#ffffff'; ctx.fillRect(gx - 1, gy - 1, 2, 2);
-    } else if (this.alertShow > 0 && this.alertT > 0) {
+    } else if (this.alertShow > 0 && !A) {
       ctx.fillStyle = '#07090d'; ctx.fillRect(Math.round(topX) - 2, Math.round(topY) - 9, 4, 10);
       ctx.fillStyle = '#ffe066'; ctx.fillRect(Math.round(topX) - 1, Math.round(topY) - 8, 2, 5); ctx.fillRect(Math.round(topX) - 1, Math.round(topY) - 2, 2, 2);
     }

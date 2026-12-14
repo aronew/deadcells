@@ -141,12 +141,35 @@ export class Boss extends Enemy {
     if (this.type === 'founder' && !this.phase2 && frac < 0.55 && this.onGround) { this.startAttack(this.attacks.find((a) => a.id === 'roar')); return; }
     if (this.type === 'hierophant' && this.onGround && ((this.phase === 1 && frac < 0.66) || (this.phase === 2 && frac < 0.33))) { this.startAttack(this.attacks.find((a) => a.id === 'ascend')); return; }
     const want = Math.sign(dx) || this.facing;
-    if (want !== this.facing) { this.turnT = (this.turnT || 0) + dt; if (this.turnT >= def.turn) { this.facing = want; this.turnT = 0; } } else this.turnT = 0;
+    if (want !== this.facing) { this.bTurn = (this.bTurn || 0) + dt; if (this.bTurn >= def.turn) { this.facing = want; this.bTurn = 0; } } else this.bTurn = 0;
     if (this.gcd <= 0 && this.facing === want && this.onGround) {
       const a = this.pickAttack(adx, dy);
       if (a) { this.startAttack(a); return; }
     }
     if (adx > def.keep && this.canStep(want)) this.want = want * def.speed * (this.enraged ? 1.25 : 1);
+  }
+  // The kit's boss deck: actions are dealt from a shuffled deck, never the same one twice in a row.
+  // An action out of range goes back under the deck; when every action is cooling down the boss waits 1 s.
+  pickAttack(adx, dy) {
+    const pool = this.attacks.filter((a) => !a.chainOnly && !a.phaseOnly && a.id !== 'roar' && a.id !== 'ascend' && (!a.can || a.can(this, this.g)));
+    if (!pool.length) return null;
+    if (pool.every((a) => (this.cds[a.id] || 0) > 0)) { this.gcd = Math.max(this.gcd, 1); return null; }
+    const usable = (a) => (this.cds[a.id] || 0) <= 0 && adx <= a.range && adx >= (a.min || 0) && Math.abs(dy) <= (a.vrange ?? 44);
+    for (let pass = 0; pass < 2; pass++) {
+      // a fresh deck when it runs out, or when nothing left in it fits where the hero stands
+      if (pass === 1 || !this.deck || !this.deck.length) {
+        this.deck = pool.map((a) => a.id);
+        for (let i = this.deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [this.deck[i], this.deck[j]] = [this.deck[j], this.deck[i]]; }
+      }
+      for (let k = this.deck.length - 1; k >= 0; k--) {
+        const a = pool.find((x) => x.id === this.deck[k]);
+        if (!a) { this.deck.splice(k, 1); continue; }
+        if ((a.id === this.lastAct && pool.length > 1) || !usable(a)) continue;
+        this.deck.splice(k, 1); this.lastAct = a.id;
+        return a;
+      }
+    }
+    return null;
   }
   die(h, item) {
     if (this.dead) return;

@@ -47,7 +47,7 @@ export class Player {
   }
   reset() {
     this.coyote = 0; this.airJumps = 1; this.jumpHeld = false; this.cutDone = false;
-    this.rollCd = 0; this.invuln = 0; this.hurtT = 0; this.dead = false; this.deadT = 0; this.cornerNudge = true;
+    this.rollCd = 0; this.invuln = 0; this.hurtT = 0; this.bumpT = 0; this.dead = false; this.deadT = 0; this.cornerNudge = true;
     this.atk = null; this.combo = 0; this.comboT = 0; this.comboHits = 0;
     this.afterRoll = 0; this.riposte = 0; this.critNext = 0; this.rage = 0; this.haste = 0;
     this.runPhase = 0; this.animT = 0; this.landT = 0; this.castT = 0; this.castKind = '';
@@ -107,7 +107,7 @@ export class Player {
   update(dt) {
     const g = this.g, inp = g.input, L = g.level;
     this.animT += dt; this.stateT += dt; this.jumpT += dt; this.djT += dt; this.plungeT += dt; this.turnT += dt; this.brakeT += dt;
-    for (const k of ['rollCd', 'invuln', 'hurtT', 'afterRoll', 'riposte', 'critNext', 'rage', 'haste', 'landT', 'castT', 'parryFlash', 'blockFlash', 'mercyT', 'dropT', 'barrierCd', 'comboT']) if (this[k] > 0) this[k] -= dt;
+    for (const k of ['rollCd', 'invuln', 'hurtT', 'bumpT', 'afterRoll', 'riposte', 'critNext', 'rage', 'haste', 'landT', 'castT', 'parryFlash', 'blockFlash', 'mercyT', 'dropT', 'barrierCd', 'comboT']) if (this[k] > 0) this[k] -= dt;
     if (this.barrierT > 0) { this.barrierT -= dt; if (this.barrierT <= 0) this.barrier = 0; }
     if (this.dead) { this.deadT += dt; if (this.onGround && this.vy >= 0) this.downT += dt; stepGravity(this, dt); this.vx = approach(this.vx, 0, 600 * dt); moveBody(L, this, dt, L.blockers); return; }
     this.unhit += dt;
@@ -150,7 +150,7 @@ export class Player {
   tickNormal(dt, inLiquid) {
     const g = this.g, inp = g.input, L = g.level;
     const wasGround = this.onGround;
-    const locked = this.hurtT > 0.12;
+    const locked = this.hurtT > 0.12 || this.bumpT > 0;   // a mob's touch is a 0.1 s shove, never damage
     let dir = locked ? 0 : inp.moveX;
     let speed = this.speedMul * (inLiquid ? LIQUID_SLOW : 1);
     const a = this.atk;
