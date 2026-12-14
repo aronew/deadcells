@@ -1,5 +1,6 @@
 // Fixtures of the level: things you open, read, buy, break, walk through or just admire.
-import { clamp, rnd, TAU, lerp } from '../core/util.js';
+import { clamp, rnd, TAU, lerp, rgba, mixHex } from '../core/util.js';
+import { makeCanvas } from '../render/terrain.js';
 import { T } from '../world/tiles.js';
 import { BIOMES } from '../world/biomes.js';
 import { RARITY } from './items.js';
@@ -46,64 +47,166 @@ function npc(ctx, p, look, extra = {}) {
   drawFigure(ctx, { x: p.x, y: p.y, facing: p.facing || 1, look: L, pose: poseIdle(L, p.t), t: p.t, vx: 0, vy: 0, ...extra });
 }
 
+// A short run of black chain links from (x, y0) down to y1.
+function chainLinks(ctx, x, y0, y1) {
+  ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+  for (let y = y0, k = 0; y < y1; y += 4, k++) {
+    if (k & 1) ctx.fillRect(x - 0.5, y, 1, 5);
+    else { ctx.beginPath(); ctx.ellipse(x, y + 2.5, 1.6, 2.6, 0, 0, TAU); ctx.stroke(); }
+  }
+}
+
+// The door darkened as it turns away from the light, made once.
+let darkDoor = null;
+function doorShade() {
+  const im = art('prop/door');
+  if (!im) return null;
+  if (!darkDoor) {
+    darkDoor = makeCanvas(im.width, im.height);
+    const x = darkDoor.getContext('2d');
+    x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = 'rgba(6,8,14,0.55)'; x.fillRect(0, 0, im.width, im.height);
+  }
+  return darkDoor;
+}
+
+// Break the door's own picture into jagged pieces that fly the way it was hit.
+function shatterDoor(p, dir) {
+  const im = art('prop/door');
+  if (!im) return [];
+  const w = im.width, h = im.height, left = p.x - w / 2, top = p.y + 1 - h;
+  const cols = 2, rows = 6, pts = [];
+  for (let r = 0; r <= rows; r++) {
+    pts.push([]);
+    for (let c = 0; c <= cols; c++) {
+      const edgeX = c === 0 || c === cols, edgeY = r === 0 || r === rows;
+      pts[r].push([c / cols * w + (edgeX ? 0 : rnd(-5, 5)), r / rows * h + (edgeY ? 0 : rnd(-6, 6))]);
+    }
+  }
+  const out = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const a = pts[r][c], b = pts[r][c + 1], d = pts[r + 1][c], e = pts[r + 1][c + 1];
+    for (const tri of Math.random() < 0.5 ? [[a, b, e], [a, e, d]] : [[a, b, d], [b, e, d]]) {
+      const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
+      const lift = 1 - cy / h;                       // the top flies further than the foot
+      out.push({
+        poly: tri.map(([x, y]) => [x - cx, y - cy]), cx, cy, x: left + cx, y: top + cy,
+        vx: dir * rnd(90, 300) * (0.6 + lift * 0.6) + rnd(-30, 30), vy: -rnd(60, 240) * (0.5 + lift), rot: 0, vr: rnd(-14, 14), life: rnd(1.3, 1.9), rest: false,
+      });
+    }
+  }
+  return out;
+}
+
 const PROP_TYPES = {
-  // A caged lantern: hung on a chain where there is a ceiling within reach, else stood on a pole.
+  // An iron lantern: hung on a chain where there is a ceiling within reach, else a torch in an iron
+  // bracket on a wall close by, else a lantern on a post.
   torch: {
     init: (p, s, g) => {
-      p.color = g.palette.torch; p.lightR = 118; p.hang = 0; p.stand = 0;
-      for (let k = 1; k <= 8 && !p.hang; k++) if (g.level.solidAtPx(p.x, p.y - k * T)) p.hang = p.y - 17 - (Math.floor((p.y - k * T) / T) + 1) * T;
-      if (!p.hang) for (let k = 1; k <= 5 && !p.stand; k++) if (g.level.solidAtPx(p.x, p.y + k * T)) p.stand = Math.floor((p.y + k * T) / T) * T - p.y;
+      const L = g.level;
+      p.color = g.palette.torch; p.lightR = 118; p.hang = 0; p.stand = 0; p.wall = 0;
+      for (let k = 1; k <= 8 && !p.hang; k++) if (L.solidAtPx(p.x, p.y - k * T)) p.hang = p.y - 20 - (Math.floor((p.y - k * T) / T) + 1) * T;
+      if (!p.hang) for (const side of [-1, 1]) for (let k = 1; k <= 2 && !p.wall; k++) if (L.solidAtPx(p.x + side * k * T, p.y - 8)) {
+        p.wall = side; p.wx = side > 0 ? Math.floor((p.x + side * k * T) / T) * T : (Math.floor((p.x + side * k * T) / T) + 1) * T;
+      }
+      if (!p.hang && !p.wall) for (let k = 1; k <= 5 && !p.stand; k++) if (L.solidAtPx(p.x, p.y + k * T)) p.stand = Math.floor((p.y + k * T) / T) * T - p.y;
+      // where the flame is
+      if (p.wall) { p.fx = p.wx - p.wall * 8; p.fy = p.y - 13; } else { p.fx = p.x; p.fy = p.y - 8; }
     },
-    update: (p, g) => { if (Math.random() < 0.05) g.fx.part({ x: p.x + rnd(-1.5, 1.5), y: p.y - 12, vx: rnd(-6, 6), vy: -rnd(14, 30), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true }); },
+    update: (p, g) => { if (Math.random() < (p.wall ? 0.16 : 0.05)) g.fx.part({ x: p.fx + rnd(-1.5, 1.5), y: p.fy - (p.wall ? 4 : 2), vx: rnd(-6, 6), vy: -rnd(14, 30), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true }); },
     draw: (p, ctx) => {
-      const x = Math.round(p.x), y = Math.round(p.y), ink = '#07090d';
-      ctx.fillStyle = ink;
-      if (p.hang > 0) { for (let k = 0; k < p.hang; k += 3) ctx.fillRect(x - ((k / 3) & 1), y - 17 - p.hang + k, 1, 2); }
-      else if (p.stand > 0) { ctx.fillRect(x + 8, y - 20, 2, p.stand + 20); ctx.fillRect(x, y - 20, 9, 2); ctx.fillRect(x + 5, y + p.stand - 2, 8, 2); }
-      ctx.fillRect(x - 1, y - 18, 2, 3); ctx.fillRect(x - 3, y - 16, 6, 2); ctx.fillRect(x - 5, y - 14, 10, 2); ctx.fillRect(x - 4, y - 1, 8, 2); ctx.fillRect(x - 1, y + 1, 2, 2);
-      const f = Math.sin(p.t * 19) * 0.5 + Math.sin(p.t * 31) * 0.3;
-      ctx.globalAlpha = 0.9; ctx.fillStyle = p.color; ctx.fillRect(x - 4, y - 12, 8, 11); ctx.globalAlpha = 1;
-      ctx.fillStyle = '#fff3c4'; ctx.fillRect(x - 1, Math.round(y - 9 - f), 2, Math.round(6 + f)); ctx.fillRect(x - 2, y - 7, 4, 3);
-      ctx.fillStyle = ink; ctx.fillRect(x - 5, y - 12, 1, 11); ctx.fillRect(x + 4, y - 12, 1, 11); ctx.fillRect(x - 2, y - 12, 1, 11); ctx.fillRect(x + 1, y - 12, 1, 11);
+      const x = Math.round(p.x), y = Math.round(p.y), f = Math.sin(p.t * 19) * 0.5 + Math.sin(p.t * 31) * 0.3;
+      if (p.wall && art('prop/sconce')) {
+        sprite(ctx, 'prop/sconce', p.wx - p.wall * 6.5, y + 2, 1, 0.5, 1, p.wall > 0);
+      } else if (art('prop/lantern')) {
+        if (p.hang > 0) chainLinks(ctx, x, y - 20 - p.hang, y - 19);
+        else if (p.stand > 0) { ctx.fillStyle = '#000'; ctx.fillRect(x + 7, y - 22, 2, p.stand + 22); ctx.fillRect(x, y - 22, 9, 2); ctx.fillRect(x + 4, y + p.stand - 3, 8, 3); }
+        sprite(ctx, 'prop/lantern', x, y + 4);
+      } else {
+        ctx.fillStyle = '#000'; ctx.fillRect(x - 4, y - 14, 8, 14);
+        ctx.fillStyle = p.color; ctx.fillRect(x - 3, y - 12, 6, 10);
+      }
+      // the flame breathes
+      glowDisc(ctx, p.fx, p.fy, 5 + f, mixHex(p.color, '#ffffff', 0.35), 0.28);
     },
-    light: (p) => ({ x: p.x, y: p.y - 7, r: p.lightR * (0.94 + Math.sin(p.t * 13) * 0.04 + Math.sin(p.t * 29) * 0.03), color: p.color, a: 0.95 }),
+    light: (p) => ({ x: p.fx, y: p.fy, r: p.lightR * (0.94 + Math.sin(p.t * 13) * 0.04 + Math.sin(p.t * 29) * 0.03), color: p.color, a: 0.95 }),
   },
+  // A black chain hanging into the room, swaying a little, with a hook on the end.
   chain: {
     init: (p, s) => { p.len = s.len; },
     draw: (p, ctx) => {
-      const sw = Math.sin(p.t * 1.3 + p.x) * 2;
-      for (let i = 0; i < p.len * 4; i++) {
-        const k = i / (p.len * 4), x = Math.round(p.x + sw * k * k), y = Math.round(p.y + i * 6);
-        ctx.fillStyle = '#07090d'; ctx.fillRect(x - 2, y, 4, 6);
-        ctx.fillStyle = i & 1 ? '#3a4250' : '#4a5464'; ctx.fillRect(x - 1, y + 1, 2, 4);
+      const sw = Math.sin(p.t * 1.3 + p.x) * 2, n = p.len * 6, hook = art('ink/hook');
+      ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+      let ex = p.x, ey = p.y;
+      for (let i = 0; i < n; i++) {
+        const k = i / n; ex = Math.round(p.x + sw * k * k); ey = Math.round(p.y + i * 4);
+        if (i & 1) ctx.fillRect(ex - 0.5, ey, 1, 5); else { ctx.beginPath(); ctx.ellipse(ex, ey + 2.5, 1.6, 2.6, 0, 0, TAU); ctx.stroke(); }
       }
+      if (hook) ctx.drawImage(hook, 0, hook.height - 16, hook.width, 16, ex - hook.width / 2 + 1, ey + 3, hook.width, 16);
     },
   },
   teleporter: {
-    init: (p) => { p.h = 40; p.w = 26; p.on = false; p.icon = 'tele'; },
+    init: (p) => { p.h = 60; p.w = 40; p.on = false; p.icon = 'tele'; },
     update: (p, g) => {
       if (!p.on && Math.abs(g.player.x - p.x) < 46 && Math.abs(g.player.y - p.y) < 50) {
-        p.on = true; g.fx.ring(p.x, p.y - 20, { r: 50, color: g.palette.glow, life: 0.5, width: 3 }); g.audio.play('portal', 0.7);
-        g.fx.burst(p.x, p.y - 20, 16, { color: g.palette.glow, speed: 90, life: 0.6, gravity: -80, glow: true });
+        p.on = true; g.fx.ring(p.x, p.y - 29, { r: 56, color: g.palette.glow, life: 0.5, width: 3 }); g.audio.play('portal', 0.7);
+        g.fx.burst(p.x, p.y - 29, 22, { color: g.palette.glow, speed: 110, life: 0.6, gravity: -80, glow: true });
       }
-      if (p.on && Math.random() < 0.12) g.fx.part({ x: p.x + rnd(-8, 8), y: p.y - 4, vx: 0, vy: -rnd(20, 50), life: 0.9, max: 0.9, size: 1.3, color: g.palette.glow, gravity: -10, drag: 0.5, glow: true, shrink: true });
+      if (p.on && Math.random() < 0.2) { const a = rnd(0, TAU); g.fx.part({ x: p.x - 1 + Math.cos(a) * 20, y: p.y - 29 + Math.sin(a) * 25, vx: Math.cos(a) * 12, vy: Math.sin(a) * 12 - 10, life: 0.8, max: 0.8, size: 1.3, color: g.palette.glow, gravity: -10, drag: 0.5, glow: true, shrink: true }); }
     },
     draw: (p, ctx, g) => {
-      const x = Math.round(p.x), y = Math.round(p.y), c = p.on ? g.palette.glow : '#3a4250';
-      if (art('prop/waystone')) {
-        if (p.on) glowDisc(ctx, x, y - 18, 15, c, 0.16 + Math.sin(p.t * 3) * 0.05);
-        sprite(ctx, 'prop/waystone', x, y + 1);
-        if (p.on) { for (let i = 0; i < 4; i++) { const k = (p.t * 0.7 + i / 4) % 1; glowDisc(ctx, x + Math.sin(k * 9 + i) * 5, y - 6 - k * 30, 2 - k * 1.4, c, 0.8 * (1 - k)); } }
+      const x = Math.round(p.x), y = Math.round(p.y), c = g.palette.glow;
+      if (art('prop/gate')) {
+        // the opening of the ring (measured off the picture): dim while it sleeps, a turning swirl once woken
+        const cx = x - 1, cy = y - 29, rx = 18.5, ry = 23;
+        ctx.save();
+        ctx.beginPath(); ctx.ellipse(cx, cy, rx + 1, ry + 1, 0, 0, TAU); ctx.clip();
+        if (p.on) {
+          // a tunnel: dark at its heart, burning at its lip, with strands of light pulled round and in
+          const t = p.t, pulse = 0.5 + Math.sin(t * 2.2) * 0.5;
+          const gr = ctx.createRadialGradient(cx, cy, 0, cx, cy, ry + 1);
+          gr.addColorStop(0, rgba(mixHex(c, '#000000', 0.85), 1)); gr.addColorStop(0.45, rgba(mixHex(c, '#000000', 0.55), 0.95));
+          gr.addColorStop(0.8, rgba(c, 0.85)); gr.addColorStop(1, rgba(mixHex(c, '#ffffff', 0.55), 1));
+          ctx.fillStyle = gr; ctx.fillRect(cx - rx - 2, cy - ry - 2, rx * 2 + 4, ry * 2 + 4);
+          ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+          for (let i = 0; i < 9; i++) {
+            const sp = 1.1 + (i % 3) * 0.55, r0 = 0.95 - (i % 4) * 0.12, len = 1.6 + (i % 5) * 0.35;
+            const a0 = -t * sp + i * 2.39;
+            ctx.strokeStyle = rgba(mixHex(c, '#ffffff', 0.3 + (i % 3) * 0.2), 0.22 + (i % 4) * 0.08); ctx.lineWidth = i % 3 ? 1 : 1.6;
+            ctx.beginPath();
+            for (let k = 0; k <= 14; k++) {
+              const q = k / 14, ang = a0 + q * len, r = r0 * (1 - q * 0.62);
+              const px = cx + Math.cos(ang) * rx * r, py = cy + Math.sin(ang) * ry * r;
+              if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+            }
+            ctx.stroke();
+          }
+          // the lip, breathing
+          ctx.strokeStyle = rgba(mixHex(c, '#ffffff', 0.6), 0.45 + pulse * 0.3); ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.ellipse(cx, cy, rx - 0.5, ry - 0.5, 0, 0, TAU); ctx.stroke();
+          // motes falling in
+          for (let i = 0; i < 14; i++) {
+            const k = (t * 0.45 + i / 14) % 1, ang = t * 1.3 + i * 2.4 + k * 2.2, r = 1 - k * 0.9;
+            ctx.fillStyle = mixHex(c, '#ffffff', 0.7); ctx.globalAlpha = 0.9 * (1 - k) * (0.4 + (i % 3) * 0.3);
+            ctx.fillRect(Math.round(cx + Math.cos(ang) * rx * r), Math.round(cy + Math.sin(ang) * ry * r), 1, 1);
+          }
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fillStyle = rgba(mixHex(c, '#000000', 0.6), 0.35); ctx.fillRect(cx - rx - 2, cy - ry - 2, rx * 2 + 4, ry * 2 + 4);
+          ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = rgba(c, 0.18); ctx.lineWidth = 1;
+          for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.ellipse(cx, cy, rx * (0.35 + i * 0.25), ry * (0.35 + i * 0.25), 0, p.t * 0.4 + i, p.t * 0.4 + i + 2.2); ctx.stroke(); }
+        }
+        ctx.restore();
+        sprite(ctx, 'prop/gate', x, y + 1);
+        if (p.on) glowDisc(ctx, cx, cy, 30, c, 0.08 + Math.sin(p.t * 3) * 0.03);
         return;
       }
+      const cc = p.on ? c : '#3a4250';
       ctx.fillStyle = '#07090d'; ctx.fillRect(x - 13, y - 4, 26, 4); ctx.fillRect(x - 12, y - 34, 5, 31); ctx.fillRect(x + 7, y - 34, 5, 31); ctx.fillRect(x - 12, y - 38, 24, 6);
-      ctx.fillStyle = '#2a3140'; ctx.fillRect(x - 12, y - 3, 24, 2); ctx.fillRect(x - 11, y - 33, 3, 29); ctx.fillRect(x + 8, y - 33, 3, 29); ctx.fillRect(x - 11, y - 37, 22, 4);
-      ctx.fillStyle = c; ctx.fillRect(x - 10, y - 20, 1, 3); ctx.fillRect(x + 9, y - 26, 1, 3); ctx.fillRect(x - 2, y - 36, 4, 2);
-      if (p.on) { for (let i = 0; i < 4; i++) { const k = (p.t * 0.7 + i / 4) % 1; glowDisc(ctx, x + Math.sin(k * 9 + i) * 3, y - 4 - k * 27, 2 - k * 1.4, c, 0.8 * (1 - k)); } glowDisc(ctx, x, y - 18, 8, c, 0.13 + Math.sin(p.t * 3) * 0.04); }
+      ctx.fillStyle = cc; ctx.fillRect(x - 10, y - 20, 1, 3); ctx.fillRect(x + 9, y - 26, 1, 3); ctx.fillRect(x - 2, y - 36, 4, 2);
     },
     prompt: (p, g) => (p.on && g.props.filter((q) => q.type === 'teleporter' && q.on).length > 1 ? 'Travel' : null),
     interact: (p, g) => g.openTeleport(p),
-    light: (p, g) => (p.on ? { x: p.x, y: p.y - 18, r: 70, color: g.palette.glow, a: 0.7 } : null),
+    light: (p, g) => ({ x: p.x, y: p.y - 29, r: p.on ? 96 : 44, color: g.palette.glow, a: p.on ? 0.8 : 0.35 }),
   },
   exit: {
     init: (p, s, g) => { p.exit = s.exit; p.h = 52; p.w = 34; p.icon = 'exit'; p.dest = s.dest; p.color = s.dest && BIOMES[s.dest] ? BIOMES[s.dest].palette.accent : '#ffd76a'; },
@@ -149,29 +252,64 @@ const PROP_TYPES = {
       p.blocker.open = true; p.breakable = false; p.dir = dir; p.hard = hard;
       g.audio.play(hard ? 'doorSmash' : 'door');
       if (hard) {
-        g.fx.debris(p.x, p.y - 40, 12, '#5a4030'); g.fx.addShake(5);
+        // it bursts: the door itself in pieces, splinters, a cloud of dust and a hard stop
+        p.shards = shatterDoor(p, dir);
+        g.fx.stop(0.07); g.fx.addShake(6);
+        g.fx.ring(p.x, p.y - 48, { r: 34, color: '#fff3d6', life: 0.22, width: 3 });
+        g.fx.burst(p.x, p.y - 48, 14, { color: '#c89a68', speed: 320, spread: 1.4, dir: dir > 0 ? 0 : Math.PI, life: 0.35, size: 1.4, gravity: 600, drag: 2 });
+        g.fx.dust(p.x + dir * 6, p.y - 4, 12, dir > 0 ? -0.4 : Math.PI + 0.4, '#9a8a7a');
+        g.fx.dust(p.x, p.y - 50, 8, dir > 0 ? 0 : Math.PI, '#8a7a6a');
         // anyone standing behind it gets a faceful of door
         for (const e of g.enemies) if (!e.dead && !e.def.boss && (e.x - p.x) * dir > -6 && (e.x - p.x) * dir < 58 && Math.abs(e.y - p.y) < 50) { e.stunFor(2.2); e.vx += dir * 160; g.fx.sparks(e.x, e.y - e.h / 2, 0, 8, '#ffffff'); }
       }
     },
     hit: (p, g, dir) => PROP_TYPES.door.openDoor(p, g, dir, true),
-    update: (p, g, dt) => { if (p.blocker.open && p.swing < 1) p.swing = Math.min(1, p.swing + dt * (p.hard ? 9 : 4)); },
+    update: (p, g, dt) => {
+      if (p.blocker.open && p.swing < 1) p.swing = Math.min(1, p.swing + dt * 4);
+      if (!p.shards) return;
+      for (const s of p.shards) {
+        s.life -= dt;
+        if (s.rest) continue;
+        s.vy += 900 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.rot += s.vr * dt;
+        if (s.y > p.y - 3) {
+          s.y = p.y - 3; s.vy *= -0.28; s.vx *= 0.55; s.vr *= 0.5;
+          if (Math.abs(s.vy) < 30) { s.rest = true; s.vy = 0; }
+        }
+        if (g.level.solidAtPx(s.x, s.y - 2) && s.y < p.y - 6) { s.vx *= -0.3; s.x += s.vx * dt * 2; }
+      }
+      p.shards = p.shards.filter((s) => s.life > 0);
+      if (!p.shards.length) p.shards = null;
+    },
     draw: (p, ctx, g) => {
-      const x = Math.round(p.x), y = Math.round(p.y), h = T * 4;
-      const flip = p.dir < 0;
-      if (p.hard && p.blocker.open) {            // smashed: the hinges and a few splinters are left
-        if (sprite(ctx, 'prop/door_broken', x - (flip ? -1 : 1) * 3, y, 0.8, 0, 1, flip)) return;
-        ctx.fillStyle = '#07090d'; ctx.fillRect(x - 3, y - h, 6, 5); ctx.fillStyle = '#5a4030'; ctx.fillRect(x - 2, y - h, 4, 4);
+      const x = Math.round(p.x), y = Math.round(p.y), h = T * 4, im = art('prop/door');
+      if (p.hard && p.blocker.open) {            // smashed: only the flying pieces are left, then nothing
+        if (!im || !p.shards) return;
+        for (const s of p.shards) {
+          ctx.save();
+          ctx.globalAlpha = clamp(s.life / 0.5, 0, 1);
+          ctx.translate(Math.round(s.x), Math.round(s.y)); ctx.rotate(s.rot);
+          ctx.beginPath(); ctx.moveTo(s.poly[0][0], s.poly[0][1]); ctx.lineTo(s.poly[1][0], s.poly[1][1]); ctx.lineTo(s.poly[2][0], s.poly[2][1]); ctx.closePath(); ctx.clip();
+          ctx.drawImage(im, -s.cx, -s.cy);
+          ctx.restore();
+        }
         return;
       }
-      // closed it is seen on edge; it turns toward us as it swings open on its hinge at x
-      if (p.swing === 0 ? sprite(ctx, 'prop/door_edge', x, y) : sprite(ctx, p.swing < 0.45 ? 'prop/door_turn' : 'prop/door_face', x - (flip ? -1 : 1) * 3, y, 1, 0, 1, flip)) return;
+      if (im) {
+        // closed it stands three-quarters on in the doorway; pushed, it turns flat against the wall
+        // beyond, darkening as it turns from the light
+        if (p.swing === 0) { ctx.drawImage(im, x - (im.width >> 1), y + 1 - im.height); return; }
+        const e = 1 - (1 - p.swing) * (1 - p.swing), wv = Math.round(im.width * lerp(1, 1.45, e));
+        const hinge = x - p.dir * (im.width >> 1), left = p.dir > 0 ? hinge : hinge - wv;
+        ctx.save();
+        if (p.dir < 0) { ctx.translate(left + wv, 0); ctx.scale(-1, 1); ctx.translate(-left, 0); }
+        ctx.globalAlpha = 1 - e; ctx.drawImage(im, left, y + 1 - im.height, wv, im.height);
+        ctx.globalAlpha = e; ctx.drawImage(doorShade(), left, y + 1 - im.height, wv, im.height);
+        ctx.restore();
+        return;
+      }
       const wv = Math.round(lerp(8, 30, p.swing)), ox = p.swing > 0 ? (p.dir > 0 ? 0 : -wv) : -4;
       ctx.fillStyle = '#07090d'; ctx.fillRect(x + ox - 1, y - h, wv + 2, h);
       ctx.fillStyle = p.swing > 0 ? '#4a3626' : '#6a4a30'; ctx.fillRect(x + ox, y - h + 1, wv, h - 1);
-      ctx.fillStyle = '#3a2a1c'; for (let k = 1; k < 4; k++) ctx.fillRect(x + ox, y - h + k * (h / 4), wv, 1);
-      ctx.fillStyle = '#8a93a0'; ctx.fillRect(x + ox, y - h + 8, wv, 2); ctx.fillRect(x + ox, y - 12, wv, 2);
-      if (p.swing === 0) { ctx.fillStyle = '#d8b45a'; ctx.fillRect(x - 1, y - h / 2, 2, 3); }
     },
   },
   bossDoor: {
@@ -292,14 +430,19 @@ const PROP_TYPES = {
     light: (p) => ({ x: p.x, y: p.y - (p.price ? 30 : 15), r: 40 + p.item.rarity * 8, color: RARITY[p.item.rarity].color, a: 0.5 }),
   },
   merchant: {
-    init: (p) => { p.facing = 1; p.w = 20; p.h = 36; p.line = 0; },
+    init: (p) => { p.facing = 1; p.w = 60; p.h = 50; p.line = 0; },
     update: (p, g) => { p.facing = Math.sign(g.player.x - p.x) || 1; },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
-      if (sprite(ctx, 'prop/stall', x, y + 1)) { npc(ctx, p, 'merchant'); return; }
-      ctx.fillStyle = '#07090d'; ctx.fillRect(x - 18, y - 12, 12, 12); ctx.fillStyle = '#5a4030'; ctx.fillRect(x - 17, y - 11, 10, 10); ctx.fillStyle = '#e0a83a'; ctx.fillRect(x - 15, y - 13, 6, 2);
+      // the trader sits in the stall; its lanterns breathe
+      if (sprite(ctx, 'prop/shop', x + 10, y + 1)) {
+        const f = Math.sin(p.t * 7) * 0.4 + Math.sin(p.t * 17) * 0.3;
+        glowDisc(ctx, x - 25, y - 50, 6 + f, '#ffb060', 0.22); glowDisc(ctx, x + 22, y - 48, 6 - f, '#ffb060', 0.22);
+        return;
+      }
       npc(ctx, p, 'merchant');
     },
+    light: (p) => ({ x: p.x, y: p.y - 46, r: 96, color: '#ffb060', a: 0.7 }),
     prompt: () => 'Talk',
     interact: (p, g) => { const lines = ['"Brass spends the same on either side of the grave."', '"Everything here washed up. Like you."', '"No refunds. No resurrections. Well - one of those."', '"The bell tolls, the shelves refill. Do not ask."']; g.toast(lines[p.line++ % lines.length]); },
   },
@@ -307,6 +450,11 @@ const PROP_TYPES = {
     init: (p, s) => { p.w = 20; p.h = 14; p.grown = !!s.grown; },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
+      if (art('ink/sapling')) {
+        sprite(ctx, 'ink/sapling', x, y + 1, p.grown ? 1 : 0.7);
+        if (!p.grown) glowDisc(ctx, x, y - 10, 2 + Math.sin(p.t * 2), '#58d6c9', 0.5 + Math.sin(p.t * 2) * 0.25);
+        return;
+      }
       ctx.fillStyle = '#07090d'; ctx.beginPath(); ctx.ellipse(x, y - 3, 9, 5, 0, 0, TAU); ctx.fill();
       ctx.fillStyle = p.grown ? '#3f7a4a' : '#4a4238'; ctx.beginPath(); ctx.ellipse(x, y - 3, 8, 4, 0, 0, TAU); ctx.fill();
       ctx.fillStyle = p.grown ? '#6fc48a' : '#6a5e4e'; ctx.fillRect(x - 4, y - 6, 3, 2); ctx.fillRect(x + 2, y - 5, 2, 2);

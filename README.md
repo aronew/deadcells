@@ -6,13 +6,13 @@ you die; you play the Sexton, climbing it to silence the bell.
 It is built in the tradition of permadeath action-platformers with pattern-based combat and branching biome
 routes. The name, hero, world, enemies, bosses, items and art are its own.
 
-**Look.** Three depth planes: the terrain is a near-black silhouette drawn with the 16-tile corner-matched set in
-`assets/source_tiles`, in that set's own colours, with only a thin lit rim and grass on surfaces that face up; behind
-the play space stand piers, arches and stretches of saturated wall; behind those, three flat cut-paper layers per
-biome, most of them interiors (ossuary vaults, a cistern, a foundry, a casting pit, a reliquary nave, a cloister) and
-two open to the sky (the ramparts and the crown). The game colours them itself, with mist between them and lamps
-that glow and flicker, so the silhouette in front stays clean. The hero, enemies and sound are still drawn and
-synthesised in code; the hero has a prompt book for his drawn sprites (see **The hero** below).
+**Look.** Three depth planes: the play space is pure black, a silhouette baked from the tile grid with rounded
+corners and edges pushed by noise (floors stay true to the collision, walls and ceilings bite in like hewn rock),
+with roots, hooks, cages, banners, graves and grass in the same black; platforms, ladders and that dressing are
+painted silhouette pieces, not shapes drawn in code. Behind it, three painted colour layers per biome, most of them
+interiors (ossuary vaults, a cistern, a foundry, a casting pit, a reliquary nave, a cloister) and two open to the sky
+(the ramparts and the crown), with mist between them and lamps that glow and flicker. The hero, enemies and sound
+are still drawn and synthesised in code; the hero has a prompt book for his drawn sprites (see **The hero** below).
 
 No dependencies, no build step needed to play: plain ES modules and a 2D canvas.
 
@@ -115,14 +115,18 @@ Every melee hit is sold in layers:
 The backdrops, doors, props, pickups, item and rite icons, HUD frames, menu panels, logo and title key art were
 generated for the game with Higgsfield and processed for it by `tools/process_art.py`:
 
-- **Backdrops**: three layers per biome in `assets/art/bg/`, painted as flat grey cut-paper shapes (`far` 180,
-  `mid` 128, `near` 76, faces 18 lighter, shade 18 darker, lamps white) from the prompts in
-  `tools/backdrop/places.mjs` (`node tools/backdrop/places.mjs far` prints them). The importer snaps each layer to
-  those four values. The game colours them with the biome's palette as a gradient map, deepens the nearer layers
-  indoors, lays mist between them, finds the white lamps and gives each a flickering halo, and repeats each layer as a
-  mirrored pair at 8%, 20% and 38% of the camera's speed.
-- **Doors**: the wooden door is drawn on edge when shut, turning and open as it swings, and splintered when smashed;
-  boss doors drop a portcullis.
+- **Backdrops**: three painted layers per biome in `assets/art/bg/` (`far` an opaque scene, `mid` and `near`
+  cut out on transparency), from the prompts in `tools/backdrop/painted.mjs` (`node tools/backdrop/painted.mjs far`
+  prints them; the `mid` and `near` layers were made with the `far` layer as their reference). The importer darkens
+  the bodies of the nearer layers but keeps their lit rims. The game lays mist between them, finds each warm lamp
+  and gives it a flickering halo, and repeats each layer as a mirrored pair at 8%, 20% and 38% of the camera's speed.
+- **Silhouette kit**: `assets/art/ink/`, from the prompts in `tools/props/kit.mjs`: platform ledges (beam, stone
+  slab, iron grate), a ladder, things that stand on floors and things that hang from ceilings. They are cut to pure
+  black. The terrain bake draws a run of one-way tiles as one ledge, a ladder whole from its top, and scatters the
+  rest by hash; pieces behind the play space are tinted toward the biome's deepest colour.
+- **Props**: the wooden door (it swings open from its hinge, or bursts into shards when struck hard), the ring gate
+  (a turning tunnel of light once woken), the merchant's stall, hanging lanterns and wall sconces; boss doors drop a
+  portcullis.
 - **Sprites**: sheets are sliced into single images by finding each object's outline, then scaled to the size the
   game uses (`icon/` for the HUD and menus, `prop/` and `pick/` at world size).
 - **Interface**: frames are kept at twice their on-screen size so they stay sharp on the full-resolution HUD canvas.
@@ -174,7 +178,7 @@ assets/art/           processed backdrops, doors, props, pickups, icons, interfa
 assets/hero/          the hero's references, motion timing, and the Sol sheets (sol/)
 docs/hero-book.html   the hero's motion book (written by tools/hero/build-book.mjs)
 src/ui/hud.js         HUD, menus, map, title and end screens
-tools/                dev server, single-file bundler, tile atlas builder, art processor, backdrop and hero books
+tools/                dev server, single-file bundler, art processor, backdrop and prop prompts, hero book
 tests/                generator validation
 ```
 

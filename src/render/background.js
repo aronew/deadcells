@@ -1,60 +1,34 @@
-// Backdrops. Each biome is one saturated hue family: air, then a far, a middle and a near layer that
-// darken toward the viewer, coloured mist between them, shafts of light and low haze.
-// The layers in assets/art/bg are painted in four flat greys (tools/backdrop/places.mjs) and coloured
-// here by a gradient map: each grey takes its colour from the biome's ramp, mist rises from below and
-// the white marks become lamps that glow and flicker. Where a biome has no painted layers, the same
-// three are drawn in code from kits.
-import { mixHex, rgba, hash2, hexToRgb, TAU } from '../core/util.js';
+// Backdrops. Each biome has three painted layers (tools/backdrop/painted.mjs): a far one painted edge to
+// edge and a middle and a near one on transparency, each darker and closer than the last. They slide at
+// different speeds behind the play area, with coloured mist between them, shafts of light, low drifting
+// fog and a soft flicker on the small lamps painted into them. Where a biome has no painted layers, the
+// same three are drawn in code from kits.
+import { mixHex, rgba, hash2, TAU } from '../core/util.js';
 import { makeCanvas } from './terrain.js';
 import { art } from './art.js';
 
 // biomes that borrow another's painted layers when they have none of their own
 const ART_ALIAS = {};
-// grey of each layer's body as painted (tools/process_art.py); face is 18 above, shade 18 below
-const BODY = { far: 180, mid: 128, near: 76 };
-// how far each layer slides with the camera, and how much mist it stands in
-const DEPTH = { far: { z: 0.08, mist: 0.5 }, mid: { z: 0.2, mist: 0.32 }, near: { z: 0.38, mist: 0.16 } };
+// how far each layer slides with the camera
+const DEPTH = { far: { z: 0.08 }, mid: { z: 0.2 }, near: { z: 0.38 } };
 
-// The colour each layer's body takes. Indoors the air glows through the openings, so every layer sits
-// darker than the air and steps down toward the viewer; outdoors the layers are the palette's own.
-function layerColour(p, k, indoor) {
-  const L = p.layers;
-  if (!indoor) return { far: L[0], mid: L[1], near: mixHex(L[2], p.deep, 0.3) }[k];
-  return { far: mixHex(L[0], L[1], 0.5), mid: mixHex(L[1], L[2], 0.7), near: mixHex(L[2], p.deep, 0.55) }[k];
-}
-
-// Colour one grey layer: body, face and shade take the layer's colour, lifted toward the haze in its
-// lower part; white marks become the biome's lamp colour. Returns the canvas and where the lamps are.
-function tintLayer(img, p, k, indoor) {
+// Copy a painted layer onto a canvas and find its small lamps: tight clusters of near-white pixels.
+// Big bright areas (windows, furnace mouths, the sun) are painted with their own glow and are left be.
+function paintedLayer(img, k) {
   const w = img.width, h = img.height, c = makeCanvas(w, h), x = c.getContext('2d');
   x.drawImage(img, 0, 0);
-  const id = x.getImageData(0, 0, w, h), q = id.data, b = BODY[k];
-  const base = layerColour(p, k, indoor), mist = DEPTH[k].mist;
-  const tone = (t) => {                       // [shade, body, face] for a row t (0 top .. 1 bottom)
-    const m = Math.max(0, Math.min(1, (t - 0.35) / 0.65)), f = m * m * (3 - 2 * m) * mist;
-    const col = mixHex(base, p.haze, f);
-    return [mixHex(col, p.deep, 0.3), col, mixHex(col, p.haze, 0.2 + f * 0.3)].map(hexToRgb);
-  };
-  const lamp = hexToRgb(mixHex(p.torch, '#ffffff', 0.2)), cells = new Map();
-  let row = null;
-  for (let y = 0; y < h; y++) {
-    if ((y & 3) === 0) row = tone(y / h);
-    for (let xx = 0; xx < w; xx++) {
-      const o = (y * w + xx) * 4;
-      if (q[o + 3] < 8) continue;
-      const v = q[o];
-      let col;
-      if (v > 230) {
-        col = lamp;
-        const key = ((y >> 4) << 12) | (xx >> 4);
-        const e = cells.get(key); if (e) { e.x += xx; e.y += y; e.n++; } else cells.set(key, { x: xx, y, n: 1 });
-      } else col = row[v > b + 9 ? 2 : v < b - 9 ? 0 : 1];
-      q[o] = col[0]; q[o + 1] = col[1]; q[o + 2] = col[2]; q[o + 3] = 255;
-    }
-  }
-  x.putImageData(id, 0, 0);
   const lamps = [];
-  for (const e of cells.values()) if (e.n >= 3) lamps.push({ x: e.x / e.n, y: e.y / e.n, r: Math.min(24, 7 + Math.sqrt(e.n) * 1.8) * (k === 'far' ? 0.7 : k === 'mid' ? 1 : 1.3), ph: hash2(e.x, e.y, 5) * TAU });
+  if (k === 'far') return { c, lamps };
+  const q = x.getImageData(0, 0, w, h).data, cells = new Map();
+  for (let y = 0; y < h; y++) for (let xx = 0; xx < w; xx++) {
+    const o = (y * w + xx) * 4;
+    if (q[o + 3] < 200) continue;
+    const r = q[o], g = q[o + 1], b = q[o + 2];
+    if (r + g + b < 690 || Math.min(r, g) < 215) continue;   // warm white only
+    const key = ((y >> 4) << 12) | (xx >> 4);
+    const e = cells.get(key); if (e) { e.x += xx; e.y += y; e.n++; } else cells.set(key, { x: xx, y, n: 1 });
+  }
+  for (const e of cells.values()) if (e.n >= 2 && e.n <= 40) lamps.push({ x: e.x / e.n, y: e.y / e.n, r: Math.min(22, 8 + Math.sqrt(e.n) * 2.4) * (k === 'mid' ? 1 : 1.3), ph: hash2(e.x, e.y, 5) * TAU });
   return { c, lamps };
 }
 // a layer and its mirror image side by side, so it repeats without a seam
@@ -322,6 +296,11 @@ export class Background {
           x.fillStyle = g; x.fillRect(fx + dx - r, 0, r * 2, 96);
         }
       }
+      // feather the top so the band has no edge where it starts
+      const m = x.createLinearGradient(0, 0, 0, 96);
+      m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(0.5, 'rgba(0,0,0,1)');
+      x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, 512, 96);
+      x.globalCompositeOperation = 'source-over';
     });
     const pick = (l) => art(`bg/${biome.id}_${l}`) || (ART_ALIAS[biome.id] ? art(`bg/${ART_ALIAS[biome.id]}_${l}`) : null);
     const far = pick('far');
@@ -427,53 +406,31 @@ export class Background {
 
   // ---- painted layers
   buildArt(p, seed, vw, vh, pick) {
-    const outdoor = p.kit === 'ruins';
-    this.outdoor = outdoor;
-    // the air behind everything: indoors it is the light coming through the openings, brightest low down
-    this.sky = layerCanvas(vw, Math.round(vh * 1.35), (x, w, h) => {
-      const g = x.createLinearGradient(0, 0, 0, h);
-      if (outdoor) { g.addColorStop(0, p.sky[0]); g.addColorStop(0.52, p.sky[1]); g.addColorStop(1, p.sky[2]); }
-      else { g.addColorStop(0, mixHex(p.sky[1], p.sky[0], 0.35)); g.addColorStop(0.6, p.sky[2]); g.addColorStop(1, mixHex(p.sky[2], p.haze, 0.6)); }
-      x.fillStyle = g; x.fillRect(0, 0, w, h);
-      const r = x.createRadialGradient(w * 0.5, h * 0.8, 10, w * 0.5, h * 0.8, w * 0.6);
-      r.addColorStop(0, rgba(mixHex(p.sky[2], '#ffffff', 0.4), outdoor ? 0.5 : 0.35)); r.addColorStop(1, rgba(p.sky[2], 0));
-      x.fillStyle = r; x.fillRect(0, 0, w, h);
-    });
-    this.orb = outdoor && p.orb ? layerCanvas(260, 260, (x) => {
-      const g = x.createRadialGradient(130, 130, 4, 130, 130, 130);
-      g.addColorStop(0, rgba(p.orb, 1)); g.addColorStop(0.3, rgba(p.orb, 1)); g.addColorStop(0.32, rgba(p.orb, 0.38)); g.addColorStop(1, rgba(p.orb, 0));
-      x.fillStyle = g; x.fillRect(0, 0, 260, 260);
-    }) : null;
-    this.stars = outdoor && p.stars ? layerCanvas(LW, vh, (x) => {
-      for (let k = 0; k < 150; k++) { x.fillStyle = `rgba(255,255,255,${0.15 + hash2(k, 1, seed) * 0.6})`; x.fillRect((hash2(k, 2, seed) * LW) | 0, (hash2(k, 3, seed) * vh * 0.7) | 0, 1, 1); }
-    }) : null;
+    this.outdoor = p.kit === 'ruins';
     // coloured mist that hangs between one layer and the next, thickest low down
     this.mist = layerCanvas(4, vh, (x, w, h) => {
       const g = x.createLinearGradient(0, 0, 0, h);
-      g.addColorStop(0, rgba(p.haze, 0.04)); g.addColorStop(0.45, rgba(p.haze, 0.06)); g.addColorStop(1, rgba(p.haze, 0.26));
+      g.addColorStop(0, rgba(p.haze, 0.03)); g.addColorStop(0.5, rgba(p.haze, 0.05)); g.addColorStop(1, rgba(p.haze, 0.22));
       x.fillStyle = g; x.fillRect(0, 0, w, h);
     });
     // the halo every lamp gets
     this.halo = layerCanvas(64, 64, (x) => {
       const g = x.createRadialGradient(32, 32, 1, 32, 32, 32);
-      g.addColorStop(0, rgba(p.torch, 0.75)); g.addColorStop(0.2, rgba(p.torch, 0.3)); g.addColorStop(1, rgba(p.torch, 0));
+      g.addColorStop(0, rgba(p.torch, 0.6)); g.addColorStop(0.25, rgba(p.torch, 0.22)); g.addColorStop(1, rgba(p.torch, 0));
       x.fillStyle = g; x.fillRect(0, 0, 64, 64);
     });
     this.art = { layers: [] };
     for (const k of ['far', 'mid', 'near']) {
       const img = pick(k); if (!img) continue;
-      const { c, lamps } = tintLayer(img, p, k, !outdoor), w = c.width;
+      const { c, lamps } = paintedLayer(img, k), w = c.width;
       // the layer and its mirror image side by side repeat without a seam; the lamps go with them
       this.art.layers.push({ c: mirrored(c), z: DEPTH[k].z, lamps: [...lamps, ...lamps.map((l) => ({ ...l, x: 2 * w - l.x }))] });
     }
-    this.shafts = outdoor ? null : this.makeShafts(p, seed, vh);
+    this.shafts = this.outdoor ? null : this.makeShafts(p, seed, vh);
   }
 
   drawArt(ctx, camX, camY, t, fy) {
     const vw = this.vw, vh = this.vh, A = this.art.layers;
-    ctx.drawImage(this.sky, 0, -Math.round((this.sky.height - vh) * fy));
-    if (this.stars) { let ox = -((camX * 0.02) % LW); if (ox > 0) ox -= LW; ctx.drawImage(this.stars, ox, 0); ctx.drawImage(this.stars, ox + LW, 0); }
-    if (this.orb) ctx.drawImage(this.orb, Math.round(vw * (this.stars ? 0.64 : 0.3) - camX * 0.012), Math.round((this.stars ? 6 : 70) - fy * 50));
     for (let i = 0; i < A.length; i++) {
       const L = A[i], c = L.c, w = c.width;
       let ox = -((camX * L.z) % w); if (ox > 0) ox -= w;
@@ -490,7 +447,7 @@ export class Background {
         ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
       }
       if (i === 0 && this.shafts) {
-        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.2 + Math.sin(t * 0.5) * 0.05;
+        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.12 + Math.sin(t * 0.5) * 0.04;
         let sx = -((camX * 0.12) % 512); if (sx > 0) sx -= 512;
         for (let x = sx; x < vw; x += 512) ctx.drawImage(this.shafts, Math.round(x), 0);
         ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;

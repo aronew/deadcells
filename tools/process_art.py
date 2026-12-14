@@ -11,16 +11,18 @@ The originals themselves are not kept in the repository (they are 2-5 MB each).
 import os, sys
 from collections import deque
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'assets', 'art')
 
-# Backdrop layers are painted in four flat greys (tools/backdrop/places.mjs) and coloured in the game by
-# a gradient map (src/render/background.js). Height of each layer in game pixels (the view is 640x360),
-# and the grey of its body; the face is 18 lighter, the shade 18 darker, lights are white.
+# Backdrop layers are painted in full colour (tools/backdrop/painted.mjs): the far one edge to edge, the
+# middle and near ones on transparency. Height of each layer in game pixels (the view is 640x360); the
+# taller a layer, the further it slides up and down as the camera climbs.
 LAYER_H = {'far': 400, 'mid': 440, 'near': 480}
-LAYER_BODY = {'far': 180, 'mid': 128, 'near': 76}
+# Each layer is darkened toward the viewer so depth reads far (bright, hazy) > mid > near > the black
+# play area: (how bright the body stays, how bright the lit rims stay).
+LAYER_GRADE = {'far': (1.0, 1.0), 'mid': (0.8, 0.95), 'near': (0.4, 0.85)}
 BIOMES = ['undercroft', 'rookery', 'sump', 'foundry', 'reliquary', 'crown', 'lull', 'founder']
 
 
@@ -38,21 +40,15 @@ def downscale(im, h):
     w = round(im.width * h / im.height)
     if im.mode == 'RGBA':
         # premultiply so transparent pixels do not bleed their colour into the edges
-        a = im.getchannel('A')
-        rgb = Image.composite(im.convert('RGB'), Image.new('RGB', im.size, (0, 0, 0)), a)
-        rgb = rgb.resize((w, h), Image.LANCZOS)
-        a2 = a.resize((w, h), Image.LANCZOS)
-        px, pa = rgb.load(), a2.load()
-        for y in range(h):
-            for x in range(w):
-                al = pa[x, y]
-                if al < 8:
-                    px[x, y] = (0, 0, 0); pa[x, y] = 0
-                elif al < 255:
-                    r, g, b = px[x, y]; k = 255 / al
-                    px[x, y] = (min(255, int(r * k)), min(255, int(g * k)), min(255, int(b * k)))
-        out = rgb.convert('RGBA'); out.putalpha(a2)
-        return out
+        src = np.asarray(im).astype(np.float32)
+        pre = (src[..., :3] * (src[..., 3:4] / 255)).round().astype(np.uint8)
+        rgb = np.asarray(Image.fromarray(pre, 'RGB').resize((w, h), Image.LANCZOS)).astype(np.float32)
+        al = np.asarray(im.getchannel('A').resize((w, h), Image.LANCZOS)).astype(np.float32)
+        out = np.zeros((h, w, 4), np.uint8)
+        k = np.where(al >= 8, 255 / np.maximum(al, 1), 0)[..., None]
+        out[..., :3] = np.clip(rgb * k, 0, 255).astype(np.uint8)
+        out[..., 3] = np.where(al >= 8, al, 0).astype(np.uint8)
+        return Image.fromarray(out, 'RGBA')
     return im.convert('RGB').resize((w, h), Image.LANCZOS)
 
 
@@ -66,13 +62,27 @@ SHEETS = {
     'sheet_pickups': (4, 3, ['brass', 'pile', 'res', 'gem', 'flask', 'apple', 'drumstick', 'bread',
                              'scroll_fervor', 'scroll_cunning', 'scroll_resolve', 'sigil_rootcall']),
     'sheet_props': (4, 3, ['chest', 'chest_open', 'cursed', 'cursed_open', 'urn', 'altar', 'forge', 'fountain',
-                           'waystone', 'pedestal', 'stall', 'signpost']),
+                           None, 'pedestal', None, 'signpost']),
     'sheet_rites': (4, 4, ['gravedue', 'secondwind', 'tailwind', 'opening', 'quickhands', 'deepquiver', 'tempered',
                            'bloodletter', 'kindling', 'counterweight', 'glassbell', 'scavenger', 'momentum', 'ironhide',
                            'rite_extra1', 'rite_extra2']),
     'sheet_extra': (4, 1, ['sigil_breaker', 'exit', 'crate', 'urn_b']),
-    'sheet_doors': (5, 1, ['door_edge', 'door_turn', 'door_face', 'door_broken', 'portcullis']),
+    'sheet_doors': (5, 1, [None, None, None, None, 'portcullis']),
+    # one object each (tools/props/kit.mjs)
+    'door': (1, 1, ['door']), 'gate': (1, 1, ['gate']), 'shop': (1, 1, ['shop']),
+    'lamps': (2, 1, ['lantern', 'sconce']),
+    # the black silhouette kit: platform decks, ladder, things standing on floors and hanging from ceilings
+    'ink_ledges': (1, 4, [None, 'ledge_beam', 'ledge_stone', 'ledge_grate']),
+    'ink_ladder': (1, 1, ['ladder']),
+    'ink_floor': (4, 3, ['grass', 'fern', 'grave', 'bones', 'stump', 'thorns', 'cage_down', 'reeds',
+                         'rubble', 'fence', 'statue', 'sapling']),
+    'ink_ceiling': (8, 1, ['roots', 'moss', 'stalactites', 'hook', 'cage', 'banner', 'vines', 'beam']),
 }
+# sheets whose pieces hang from a band along the top edge, which would join them into one shape
+TOP_BAND = {'ink_ceiling'}
+# silhouette pieces whose fine splinters and nail heads turn to speckle when shrunk: their outline is
+# softened a little before it is cut
+SMOOTH = {'ledge_beam', 'ledge_stone', 'ledge_grate', 'ladder'}
 CUTS = {'sheet_doors': [0.1, 0.24, 0.525, 0.755]}
 # Where each sliced object goes and how big it is there: ('icon', 96) is a HUD/menu icon of at most
 # 96 px; ('prop', w) is a world sprite w game pixels wide; ('tall', h) one h pixels tall; ('pick', h) a world
@@ -87,10 +97,15 @@ PLACE = {
     'sigil_breaker': [('icon', 64), ('pick', 18)],
     'chest': [('prop', 28)], 'chest_open': [('prop', 28)], 'cursed': [('prop', 30)], 'cursed_open': [('prop', 30)],
     'urn': [('prop', 15)], 'altar': [('prop', 36)], 'forge': [('prop', 42)], 'fountain': [('prop', 36)],
-    'waystone': [('prop', 22)], 'pedestal': [('prop', 18)], 'stall': [('prop', 58)], 'signpost': [('prop', 22)],
+    'pedestal': [('prop', 18)], 'signpost': [('prop', 22)],
     'exit': [('prop', 44)], 'crate': [('prop', 16)], 'urn_b': [('prop', 15)],
-    # every state of the door is the height of the doorway, four tiles
-    **{n: [('tall', 96)] for n in ['door_edge', 'door_turn', 'door_face', 'door_broken', 'portcullis']},
+    'portcullis': [('tall', 96)],
+    'door': [('tall', 100)], 'gate': [('tall', 66)], 'shop': [('prop', 116)], 'lantern': [('tall', 24)],
+    'sconce': [('tall', 28)],
+    # ('ink', f): flat black, f times the size it was painted at; ('inkw', w): flat black, w pixels wide
+    **{n: [('ink', 0.12)] for n in SHEETS['ink_ledges'][2] if n},
+    **{n: [('ink', 0.09)] for n in SHEETS['ink_floor'][2] + SHEETS['ink_ceiling'][2]},
+    'ladder': [('inkw', 20)],
 }
 
 
@@ -122,13 +137,18 @@ def components(alpha, cols, rows, thresh=24, k=4, cuts=None):
     return lab, cells
 
 
-def slice_sheet(path, cols, rows, names, cuts=None):
+def slice_sheet(path, cols, rows, names, cuts=None, top_band=False):
     im = Image.open(path).convert('RGBA')
     arr = np.array(im)
+    if top_band:
+        cover = (arr[:, :, 3] > 128).mean(axis=1)
+        arr[:int(np.argmax(cover < 0.5)) + 2, :, 3] = 0
     lab, cells = components(arr[:, :, 3], cols, rows, cuts=cuts)
     k = 4
     out = {}
     for i, name in enumerate(names):
+        if name is None:            # a cell whose piece the game no longer uses
+            continue
         ids = cells.get(i)
         if not ids:
             print('  missing', name); continue
@@ -151,8 +171,19 @@ def sprites(src):
         f = os.path.join(src, sheet + '.png')
         if not os.path.exists(f):
             continue
-        for name, crop in slice_sheet(f, cols, rows, names, CUTS.get(sheet)).items():
+        for name, crop in slice_sheet(f, cols, rows, names, CUTS.get(sheet), sheet in TOP_BAND).items():
             for kind, size in PLACE.get(name, []):
+                if kind in ('ink', 'inkw'):
+                    sc = size if kind == 'ink' else size / crop.width
+                    w, h = max(1, round(crop.width * sc)), max(1, round(crop.height * sc))
+                    al = crop.getchannel('A').resize((w, h), Image.LANCZOS if name in SMOOTH else Image.BOX)
+                    if name in SMOOTH:
+                        al = al.filter(ImageFilter.GaussianBlur(0.75))
+                    a = np.asarray(al)
+                    out = np.zeros((h, w, 4), np.uint8); out[..., 3] = np.where(a >= 120, 255, 0)
+                    p = save(Image.fromarray(out, 'RGBA'), f'ink/{name}', lossless=True)
+                    print(f'{p}  {(w, h)}')
+                    continue
                 if kind == 'icon':
                     sc = size / max(crop.width, crop.height)
                 else:
@@ -202,30 +233,25 @@ def write_manifest():
     print(f'src/gen/art.js: {len(keys)} images')
 
 
-def grey_layer(path, layer):
-    """Key out the empty background (alpha, or a flat magenta), shrink by box averaging and snap what is
-    left to the layer's three greys and white, judged against the most common grey of the painting."""
-    a = np.asarray(Image.open(path).convert('RGBA')).astype(np.float32)
-    rgb, al = a[..., :3], a[..., 3]
-    magenta = (rgb[..., 0] > 190) & (rgb[..., 1] < 90) & (rgb[..., 2] > 190)
-    shape = (al > 128) & ~magenta
-    v = rgb.mean(axis=2)
-    lit = shape & (v > 236)
-    hist = np.bincount(v[shape & ~lit].astype(np.int32), minlength=256)
-    mode = int(np.argmax(hist))
-    h = LAYER_H[layer]; w = round(shape.shape[1] * h / shape.shape[0])
-    box = lambda m: np.asarray(Image.fromarray(m.astype(np.float32), 'F').resize((w, h), Image.BOX))
-    cov = box(shape)
-    val = box(np.where(shape & ~lit, v, 0)) / np.maximum(box(shape & ~lit), 1e-6)
-    body = LAYER_BODY[layer]
-    snap = np.select([val > mode + 8, val < mode - 8], [body + 18, body - 18], body).astype(np.uint8)
-    snap[box(lit) >= 0.3] = 255
-    keep = cov >= 0.5
-    out = np.zeros((h, w, 4), np.uint8)
-    out[..., 0] = out[..., 1] = out[..., 2] = snap
-    out[..., 3] = keep * 255
-    out[~keep] = 0
-    return Image.fromarray(out, 'RGBA'), mode, keep.mean()
+def colour_layer(path, layer):
+    """Shrink a painted layer to game size. The far layer is opaque; the others keep their alpha, with
+    the faint fringe the painter leaves around shapes cut away so the edges stay crisp."""
+    im = Image.open(path)
+    h = LAYER_H[layer]
+    if layer == 'far':
+        return im.convert('RGB').resize((round(im.width * h / im.height), h), Image.LANCZOS), 1.0
+    im = downscale(im.convert('RGBA'), h)
+    a = np.asarray(im).copy()
+    body, rim = LAYER_GRADE[layer]
+    rgb = a[..., :3].astype(np.float32)
+    lit = np.clip((rgb.max(axis=2, keepdims=True) / 255 - 0.72) / 0.25, 0, 1)
+    lit = lit * lit * (3 - 2 * lit)
+    a[..., :3] = np.clip(rgb * (body + (rim - body) * lit), 0, 255).astype(np.uint8)
+    al = a[..., 3].astype(np.int32)
+    al = np.clip((al - 40) * 255 // 175, 0, 255)          # 40 and below goes, 215 and above is solid
+    a[..., 3] = al
+    a[al == 0, :3] = 0
+    return Image.fromarray(a, 'RGBA'), float((al > 128).mean())
 
 
 def backdrops(src):
@@ -234,9 +260,9 @@ def backdrops(src):
             f = os.path.join(src, f'{b}_{layer}.png')
             if not os.path.exists(f):
                 continue
-            im, mode, cover = grey_layer(f, layer)
-            p = save(im, f'bg/{b}_{layer}', lossless=True)
-            print(f'{p}  {im.size}  painted body {mode}  cover {cover:.0%}  {os.path.getsize(p) // 1024} KB')
+            im, cover = colour_layer(f, layer)
+            p = save(im, f'bg/{b}_{layer}', q=86)
+            print(f'{p}  {im.size}  cover {cover:.0%}  {os.path.getsize(p) // 1024} KB')
 
 
 if __name__ == '__main__':

@@ -138,10 +138,12 @@ export class Renderer {
     for (const s of g.projectiles) { if (!vis(s)) continue; drawProjectile(ctx, s); if (s.glow) this.light(s.x, s.y, s.glow, s.color, 0.8); }
     ctx.restore();
 
-    this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
-    this.terrain.prewarm(ox, oy, RW, RH);
-    this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
-
+    // ---- drifting motes: in the air, so the rock in front hides them
+    if (this.motes) {
+      ctx.fillStyle = this.motes.color;
+      for (const m of this.motes.p) { ctx.globalAlpha = m.a * 0.7; ctx.fillRect(Math.round(m.x - this.cam.x * m.z), Math.round(m.y - this.cam.y * m.z), Math.ceil(m.size), Math.ceil(m.size)); }
+      ctx.globalAlpha = 1;
+    }
     // ---- effects
     ctx.save(); ctx.translate(-ox, -oy);
     for (const q of fx.parts) {
@@ -174,6 +176,19 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(r.x, r.y, rad, 0, TAU); ctx.stroke();
     }
     ctx.globalAlpha = 1;
+    ctx.restore();
+
+    for (const l of fx.lights) this.light(l.x, l.y, l.r, l.color, l.a * (l.life / l.max));
+
+    // ---- glow of moving things: sparks, shots, blows, elites
+    this.glow(ctx, ox, oy, 0.6);
+
+    // ---- the rock in front of it all: pure black, unlit
+    this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
+    this.terrain.prewarm(ox, oy, RW, RH);
+    this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
+
+    ctx.save(); ctx.translate(-ox, -oy);
     // health bars for anything wounded
     for (const e of g.enemies) {
       if (e.dead || e.def.boss || !vis(e) || (e.hp >= e.maxHp && !e.elite)) continue;
@@ -186,17 +201,7 @@ export class Renderer {
     }
     ctx.restore();
 
-    for (const l of fx.lights) this.light(l.x, l.y, l.r, l.color, l.a * (l.life / l.max));
-
-    // ---- glow of moving things: sparks, shots, blows, elites
-    this.glow(ctx, ox, oy, 0.6);
-
-    // ---- drifting motes, vignette, flashes
-    if (this.motes) {
-      ctx.fillStyle = this.motes.color;
-      for (const m of this.motes.p) { ctx.globalAlpha = m.a * 0.7; ctx.fillRect(Math.round(m.x - this.cam.x * m.z), Math.round(m.y - this.cam.y * m.z), Math.ceil(m.size), Math.ceil(m.size)); }
-      ctx.globalAlpha = 1;
-    }
+    // ---- vignette, flashes
     ctx.drawImage(this.vignette, 0, 0);
     if (fx.screenFlash > 0) { ctx.globalAlpha = clamp(fx.screenFlash, 0, 1); ctx.fillStyle = fx.screenFlashColor; ctx.fillRect(0, 0, RW, RH); ctx.globalAlpha = 1; }
     this.zoom = zoom;
