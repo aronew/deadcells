@@ -122,6 +122,42 @@ Every melee hit is sold in layers:
 - **Sound** layers a pitched whoosh per cut (rising through the string, lower for heavy weapons) with a thump and a
   knock on contact, a ringing crit, and a low slam on a kill.
 
+## How levels are dressed
+
+The rooms carry only collision and markers. `src/world/decor.js` dresses every level once, when it is built, by the
+roguevania kit's visuals rules, so any mix of templates comes out dressed. It reads the merged grid in the kit's
+order, and big pieces claim their cells before small ones fill in what is left:
+
+- **Cell flags** for every cell (on the ground, under a ceiling, near a wall, at a cliff edge, door, ladder, water,
+  back wall). Doors and the 2 cells above them, loot, and anything you can use (with 3 cells around it) are kept
+  clear, as is a 10x5 box at the start and at each exit. A **treasure room** is left bare: its chest stands
+  alone between two torches 7 cells out and 4 up, under a soft light.
+- **Decor zones**: stretches of floor exactly 5 cells tall and 3+ wide, split where the back wall starts or stops.
+  Each may get **furniture** (graves, statues, fences, cages, stumps by biome), repeated evenly along it; then
+  **floor junk**: the zone filled with shuffled pieces, a share dropped by the biome's density; then **wall junk**
+  (shelves, niches, chains, vents, gears, pipes, grates and more) on an area budget, at points spread by Lloyd
+  relaxation.
+- **Masonry stamps** on free back wall where a noise field falls under a threshold; **ceiling pieces** on runs of
+  ceiling (5+ cells take a long one, 3+ a middling one, 2+ a short one); **grass lips** along floors; **plants**
+  where a vegetation noise passes the biome's share: foliage on top, moss beneath, ivy down walls and leaves on
+  platforms; braces across inner corners with 3x3 cells of air (bigger ones, with a light, at 6x6).
+- **Ground smoke**, a drifting strip along every floor run of 4+ cells, and **water** in four drifting surface
+  layers with a light on its surface.
+- **Lights** by the kit's presets: torches 160 px, hanging lanterns 200 px (they swing), candles 115 px at ladder
+  feet (96 px apart), a highlight at every cliff edge, exits tinted by where they lead, teleporters dim blue until
+  woken and orange-red after, the fountain bright until you drink, elites carrying a red light, and the hero his
+  own. Torches keep 144 px apart; a quarter of the lights flicker.
+- **Critters**, harmless and black: rats on indoor floors, crows on outdoor ones (they take off when you come
+  close), and bat nests in big open spaces. The Belfry Crown gets **lightning** that flashes over the backdrop.
+- The painted backdrops slide at the kit's scroll factors (far 0.12, middle 0.45, near 0.8) and are colour graded
+  through a ramp made from the biome's palette. The kit grades backgrounds at full strength; these backdrops are
+  fully painted, so the ramp is blended at 0.35 to keep their colour.
+
+Each biome's numbers (floor and wall junk density, vegetation, grass, stamps, junk mode, weather) are in
+`VISUALS` at the end of `src/world/biomes.js`, inside the kit's measured ranges. `npm test` checks that no piece
+sits on a door, ladder, water or kept-clear cell, that none overlap, that treasure rooms stay bare, that torches
+keep their spacing and that candles stand on a floor.
+
 ## How enemies think
 
 Mobs share one brain (`src/game/enemies.js`), built to the roguevania kit's enemy AI rules:

@@ -1,3 +1,5 @@
+// The dressing (what stands, hangs, grows and is scattered where) is decided once per level by
+// src/world/decor.js, following the roguevania kit's visuals rules; this file only draws it.
 // Terrain rendering: a pure black silhouette with organic edges, in front of saturated backdrops.
 // The solid tiles are turned into a soft field (the tile mask blurred), and the edge is where that
 // field crosses one half, pushed in and out by noise: walls and ceilings wobble like hewn rock,
@@ -20,6 +22,7 @@ export function makeCanvas(w, h) {
   return c;
 }
 
+const TAU = Math.PI * 2;
 const INK = '#000000';                 // the silhouette: true black
 
 // The silhouette kit by backdrop kit: which platform decks, what stands on floors and what hangs from
@@ -96,7 +99,31 @@ export class Terrain {
     // dressing behind the play is a shade lighter than the rock
     this.backInk = mixHex(palette.deep, INK, 0.3);
     this.tinted = new Map();
+    // the level's dressing, filed by every chunk each piece reaches into
+    this.dec = level.decor || null;
+    this.buckets = new Map();
+    if (this.dec) this.fileDecor(this.dec);
   }
+
+  fileDecor(D) {
+    const add = (kind, it, x0, y0, x1, y1) => {
+      for (let cy = Math.floor(y0 / CPX); cy <= Math.floor(y1 / CPX); cy++) for (let cx = Math.floor(x0 / CPX); cx <= Math.floor(x1 / CPX); cx++) {
+        const k = cx + ',' + cy;
+        let b = this.buckets.get(k); if (!b) { b = {}; this.buckets.set(k, b); }
+        (b[kind] || (b[kind] = [])).push(it);
+      }
+    };
+    for (const it of D.stamps) add('stamps', it, it.x * T, it.y * T, (it.x + it.size) * T, (it.y + it.size) * T);
+    for (const it of D.wallJunk) add('wallJunk', it, it.x - it.size * T, it.y - it.size * T, it.x + it.size * T, it.y + it.size * T);
+    for (const it of D.furniture) add('furniture', it, it.x - 2 * T, it.y - 3 * T, it.x + 2 * T, it.y + 4);
+    for (const it of D.floorJunk) add('floorJunk', it, it.x - 2 * T, it.y - 2 * T, it.x + 2 * T, it.y + 4);
+    for (const it of D.ceil) add('ceil', it, it.x - 2 * T, it.y - 4, it.x + 2 * T, it.y + 5 * T);
+    for (const it of D.veg) add('veg', it, it.x - 2 * T, it.y - 2 * T, it.x + 2 * T, it.y + T);
+    for (const it of D.ivy) add('ivy', it, it.x - T, it.y - 4, it.x + T, it.y + 2 * T);
+    for (const it of D.leaves) add('leaves', it, it.x * T - T, it.y * T - T, (it.x + 2) * T, (it.y + 2) * T);
+    for (const it of D.beams) add('beams', it, it.wall - 8 * T, it.top - 4, it.wall + 8 * T, it.top + 8 * T);
+  }
+  bucket(cx, cy) { return this.buckets.get(cx + ',' + cy) || {}; }
 
   // A kit piece in the back-dressing colour, made once.
   tint(key) {
@@ -193,7 +220,7 @@ export class Terrain {
       b.drawImage(this.shadeCv, -T, -T, n * T, n * T);
       b.imageSmoothingEnabled = false;
     }
-    this.backDressing(b, x0, y0, ox, oy);
+    this.backDressing(b, cx, cy, ox, oy);
     b.fillStyle = INK; b.strokeStyle = INK;
     const done = new Set();
     for (let y = y0 - 1; y < y0 + CHUNK + 1; y++) for (let x = x0 - 1; x < x0 + CHUNK + 1; x++) {
@@ -226,34 +253,89 @@ export class Terrain {
     b.restore();
   }
 
-  // What stands on the floors and hangs from the ceilings, a shade lighter than the rock. Pieces may
-  // reach across into the next chunk, so tiles a little outside this one are looked at too; the same
-  // hash picks the same piece from either side.
-  backDressing(b, x0, y0, ox, oy) {
-    const L = this.level, fk = this.floorKit, ck = this.ceilKit;
-    for (let y = y0 - 4; y < y0 + CHUNK + 2; y++) for (let x = x0 - 3; x < x0 + CHUNK + 3; x++) {
-      if (x < 1 || y < 1 || x >= L.w - 1 || y >= L.h - 1) continue;
-      const tile = L.tile(x, y), fl = L.flag(x, y);
-      if (tile !== EMPTY || fl & (F_SECRET | F_LIQUID)) continue;
-      // standing on a floor, with room around it
-      if (this.solid(x, y + 1) && this.solid(x - 1, y + 1) && this.solid(x + 1, y + 1) && this.open(x - 1, y) && this.open(x + 1, y) && this.open(x, y - 1)
-        && !isOneWayTile(L.tile(x, y + 1)) && hash2(x, y, 151) < 0.09) {
-        const key = fk[(hash2(x, y, 152) * fk.length) | 0];
-        if (FRONT.has(key)) continue;
-        const c = this.tint(key); if (!c) continue;
-        const sc = 0.8 + hash2(x, y, 153) * 0.35, w = Math.round(c.width * sc), h = Math.round(c.height * sc);
-        const cx = x * T + T / 2 + (hash2(x, y, 154) - 0.5) * 10 - ox, by = (y + 1) * T + 2 - oy;
-        this.drawPiece(b, c, cx - w / 2, by - h, w, h, hash2(x, y, 155) < 0.5);
+  // Behind the play, from the decor pass: masonry stamps on the back wall, wall junk, the zone furniture,
+  // floor junk and what hangs from ceilings, all a shade lighter than the rock.
+  backDressing(b, cx, cy, ox, oy) {
+    if (!this.dec) return;
+    const B = this.bucket(cx, cy), ink = this.backInk;
+    b.save(); b.translate(-ox, -oy);
+    b.fillStyle = ink; b.strokeStyle = ink;
+    for (const s of B.stamps || []) this.stamp(b, s);
+    b.globalAlpha = 1; b.fillStyle = ink; b.strokeStyle = ink;
+    b.globalAlpha = 0.7;
+    for (const w of B.wallJunk || []) this.wallPiece(b, w);
+    b.globalAlpha = 1;
+    for (const c of B.ceil || []) {
+      const im = this.tint(c.key); if (!im) continue;
+      const w = Math.round(im.width * c.scale), h = Math.round(Math.min(im.height * c.scale, (c.clear - 1.5) * T));
+      this.drawPiece(b, im, c.x - w / 2, c.y - 3, w, h, c.flip);
+    }
+    for (const f of B.furniture || []) {
+      const im = this.tint(f.key); if (!im) continue;
+      const w = Math.round(im.width * f.scale), h = Math.round(im.height * f.scale);
+      this.drawPiece(b, im, f.x - w / 2, f.y + 2 - h, w, h, f.flip);
+    }
+    for (const j of B.floorJunk || []) this.floorPiece(b, j);
+    b.restore();
+  }
+  // A square of masonry: courses of blocks with their mortar left open, a few blocks fallen out.
+  stamp(b, s) {
+    const x0 = s.x * T, y0 = s.y * T, n = s.size, rows = n * 3, bw = 12;
+    b.globalAlpha = 0.15;
+    for (let r = 0; r < rows; r++) {
+      const y = y0 + r * 8, off = (r & 1) * 6;
+      for (let x = x0 - off; x < x0 + n * T; x += bw) {
+        if (hash2(x, y, s.seed) < 0.12) continue;
+        const l = Math.max(x0, x + 1), rr = Math.min(x0 + n * T, x + bw - 1);
+        if (rr > l) b.fillRect(l, y + 1, rr - l, 6);
       }
-      // hanging from a ceiling, with clear air below it
-      if (this.solid(x, y - 1) && !isOneWayTile(L.tile(x, y - 1)) && hash2(x, y, 161) < 0.08) {
-        const key = ck[(hash2(x, y, 162) * ck.length) | 0], c = this.tint(key); if (!c) continue;
-        const sc = 0.75 + hash2(x, y, 163) * 0.4, w = Math.round(c.width * sc), h = Math.round(c.height * sc);
-        let clear = 0; while (clear < 8 && this.open(x, y + clear)) clear++;
-        if (clear * T < h + 2 * T) continue;
-        const cx = x * T + T / 2 + (hash2(x, y, 164) - 0.5) * 8 - ox, ty = y * T - 3 - oy;
-        this.drawPiece(b, c, cx - w / 2, ty, w, h, hash2(x, y, 165) < 0.5);
+    }
+    b.globalAlpha = 1;
+  }
+  // Wall junk, drawn from shapes: rings, plaques, cracks, vents, gears, shelves, barred windows, chains,
+  // pipes, shields, niches, tapestries and grates.
+  wallPiece(b, w) {
+    const x = Math.round(w.x), y = Math.round(w.y), S = w.size * T, h = (k) => hash2(w.seed, k, 211);
+    const R = (a, c, d, e) => b.fillRect(Math.round(a), Math.round(c), Math.round(d), Math.round(e));
+    b.lineWidth = 2;
+    switch (w.kind) {
+      case 'ring': R(x - 3, y - 7, 6, 4); b.beginPath(); b.arc(x, y + 2, 5, 0, TAU); b.stroke(); break;
+      case 'sconce': { const f = w.flip ? -1 : 1; R(x - 3, y + 2, 6, 3); b.lineWidth = 2; b.beginPath(); b.moveTo(x, y + 3); b.quadraticCurveTo(x + f * 7, y + 2, x + f * 7, y - 4); b.stroke(); R(x + f * 7 - 3, y - 5, 6, 2); R(x + f * 7 - 1, y - 11, 3, 6); break; }
+      case 'crack': { b.lineWidth = 1; b.beginPath(); let cx = x - 6 + h(1) * 4, cy = y - 10; b.moveTo(cx, cy); for (let k = 0; k < 4; k++) { cx += (h(2 + k) - 0.5) * 9; cy += 5; b.lineTo(cx, cy); } b.stroke(); break; }
+      case 'vent': { b.lineWidth = 2; for (let k = -6; k <= 6; k += 4) R(x + k - 1, y - 7, 2, 14); R(x - 8, y - 9, 16, 2); R(x - 8, y + 7, 16, 2); break; }
+      case 'gear': { const r = S * 0.3; b.beginPath(); b.arc(x, y, r, 0, TAU); b.fill(); for (let k = 0; k < 8; k++) { const a = k / 8 * TAU + h(1); R(x + Math.cos(a) * r - 3, y + Math.sin(a) * r - 3, 6, 6); } break; }
+      case 'shelf': { R(x - S / 2 + 4, y + 4, S - 8, 3); R(x - S / 2 + 7, y + 7, 2, 5); R(x + S / 2 - 9, y + 7, 2, 5); let px = x - S / 2 + 8; for (let k = 0; k < 4 && px < x + S / 2 - 8; k++) { const ph = 5 + h(k) * 9, pw = 3 + h(k + 9) * 5; if (h(k + 20) < 0.5) { b.beginPath(); b.ellipse(px + pw / 2, y + 4 - ph / 2, pw / 2 + 1, ph / 2, 0, 0, TAU); b.fill(); } else R(px, y + 4 - ph, pw, ph); px += pw + 3; } break; }
+      case 'window': { const ww = S * 0.5, wh = S * 0.7, x0 = x - ww / 2, y0 = y - wh / 2; b.lineWidth = 3; b.strokeRect(Math.round(x0), Math.round(y0), Math.round(ww), Math.round(wh)); for (let k = 1; k < 3; k++) R(x0 + k * ww / 3 - 1, y0, 2, wh); R(x0 - 3, y0 + wh, ww + 6, 3); break; }
+      case 'chains': for (const dx of [-8, 7]) { const len = S * (0.5 + h(dx + 20) * 0.5); for (let yy = y - S / 2; yy < y - S / 2 + len; yy += 5) R(x + dx - 1, yy, 3, 4); } break;
+      case 'pipes': {
+        const y0 = y - S * 0.3, vx = x + (w.flip ? -S * 0.25 : S * 0.25);
+        R(x - S / 2, y0, S, 5); R(vx - 2.5, y0, 5, S * 0.75);
+        for (const fx of [x - S / 2 + 1, x + S / 2 - 4]) R(fx, y0 - 2, 3, 9);
+        R(vx - 4.5, y0 + S * 0.75 - 3, 9, 3); R(vx - 4.5, y0 + S * 0.35, 9, 3);
+        b.lineWidth = 2; b.beginPath(); b.arc(x - S * 0.15, y0 - 4, 4, 0, TAU); b.stroke(); R(x - S * 0.15 - 1, y0 - 4, 2, 5);
+        break;
       }
+      case 'shield': b.beginPath(); b.moveTo(x - 10, y - 12); b.lineTo(x + 10, y - 12); b.lineTo(x + 10, y + 1); b.quadraticCurveTo(x + 8, y + 10, x, y + 14); b.quadraticCurveTo(x - 8, y + 10, x - 10, y + 1); b.closePath(); b.fill(); R(x - 14, y - 4, 28, 2); break;
+      case 'niche': { const ww = S * 0.42, base = y + S * 0.35, top = y - S * 0.2; b.lineWidth = 4; b.beginPath(); b.moveTo(x - ww / 2, base); b.lineTo(x - ww / 2, top); b.arc(x, top, ww / 2, Math.PI, 0); b.lineTo(x + ww / 2, base); b.stroke(); R(x - ww / 2 - 6, base, ww + 12, 4); b.beginPath(); b.ellipse(x, base - 7, 5, 7, 0, 0, TAU); b.fill(); R(x - 3, base - 17, 6, 4); break; }
+      case 'tapestry': { const im = this.tint('banner'); if (im) this.drawPiece(b, im, x - im.width / 2, y - S / 2, im.width, Math.min(im.height, S), w.flip); break; }
+      case 'grate': { const r = S * 0.34; b.lineWidth = 4; b.beginPath(); b.arc(x, y, r, 0, TAU); b.stroke(); b.lineWidth = 2; for (let k = -r + 6; k < r; k += 7) { const hh = Math.sqrt(Math.max(0, r * r - k * k)); R(x + k - 1, y - hh, 2, hh * 2); } break; }
+      default: break;
+    }
+  }
+  // Floor junk: ink pieces where the kit has them, else small shapes standing on the floor.
+  floorPiece(b, j) {
+    const im = (j.key === 'rubble' || j.key === 'bones') ? this.tint(j.key) : null;
+    const x = Math.round(j.x), y = j.y + 1, h = (k) => hash2(j.seed, k, 223);
+    const R = (a, c, d, e) => b.fillRect(Math.round(a), Math.round(c), Math.round(d), Math.round(e));
+    if (im) { const w = Math.round(im.width * j.scale), hh = Math.round(im.height * j.scale); this.drawPiece(b, im, x - w / 2, y + 1 - hh, w, hh, j.flip); return; }
+    switch (j.key) {
+      case 'pebbles': for (let k = 0; k < 3; k++) { b.beginPath(); b.ellipse(x - 6 + k * 6 + h(k) * 2, y - 2, 2 + h(k + 3) * 2, 2 + h(k + 6) * 1.5, 0, Math.PI, 0); b.fill(); } break;
+      case 'skull': b.beginPath(); b.arc(x, y - 5, 4.5, 0, TAU); b.fill(); R(x - 3, y - 2, 6, 2); break;
+      case 'pot': b.beginPath(); b.ellipse(x, y - 6, 5, 6, 0, 0, TAU); b.fill(); R(x - 3, y - 13, 6, 3); break;
+      case 'plank': b.save(); b.translate(x, y - 2); b.rotate((h(1) - 0.5) * 0.5); R(-12, -2, 24, 3); b.restore(); break;
+      case 'ingot': R(x - 6, y - 4, 12, 4); R(x - 4, y - 7, 9, 3); break;
+      case 'candles': for (let k = 0; k < 3; k++) R(x - 5 + k * 4, y - 4 - h(k) * 7, 2, 4 + h(k) * 7); break;
+      default: break;
     }
   }
   drawPiece(b, c, x, y, w, h, flip) {
@@ -328,7 +410,7 @@ export class Terrain {
     // 4. what grows on the edges, drawn in the same black
     t.fillStyle = INK; t.strokeStyle = INK;
     const p = this.pal, growth = p.growth ?? 0.62, runs = new Set();
-    this.frontDressing(t, x0, y0, ox, oy);
+    this.frontDressing(t, cx, cy, ox, oy);
     t.fillStyle = INK; t.strokeStyle = INK;
     for (let y = y0 - 1; y <= y0 + CHUNK; y++) for (let x = x0 - 1; x <= x0 + CHUNK; x++) {
       if (x < 0 || y < 0 || x >= L.w || y >= L.h) continue;
@@ -341,9 +423,9 @@ export class Terrain {
         if (!runs.has(xs)) { runs.add(xs); let n = 1; while (isOneWayTile(L.tile(xs + n, y))) n++; this.ledge(t, xs, y, n, ox, oy); }
       }
       else if (tile === SPIKE) this.spikes(t, x, y, px, py);
-      else if (tile === EMPTY && this.solid(x, y + 1) && !(L.flags[i] & F_LIQUID)) this.floorGrowth(t, x, y, px, py, growth);
+      else if (tile === EMPTY && this.solid(x, y + 1) && !(L.flags[i] & F_LIQUID) && (!this.dec || this.dec.floorStamp[i])) this.floorGrowth(t, x, y, px, py, growth);
       if (!this.solid(x, y) && this.solid(x, y - 1) && !isOneWayTile(tile)) this.ceilingGrowth(t, x, y, px, py);
-      if (!this.solid(x, y) && !isOneWayTile(tile) && hash2(x, y, 140) < 0.22) {
+      if (!this.dec && !this.solid(x, y) && !isOneWayTile(tile) && hash2(x, y, 140) < 0.22) {
         if (this.solid(x - 1, y)) this.wallGrowth(t, x, y, px, py, 1);
         else if (this.solid(x + 1, y)) this.wallGrowth(t, x, y, px + T, py, -1);
       }
@@ -394,21 +476,38 @@ export class Terrain {
     }
   }
 
-  // Small things standing on floors that belong to the play layer itself: grass, ferns, reeds, thorns.
-  frontDressing(t, x0, y0, ox, oy) {
-    const L = this.level, fk = this.floorKit;
-    for (let y = y0 - 2; y < y0 + CHUNK + 2; y++) for (let x = x0 - 2; x < x0 + CHUNK + 2; x++) {
-      if (x < 1 || y < 1 || x >= L.w - 1 || y >= L.h - 1) continue;
-      if (L.tile(x, y) !== EMPTY || L.flag(x, y) & (F_SECRET | F_LIQUID)) continue;
-      if (!(this.solid(x, y + 1) && this.solid(x - 1, y + 1) && this.solid(x + 1, y + 1)) || isOneWayTile(L.tile(x, y + 1))) continue;
-      if (hash2(x, y, 151) >= 0.09) continue;
-      const key = fk[(hash2(x, y, 152) * fk.length) | 0];
-      if (!FRONT.has(key)) continue;
-      const im = art('ink/' + key); if (!im) continue;
-      const sc = 0.65 + hash2(x, y, 153) * 0.3, w = Math.round(im.width * sc), h = Math.round(im.height * sc);
-      const cx = Math.round(x * T + T / 2 + (hash2(x, y, 154) - 0.5) * 10 - ox), by = (y + 1) * T + 3 - oy;
-      this.drawPiece(t, im, cx - w / 2, by - h, w, h, hash2(x, y, 155) < 0.5);
+  // In the play layer, from the decor pass: foliage on vegetation cells (a little turned and scaled),
+  // moss under them, ivy down wall faces, leaves on platforms, and braces across big inner corners.
+  frontDressing(t, cx, cy, ox, oy) {
+    if (!this.dec) return;
+    const B = this.bucket(cx, cy);
+    t.save(); t.translate(-ox, -oy); t.fillStyle = INK; t.strokeStyle = INK;
+    for (const v of B.veg || []) {
+      if (v.kind === 'moss') { for (let k = -5; k <= 5; k += 1.5) this.strand(t, v.x + k, v.y - 2, (hash2(v.seed, k * 3, 5) - 0.5) * 3, 2 + v.len * Math.cos(k / 6 * Math.PI / 2) * hash2(v.seed, k * 7, 6), 1.1); continue; }
+      const im = art('ink/' + v.key); if (!im) continue;
+      const w = Math.round(im.width * v.scale * 0.8), h = Math.round(im.height * v.scale * 0.8);
+      t.save(); t.translate(Math.round(v.x), v.y + 3); t.rotate(v.rot); if (v.flip) t.scale(-1, 1);
+      t.drawImage(im, -w / 2, -h, w, h); t.restore();
     }
+    for (const w of B.ivy || []) this.wallGrowth(t, w.seed, w.y, w.x, w.y, w.dir, w.len);
+    for (const l of B.leaves || []) for (let k = 0; k < l.n; k++) {
+      const lx = l.x * T + 3 + hash2(l.seed, k, 7) * (T - 6), ly = l.y * T + 6 + hash2(l.seed, k, 8) * 3, s = hash2(l.seed, k, 9) < 0.5 ? -1 : 1;
+      this.strand(t, lx, ly, s * 2, 4 + hash2(l.seed, k, 10) * 8, 1.2);
+      t.beginPath(); t.ellipse(lx + s * 2, ly + 5 + hash2(l.seed, k, 11) * 5, 2.4, 1.4, s * 0.7, 0, TAU); t.fill();
+    }
+    for (const c of B.beams || []) this.brace(t, c);
+    t.restore();
+  }
+  // A timber brace across an inner corner: a diagonal strut from the wall to the ceiling, with a bracket.
+  brace(t, c) {
+    const L = c.big ? 2.3 * T : 1.4 * T, d = c.dir, wx = c.wall, ty = c.top, w = c.big ? 5 : 4;
+    t.save(); t.lineCap = 'butt';
+    t.lineWidth = w; t.beginPath(); t.moveTo(wx, ty + L); t.lineTo(wx + d * L, ty); t.stroke();
+    t.lineWidth = 3; t.beginPath(); t.moveTo(wx, ty + 2); t.lineTo(wx + d * (L + 4), ty + 2); t.stroke();
+    t.beginPath(); t.moveTo(wx + 2 * d, ty); t.lineTo(wx + 2 * d, ty + L + 4); t.stroke();
+    // pegs where the strut meets the beams
+    t.fillRect(Math.round(wx + d * L - (d > 0 ? 3 : 0)), ty, 3, 5); t.fillRect(Math.round(wx + (d > 0 ? 0 : -5)), Math.round(ty + L - 3), 5, 3);
+    t.restore();
   }
 
   // A timber deck (used only when the kit is missing): boards with gaps and a beam under them.
@@ -510,8 +609,8 @@ export class Terrain {
   }
 
   // Ivy clinging to a wall: a stem down the face with leaves.
-  wallGrowth(t, x, y, wx, py, dir) {
-    const len = 10 + hash2(x, y, 141) * 22, sy = py + hash2(x, y, 142) * 6;
+  wallGrowth(t, x, y, wx, py, dir, len = 10 + hash2(x, y, 141) * 22) {
+    const sy = py + hash2(x, y, 142) * 6;
     t.lineWidth = 1.3; t.beginPath(); t.moveTo(wx, sy); t.quadraticCurveTo(wx + dir * 5, sy + len * 0.5, wx + dir * 2, sy + len); t.stroke();
     for (let l = 3; l < len; l += 4) {
       const k = l / len, lx = wx + dir * (2 + Math.sin(k * Math.PI) * 3);

@@ -16,6 +16,7 @@
 // Pure data in, pure data out (no DOM), so it runs in Node for the validator.
 import { ParkMiller } from '../core/util.js';
 import { buildTree } from './struct.js';
+import { dressLevel } from './decor.js';
 import { placeEnemies } from './mobs.js';
 import {
   T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, SPIKE, BREAKABLE, CRACKED,
@@ -670,6 +671,7 @@ export function generateLevel(biome, seed, ctx = {}) {
     if (!level.playerStart) { lastErr = 'no player start'; continue; }
     if (level.exits.length < biome.exits.length && !biome.boss && !biome.rest) { lastErr = 'missing exit'; continue; }
     applySigils(level, ctx.sigils || {});
+    dressLevel(level, biome, seed + attempt * 7919);
     level.attempts = attempt + 1;
     level.tries = map.tries;
     level.maps = map.maps;

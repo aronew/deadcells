@@ -1,0 +1,472 @@
+// Level dressing, following the roguevania kit's visuals rules (reference/visuals.md). The rooms carry only
+// collision and markers; everything decorative is placed here at load time from the merged grid, so any
+// template in any combination comes out dressed. The renderer draws what this module decides.
+//
+// Kit order: cell flags -> floor stamps -> room set pieces and exclusions -> decor zones -> front corners ->
+// zone furniture, then junk -> wall stamps and ceiling stamps -> vegetation, smoke, water, cliff glow ->
+// lights and decor entities (torches, candles) -> critters. Big pieces claim cells first by setting flags;
+// junk takes what is left; edge growth goes last. Every placement checks the flags of every cell it covers.
+import { T, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_BACK, F_SECRET, F_LIQUID } from './tiles.js';
+import { ParkMiller } from '../core/util.js';
+
+// ---- the kit's cell flags (the useful ones)
+export const K = {
+  Collision: 1 << 0, OneWay: 1 << 1, Ladder: 1 << 2, LadderTop: 1 << 3, Water: 1 << 4, Spike: 1 << 5,
+  OnGround: 1 << 6, OnOneWay: 1 << 7, UnderOneWay: 1 << 8, Ceiling: 1 << 9, NearWall: 1 << 10, NearCliff: 1 << 11,
+  StonePlatform: 1 << 12, Door: 1 << 13, BgWall: 1 << 14,
+  Decorated: 1 << 15, WallUsed: 1 << 16, GroundUsed: 1 << 17, WallStamped: 1 << 18, FloorStamped: 1 << 19, CeilingStamped: 1 << 20,
+  NoDeco: 1 << 21, NoSmoke: 1 << 22, Secret: 1 << 23,
+};
+
+// The kit's numbers (data/visuals.json) and the biome defaults; a biome overrides them in `visuals`.
+export const KIT = {
+  defaults: { floorJunk: 0.6, wallJunk: 0.4, vegetation: 0.2, floorStamps: 1, wallStamp: 0.34, junkMode: 'same' },
+  zone: { height: 5, minWidth: 3 },
+  junkRelax: 6, junkInsetPx: 6, wallJunkWeights: [6, 3, 1],
+  wallStamps: { sizes: [6, 4, 3, 2, 1], scale: 0.3, octaves: 3 },
+  ceilingStamps: { scale: 0.15, octaves: 4, threshold: 0.5, big: 5, medium: 3, small: 2, mirror: 0.5 },
+  floorStampNoise: { freqs: [1, 2, 4, 8, 16, 32], weights: [0.2, 0.5, 1, 0.7, 0.5, 0.4] },
+  vegetation: { scale: 0.2, octaves: 4, foliage: 0.85, moss: 0.65, leaves: 0.85, leavesPer: [2, 3], size: [0.75, 1], rot: 0.2 },
+  smokeMinRun: 4,
+  corners: { min: 3, big: 6, scan: 8 },
+  light: {
+    torch: { r: 160, i: 2 }, lantern: { r: 200, i: 1.8 }, candle: { r: 115, i: 4 }, brazier: { r: 200, i: 2 }, fill: { r: 160, i: 0.8 },
+    hero: { r: 250, i: 1 }, highlight: { r: 72, i: 1 }, elite: { r: 240, i: 1.8 }, exit: { r: 140, i: 1.5 },
+    teleport: { r: 200, i: 0.7 }, teleportOn: { r: 240, i: 4 }, eliteShrine: { r: 160, i: 2 }, shop: { r: 160, i: 0.8 },
+    fountain: { r: 250, i: 2 }, fountainEmpty: { r: 200, i: 0.5 }, currency: { r: 100, i: 6 }, rare: { r: 200, i: 7 },
+  },
+  flickerShare: 0.25, decorLightSpacing: 144, candleSpacing: 96,
+};
+// A light's intensity as the alpha the renderer screens its light sprite with (a torch, intensity 2, is 0.95).
+export const lightAlpha = (i) => Math.min(1.1, 0.25 + 0.35 * i);
+// The kit's flicker: base + (cos(t*0.05 + phase) + 1)*0.05 + rand*0.06 + 0.16, with t in 60 Hz ticks.
+export function flicker(base, t, phase) { return base + (Math.cos(t * 60 * 0.05 + phase) + 1) * 0.05 + Math.random() * 0.06 + 0.16; }
+
+// The silhouette pieces by backdrop kit: furniture claims a zone (footprint in cells, spacing for repeats),
+// floor junk fills what is left, ceiling pieces hang by size, foliage grows on vegetation cells.
+const FURNITURE = {
+  grave: { w: 2, h: 1, space: 4 }, statue: { w: 2, h: 2, space: 7 }, fence: { w: 2, h: 1, space: 2 },
+  cage_down: { w: 2, h: 1, space: 6 }, stump: { w: 2, h: 1, space: 5 }, sapling: { w: 2, h: 2, space: 5 },
+};
+const KITS = {
+  hall: { furniture: ['grave', 'statue'], floor: ['rubble', 'bones', 'pebbles', 'skull', 'pot'], outdoor: ['rubble', 'pebbles'], ceil: { big: ['roots', 'vines', 'hook'], medium: ['cage', 'moss'], small: ['stalactites', 'moss'] }, foliage: ['grass', 'fern'], wall: ['ring', 'sconce', 'crack', 'shelf', 'niche', 'chains', 'tapestry'] },
+  ruins: { furniture: ['fence', 'stump', 'sapling'], floor: ['rubble', 'pebbles', 'plank'], outdoor: ['rubble', 'pebbles', 'plank'], ceil: { big: ['banner', 'vines'], medium: ['beam', 'moss'], small: ['moss'] }, foliage: ['grass', 'reeds', 'thorns', 'fern'], wall: ['crack', 'window', 'sconce', 'tapestry', 'shield'] },
+  works: { furniture: ['cage_down', 'stump'], floor: ['rubble', 'bones', 'pebbles', 'pot'], outdoor: ['rubble', 'pebbles'], ceil: { big: ['roots', 'vines', 'hook'], medium: ['moss'], small: ['stalactites', 'moss'] }, foliage: ['reeds', 'fern', 'grass'], wall: ['vent', 'ring', 'crack', 'pipes', 'chains', 'grate', 'sconce'] },
+  forge: { furniture: ['cage_down', 'stump'], floor: ['rubble', 'bones', 'ingot', 'pebbles'], outdoor: ['rubble'], ceil: { big: ['hook', 'banner'], medium: ['cage', 'beam'], small: ['hook'] }, foliage: ['thorns'], wall: ['vent', 'gear', 'chains', 'pipes', 'shelf', 'grate', 'crack'] },
+  nave: { furniture: ['statue', 'grave'], floor: ['rubble', 'bones', 'candles', 'pot', 'skull'], outdoor: ['rubble'], ceil: { big: ['banner', 'hook'], medium: ['cage', 'moss'], small: ['moss'] }, foliage: ['fern', 'grass'], wall: ['sconce', 'niche', 'tapestry', 'shield', 'window', 'shelf', 'crack'] },
+};
+// floor junk footprints in cells (pieces drawn from the ink kit are wider than the procedural ones)
+const JUNK_W = { rubble: 2, bones: 2, pebbles: 1, skull: 1, pot: 1, plank: 2, ingot: 1, candles: 1 };
+const WALL_SIZE = { ring: 1, sconce: 1, plaque: 1, crack: 1, vent: 1, gear: 2, shelf: 2, window: 2, chains: 2, pipes: 2, shield: 2, niche: 3, tapestry: 3, grate: 3 };
+
+// ---- noise: smooth value noise summed over octaves, normalised to 0..1 (the kit's stand-in for Perlin)
+function makeNoise(seed) {
+  const h = (x, y) => { let n = (x * 374761393 + y * 668265263 + seed * 982451653) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+  const s = (t) => t * t * (3 - 2 * t);
+  const v = (x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = s(x - xi), fy = s(y - yi);
+    const a = h(xi, yi), b = h(xi + 1, yi), c = h(xi, yi + 1), d = h(xi + 1, yi + 1);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+  };
+  const n2 = (x, y, scale, oct) => { let sum = 0, amp = 1, tot = 0, f = scale; for (let o = 0; o < oct; o++) { sum += v(x * f + o * 17.3, y * f) * amp; tot += amp; amp *= 0.5; f *= 2; } return sum / tot; };
+  // the floor stamps' 1D noise: frequencies 1..32 over a run, weighted
+  const n1 = (x, row) => {
+    let sum = 0, tot = 0;
+    KIT.floorStampNoise.freqs.forEach((f, k) => { const w = KIT.floorStampNoise.weights[k]; sum += v(x * f / 64, row * 7 + k * 31) * w; tot += w; });
+    return sum / tot;
+  };
+  return { n2, n1 };
+}
+
+export function dressLevel(level, biome, seed = level.seed) {
+  const W = level.w, H = level.h, rng = new ParkMiller(((seed * 7919) ^ 0x5eed) >>> 0 || 1);
+  const N = makeNoise(rng.int(1, 1e6));
+  // A noise field over the whole grid, ranked so its values spread evenly over 0..1: a threshold of 0.8 then
+  // keeps a fifth of the cells, the way a full-range Perlin field would.
+  const field = (dx, scale, oct) => {
+    const vals = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) vals[y * W + x] = N.n2(x + dx, y, scale, oct);
+    const order = Array.from(vals.keys()).sort((a, b) => vals[a] - vals[b]), out = new Float32Array(W * H);
+    order.forEach((k, r) => { out[k] = r / (order.length - 1); });
+    return (x, y) => out[y * W + x];
+  };
+  const V = { ...KIT.defaults, ...(biome.visuals || {}) };
+  const pal = biome.palette || {};
+  const kit = KITS[pal.kit] || KITS.hall;
+  const F = new Uint32Array(W * H);
+  const id = (x, y) => y * W + x;
+  const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+  const f = (x, y) => (inside(x, y) ? F[id(x, y)] : K.Collision);
+  const set = (x, y, b) => { if (inside(x, y)) F[id(x, y)] |= b; };
+  const tile = (x, y) => (inside(x, y) ? level.tiles[id(x, y)] : 1);
+  const solid = (x, y) => isSolidTile(tile(x, y));
+  const standOn = (x, y) => solid(x, y) || isOneWayTile(tile(x, y));
+  const room = (x, y) => (inside(x, y) ? level.rooms[level.roomAt[id(x, y)]] : null);
+  const out = {
+    flags: F, furniture: [], floorJunk: [], wallJunk: [], stamps: [], ceil: [], veg: [], ivy: [], leaves: [], beams: [],
+    smoke: [], water: [], lights: [], floorStamp: new Uint8Array(W * H), critters: { rats: [], crows: [], nests: [] }, zones: [], stats: {},
+  };
+
+  // ---- 1. cell flags
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = id(x, y), t = level.tiles[i], fl = level.flags[i];
+    let b = 0;
+    if (isSolidTile(t)) b |= K.Collision;
+    if (isOneWayTile(t)) b |= K.OneWay;
+    if (isLadderTile(t)) b |= K.Ladder;
+    if (t === 4) b |= K.LadderTop;
+    if (t === SPIKE) b |= K.Spike | K.NoDeco;
+    if (fl & F_LIQUID) b |= K.Water;
+    if (fl & F_SECRET) b |= K.Secret | K.NoDeco;
+    if (!isSolidTile(t)) {
+      if ((fl & F_BACK) && level.roomAt[i] >= 0) b |= K.BgWall;
+      if (solid(x, y + 1)) b |= K.OnGround; else if (isOneWayTile(tile(x, y + 1))) b |= K.OnOneWay;
+      if (solid(x, y - 1)) b |= K.Ceiling;
+      if (isOneWayTile(tile(x, y - 1))) b |= K.UnderOneWay;
+      if (solid(x - 1, y) || solid(x + 1, y)) b |= K.NearWall;
+      // floor next to a drop of 2 cells or more
+      if ((b & (K.OnGround | K.OnOneWay)) && [-1, 1].some((d) => !standOn(x + d, y + 1) && !standOn(x + d, y + 2) && !solid(x + d, y))) b |= K.NearCliff;
+    }
+    if (isOneWayTile(t) && !solid(x, y + 1) && !solid(x, y + 2)) b |= K.StonePlatform;
+    F[i] |= b;
+  }
+  // doors: the cell and the 2 above; exits and links alike
+  const doorAt = (cx, cy) => { for (let k = 0; k <= 2; k++) set(cx, cy - k, K.Door | K.NoDeco | K.NoSmoke); };
+  for (const e of level.exits) { const cx = Math.floor(e.x / T), cy = Math.floor(e.y / T) - 1; for (let dx = -1; dx <= 1; dx++) doorAt(cx + dx, cy); }
+  for (const s of level.spawns) {
+    const cx = Math.floor(s.x / T), cy = Math.floor((s.y - 1) / T);
+    if (s.type === 'door' || s.type === 'bossDoor') { for (const dx of [-1, 0]) for (let k = 0; k < 5; k++) set(cx + dx, cy - k, K.Door | K.NoDeco | K.NoSmoke); continue; }
+    if (s.type === 'enemy' || s.type === 'torch' || s.type === 'chain' || s.type === 'window') continue;
+    // examinable objects: their rect + 3 cells each side + 2 up; loot: the cell and the one above
+    const big = ['teleporter', 'merchant', 'forge', 'fountain', 'riteAltar', 'tuner', 'boss', 'shopItem', 'chest', 'cursedChest'].includes(s.type);
+    const r = big ? 3 : 0, up = big ? 4 : 1;
+    for (let dy = 0; dy <= up; dy++) for (let dx = -r; dx <= r; dx++) set(cx + dx, cy - dy, K.NoDeco | (big ? K.NoSmoke : 0));
+  }
+  // the hero's start and every exit get a 10x5 box for their equipment
+  const box = (cx, cy) => { for (let dy = 0; dy < 5; dy++) for (let dx = -5; dx < 5; dx++) set(cx + dx, cy - dy, K.NoDeco); };
+  if (level.playerStartCell) box(level.playerStartCell.x, level.playerStartCell.y);
+  for (const e of level.exits) box(Math.floor(e.x / T), Math.floor(e.y / T) - 1);
+
+  // ---- 2. floor stamps: grass lips along floor runs, where the 1D noise is under the biome's chance
+  for (let y = 1; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!(f(x, y) & K.OnGround) || (f(x, y) & (K.Water | K.Door))) continue;
+    if (N.n1(x, y) < V.floorStamps * 0.95 + 0.04) { out.floorStamp[id(x, y)] = 1; set(x, y, K.FloorStamped); }
+  }
+
+  // ---- 3. room set pieces and exclusions
+  const spawnsByRoom = new Map();
+  for (const s of level.spawns) { if (!spawnsByRoom.has(s.room)) spawnsByRoom.set(s.room, []); spawnsByRoom.get(s.room).push(s); }
+  const newSpawns = [];
+  for (const r of level.rooms) {
+    const ss = spawnsByRoom.get(r.id) || [];
+    if (r.role === 'treasure') {
+      // the whole room is NoDeco: the chest stands alone between two torches, with a soft fill above it
+      for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) set(x, y, K.NoDeco | K.NoSmoke);
+      const chest = ss.find((s) => s.type === 'chest' || s.type === 'cursedChest');
+      if (chest) {
+        const cx = Math.floor(chest.x / T), cy = Math.floor((chest.y - 1) / T);
+        for (const d of [-7, 7]) {
+          let tx = cx + d; const ty = cy - 4;
+          while (tx !== cx && (!inside(tx, ty) || solid(tx, ty) || room(tx, ty) !== r)) tx -= Math.sign(d);
+          if (tx !== cx) newSpawns.push({ type: 'torch', x: (tx + 0.5) * T, y: (ty + 0.5) * T, room: r.id, kit: 'treasure' });
+        }
+        out.lights.push({ x: chest.x, y: chest.y - 6 * T, ...lightOf('fill', pal.torch), why: 'treasure fill' });
+      }
+    }
+    if (r.role === 'elite') {
+      for (const s of ss) if (s.type === 'enemy' && s.elite) out.lights.push({ x: s.x, y: s.y - T, ...lightOf('eliteShrine', '#ff5a2a'), why: 'elite shrine', room: r.id, elite: true });
+    }
+    if (r.role === 'shop' || r.role === 'vault' || r.role === 'cursed' || r.kind === 'boss') {
+      for (const s of ss) if (['merchant', 'shopItem', 'cursedChest', 'chest', 'boss'].includes(s.type)) {
+        const cx = Math.floor(s.x / T), cy = Math.floor((s.y - 1) / T);
+        for (let dy = 0; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) set(cx + dx, cy - dy, K.NoDeco);
+      }
+    }
+  }
+
+  // ---- 4. decor zones: ground zones exactly 5 tall and 3+ wide, with the same back-wall state
+  const zoneCell = (x, y) => {
+    const v = f(x, y);
+    if (!(v & K.OnGround) || (v & (K.Door | K.Ladder | K.NoDeco | K.Water | K.Decorated))) return false;
+    for (let k = 1; k < KIT.zone.height; k++) { const u = f(x, y - k); if (u & (K.Collision | K.NoDeco | K.Door | K.Ladder | K.OneWay)) return false; }
+    return true;
+  };
+  for (let y = 1; y < H; y++) {
+    let x0 = -1, back = 0;
+    for (let x = 0; x <= W; x++) {
+      const ok = x < W && zoneCell(x, y), bk = x < W ? (f(x, y) & K.BgWall) : -1;
+      if (ok && x0 >= 0 && bk !== back) { closeZone(x0, x, y, back); x0 = -1; }
+      if (ok && x0 < 0) { x0 = x; back = bk; }
+      if (!ok && x0 >= 0) { closeZone(x0, x, y, back); x0 = -1; }
+    }
+  }
+  function closeZone(x0, x1, y, back) {
+    const w = x1 - x0;
+    if (w < KIT.zone.minWidth) return;
+    const z = { x: x0, y: y - KIT.zone.height + 1, w, h: KIT.zone.height, floor: y, back: !!back, room: level.roomAt[id(x0, y)] };
+    out.zones.push(z);
+  }
+
+  // ---- 5. front corners: a brace across inner corners with 3x3 or more of air, a big one with a highlight at 6x6
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    if (solid(x, y) || !solid(x, y - 1) || (f(x, y) & (K.NoDeco | K.Door | K.Ladder))) continue;
+    for (const dir of [-1, 1]) {
+      if (!solid(x - dir, y) || !solid(x + dir, y - 1)) continue;
+      let w = 0; while (w < KIT.corners.scan && !solid(x + dir * w, y) && solid(x + dir * w, y - 1)) w++;
+      let h = 0; while (h < KIT.corners.scan && !solid(x, y + h) && solid(x - dir, y + h)) h++;
+      if (w < KIT.corners.min || h < KIT.corners.min) continue;
+      let clear = true;
+      for (let j = 0; j < 3 && clear; j++) for (let i = 0; i < 3 && clear; i++) if (solid(x + dir * i, y + j) || (f(x + dir * i, y + j) & (K.Door | K.Ladder | K.OneWay))) clear = false;
+      if (!clear) continue;
+      const big = w >= KIT.corners.big && h >= KIT.corners.big;
+      out.beams.push({ x, y, dir, big, wall: dir > 0 ? x * T : (x + 1) * T, top: y * T });
+      if (big) out.lights.push({ x: (x + dir * 2.5 + 0.5) * T, y: (y + 3) * T, ...lightOf('highlight', pal.glow), why: 'overhang' });
+    }
+  }
+
+  // ---- 6. per zone: furniture claims first, then floor junk, then wall junk (by the junk mode)
+  const deckFloor = (z) => {
+    const m = V.junkMode;
+    if (m === 'none') return null;
+    if (!z.back) return m === 'inside' ? null : m === 'insideOutside' ? kit.outdoor : kit.floor;
+    return kit.floor;
+  };
+  for (const z of out.zones) {
+    const deck = deckFloor(z);
+    // furniture: by zone size, repeated evenly with n = floor(W / space)
+    if (kit.furniture.length && z.w >= 4 && rng.chance(0.45)) {
+      const fits = kit.furniture.filter((k) => FURNITURE[k].w + 2 <= z.w && FURNITURE[k].h <= z.h - 2 && (z.back || k !== 'statue'));
+      if (fits.length) {
+        const key = rng.pick(fits), P = FURNITURE[key], n = Math.max(1, Math.floor(z.w / P.space)), flip = rng.chance(0.5);
+        for (let k = 0; k < n; k++) {
+          const cx = z.x + Math.floor((k + 0.5) * z.w / n - P.w / 2);
+          if (!freeRow(cx, z.floor, P.w, P.h)) continue;
+          claim(cx, z.floor, P.w, P.h, K.GroundUsed | K.Decorated | K.WallUsed);
+          out.furniture.push({ key, x: (cx + P.w / 2) * T, y: (z.floor + 1) * T, scale: 0.9 + rng.next() * 0.2, flip: key === 'fence' ? flip : rng.chance(0.5) });
+        }
+      }
+    }
+    // floor junk: fill the width with shuffled pieces, then drop floor((1 - density) * n) of them
+    if (deck && V.floorJunk > 0) {
+      const pieces = []; let x = z.x;
+      const bag = rng.shuffle(deck.slice());
+      let bi = 0;
+      while (x < z.x + z.w) { const key = bag[bi++ % bag.length], w = JUNK_W[key] || 1; if (x + w > z.x + z.w) break; pieces.push({ key, x, w }); x += w; if (bi % bag.length === 0) rng.shuffle(bag); }
+      const drop = Math.floor((1 - V.floorJunk) * pieces.length);
+      for (const p of rng.shuffle(pieces).slice(drop)) {
+        if (!freeRow(p.x, z.floor, p.w, 1, K.GroundUsed)) continue;
+        claim(p.x, z.floor, p.w, 1, K.GroundUsed);
+        out.floorJunk.push({ key: p.key, x: (p.x + p.w / 2) * T + (rng.next() - 0.5) * 6, y: (z.floor + 1) * T, w: p.w, scale: 0.8 + rng.next() * 0.25, flip: rng.chance(0.5), seed: rng.int(0, 9999) });
+      }
+    }
+    // wall junk: an area budget W*H*density, at Voronoi points inset 6 px and Lloyd-relaxed 6 times
+    if (z.back && V.wallJunk > 0 && kit.wall.length) {
+      let budget = z.w * (z.h - 1) * V.wallJunk;
+      const x0 = z.x * T + KIT.junkInsetPx, x1 = (z.x + z.w) * T - KIT.junkInsetPx, y0 = z.y * T + KIT.junkInsetPx, y1 = z.floor * T - KIT.junkInsetPx;
+      const pts = []; for (let i = 0, n = Math.max(1, Math.ceil(budget)); i < n; i++) pts.push([x0 + rng.next() * (x1 - x0), y0 + rng.next() * (y1 - y0)]);
+      lloyd(pts, x0, y0, x1, y1, KIT.junkRelax);
+      for (const p of pts) {
+        if (budget <= 0) break;
+        const want = rng.weighted([{ v: 1, w: KIT.wallJunkWeights[0] }, { v: 2, w: KIT.wallJunkWeights[1] }, { v: 3, w: KIT.wallJunkWeights[2] }]).v;
+        const kinds = kit.wall.filter((k) => WALL_SIZE[k] === want);
+        const kind = kinds.length ? rng.pick(kinds) : rng.pick(kit.wall), s = WALL_SIZE[kind];
+        const cx = Math.floor(p[0] / T - s / 2 + 0.5), cy = Math.floor(p[1] / T - s / 2 + 0.5);
+        if (!freeWall(cx, cy, s)) continue;
+        claim(cx, cy + s - 1, s, s, K.WallUsed);
+        out.wallJunk.push({ kind, x: (cx + s / 2) * T, y: (cy + s / 2) * T, size: s, flip: rng.chance(0.5), seed: rng.int(0, 9999) });
+        budget -= s * s;
+      }
+    }
+  }
+  function freeRow(x0, floor, w, h, extra = 0) {
+    for (let dx = 0; dx < w; dx++) {
+      if (!(f(x0 + dx, floor) & K.OnGround)) return false;
+      for (let dy = 0; dy < h; dy++) if (f(x0 + dx, floor - dy) & (K.Collision | K.NoDeco | K.Door | K.Ladder | K.Water | K.GroundUsed | K.Decorated | extra)) return false;
+    }
+    return true;
+  }
+  function freeWall(x0, y0, s) {
+    for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++) {
+      const v = f(x0 + dx, y0 + dy);
+      if (!(v & K.BgWall) || (v & (K.Water | K.WallUsed | K.Door | K.Ladder | K.LadderTop | K.Collision | K.NoDeco | K.OneWay))) return false;
+    }
+    return true;
+  }
+  function claim(x0, floor, w, h, b) { for (let dx = 0; dx < w; dx++) for (let dy = 0; dy < h; dy++) set(x0 + dx, floor - dy, b); }
+
+  // ---- 7. wall stamps: squares of 6/4/3/2/1 cells on free back wall where the noise is under the threshold
+  const stampNoise = field(0, KIT.wallStamps.scale, KIT.wallStamps.octaves);
+  for (const s of KIT.wallStamps.sizes) for (let y = 0; y + s <= H; y += s) for (let x = 0; x + s <= W; x += s) {
+    if (stampNoise(Math.min(W - 1, x + (s >> 1)), Math.min(H - 1, y + (s >> 1))) >= V.wallStamp) continue;
+    let ok = true;
+    for (let j = 0; j < s && ok; j++) for (let i = 0; i < s && ok; i++) { const v = f(x + i, y + j); ok = (v & K.BgWall) && !(v & (K.WallUsed | K.WallStamped | K.NoDeco | K.Ladder | K.Door)); }
+    if (!ok || !rng.chance(s === 1 ? 0.3 : 0.7)) continue;
+    out.stamps.push({ x, y, size: s, seed: rng.int(0, 9999) });
+    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) set(x + i, y + j, K.WallStamped);
+  }
+  // ceiling stamps: runs of ceiling where the noise is over 0.5; 5+ cells take a big piece, 3+ a medium, 2+ a small
+  const C = KIT.ceilingStamps, ceilNoise = field(500, C.scale, C.octaves);
+  for (let y = 1; y < H; y++) {
+    let x0 = -1;
+    for (let x = 0; x <= W; x++) {
+      const v = x < W ? f(x, y) : 0;
+      const ok = x < W && (v & K.Ceiling) && !(v & (K.NoDeco | K.Door | K.Ladder | K.CeilingStamped)) && ceilNoise(x, y) >= C.threshold;
+      if (ok && x0 < 0) x0 = x;
+      if (!ok && x0 >= 0) {
+        const n = x - x0, sz = n >= C.big ? 'big' : n >= C.medium ? 'medium' : n >= C.small ? 'small' : null;
+        if (sz) {
+          const key = rng.pick(kit.ceil[sz]), cx = x0 + Math.floor(n / 2);
+          let clear = 0; while (clear < 8 && !solid(cx, y + clear) && !(f(cx, y + clear) & K.OneWay)) clear++;
+          if (clear >= 3) {
+            out.ceil.push({ key, x: (cx + (n % 2 ? 0.5 : 0)) * T, y: y * T, size: sz, clear, scale: 0.8 + rng.next() * 0.3, flip: rng.chance(C.mirror) });
+            for (let i = x0; i < x; i++) set(i, y, K.CeilingStamped);
+          }
+        }
+        x0 = -1;
+      }
+    }
+  }
+
+  // ---- 8. vegetation: where the noise is at least 1 - vegetation, on visible solid cells: foliage on top
+  //         (85%), moss below (65%), ivy on the wall face, and 2-3 leaves on a one-way (85%)
+  const VG = KIT.vegetation, veg = V.vegetation, vegNoise = field(999, VG.scale, VG.octaves);
+  for (let y = 1; y < H - 1; y++) for (let x = 0; x < W; x++) {
+    const t = tile(x, y);
+    if (vegNoise(x, y) < 1 - veg) continue;
+    if (isOneWayTile(t)) {
+      if (rng.chance(VG.leaves) && !(f(x, y - 1) & K.NoDeco)) out.leaves.push({ x, y, n: rng.int(VG.leavesPer[0], VG.leavesPer[1]), seed: rng.int(0, 9999) });
+      continue;
+    }
+    if (!isSolidTile(t) || (level.flags[id(x, y)] & F_SECRET)) continue;
+    const up = f(x, y - 1), dn = f(x, y + 1);
+    if (!(up & (K.Collision | K.NoDeco | K.Water | K.Ladder | K.Door)) && room(x, y - 1) && rng.chance(VG.foliage)) {
+      out.veg.push({ kind: 'foliage', key: rng.pick(kit.foliage), x: (x + 0.5) * T + (rng.next() - 0.5) * 8, y: y * T, scale: VG.size[0] + rng.next() * (VG.size[1] - VG.size[0]), rot: (rng.next() * 2 - 1) * VG.rot, flip: rng.chance(0.5) });
+    }
+    if (!(dn & (K.Collision | K.NoDeco | K.Water | K.Ladder | K.Door | K.CeilingStamped)) && room(x, y + 1) && rng.chance(VG.moss)) {
+      out.veg.push({ kind: 'moss', x: (x + 0.5) * T, y: (y + 1) * T, len: 4 + rng.next() * 12, seed: rng.int(0, 9999) });
+    }
+    for (const d of [-1, 1]) {
+      const v = f(x + d, y);
+      if (!(v & (K.Collision | K.NoDeco | K.Ladder | K.Door | K.OneWay)) && room(x + d, y) && rng.chance(0.3)) out.ivy.push({ x: d > 0 ? (x + 1) * T : x * T, y: y * T, dir: d, len: 10 + rng.next() * 22, seed: rng.int(0, 9999) });
+    }
+  }
+
+  // ---- 9. ground smoke: one stretched cloud strip per floor run of 4+ cells with no door
+  for (let y = 1; y < H; y++) {
+    let x0 = -1;
+    for (let x = 0; x <= W; x++) {
+      const v = x < W ? f(x, y) : 0;
+      const ok = x < W && (v & (K.OnGround | K.OnOneWay)) && !(v & (K.Door | K.NoSmoke | K.Water | K.Secret));
+      if (ok && x0 < 0) x0 = x;
+      if (!ok && x0 >= 0) { if (x - x0 >= KIT.smokeMinRun) out.smoke.push({ x: x0, y, w: x - x0, ph: rng.next() * 6.28 }); x0 = -1; }
+    }
+  }
+  // water: the surface cells of each pool, each with its own light
+  for (let y = 1; y < H; y++) for (let x = 0; x < W; x++) {
+    if ((f(x, y) & K.Water) && !(f(x, y - 1) & K.Water)) {
+      out.water.push({ x, y });
+      if ((x & 1) === 0) out.lights.push({ x: (x + 0.5) * T, y: y * T + 6, r: 44, a: 0.32, color: pal.liquid || pal.glow, why: 'water' });
+    }
+  }
+  // a highlight at every cliff-edge cell, 1.5 cells down, so drop-offs read
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!(f(x, y) & K.NearCliff) || (f(x, y) & K.Secret)) continue;
+    const d = standOn(x - 1, y + 1) ? 1 : -1;
+    out.lights.push({ x: (x + 0.5 + d * 0.5) * T, y: (y + 1.5) * T, ...lightOf('highlight', pal.rim), why: 'cliff edge' });
+  }
+
+  // ---- 10. decor entities: template torches keep 144 px apart and never sit on used wall, rock or
+  //          ladders; candles stand at ladder feet, 96 px apart
+  const kept = [];
+  level.spawns = level.spawns.filter((s) => {
+    if (s.type !== 'torch') return true;
+    const cx = Math.floor(s.x / T), cy = Math.floor(s.y / T);
+    if (f(cx, cy) & (K.Collision | K.Ladder | K.WallUsed)) return false;
+    if (kept.some((k) => Math.hypot(k.x - s.x, k.y - s.y) < KIT.decorLightSpacing)) return false;
+    kept.push(s); set(cx, cy, K.WallUsed); return true;
+  });
+  for (const s of newSpawns) { if (!kept.some((k) => Math.hypot(k.x - s.x, k.y - s.y) < KIT.decorLightSpacing * 0.5)) { kept.push(s); level.spawns.push(s); } }
+  const candles = [];
+  for (let y = 1; y < H - 1; y++) for (let x = 0; x < W; x++) {
+    if (!isLadderTile(tile(x, y)) || isLadderTile(tile(x, y + 1)) || !standOn(x, y + 1)) continue;
+    for (const d of [1, -1]) {
+      const cx = x + d;
+      if (!(f(cx, y) & K.OnGround) || (f(cx, y) & (K.NoDeco | K.Water | K.GroundUsed | K.Door | K.Ladder | K.Secret))) continue;
+      const px = (cx + 0.5) * T + d * -4, py = (y + 1) * T;
+      if (candles.some((c) => Math.hypot(c.x - px, c.y - py) < KIT.candleSpacing)) break;
+      candles.push({ x: px, y: py }); set(cx, y, K.GroundUsed);
+      level.spawns.push({ type: 'candle', x: px, y: py, room: level.roomAt[id(cx, y)] });
+      break;
+    }
+  }
+  // a quarter of the decor lights flicker; their phase is their index, so neighbours sit 1 radian apart
+  out.lights.forEach((l, i) => { l.phase = i; l.flicker = l.flicker ?? (l.why !== 'water' && rng.chance(KIT.flickerShare)); });
+
+  // ---- 11. critters: rats on indoor floors, crows on outdoor ones, bat nests in big open air
+  const runs = [];
+  for (let y = 1; y < H; y++) {
+    let x0 = -1;
+    for (let x = 0; x <= W; x++) {
+      const v = x < W ? f(x, y) : 0;
+      const ok = x < W && (v & (K.OnGround | K.OnOneWay)) && !(v & (K.Door | K.Water | K.Secret | K.Spike)) && !(f(x, y - 1) & K.Collision);
+      if (ok && x0 < 0) x0 = x;
+      if (!ok && x0 >= 0) { if (x - x0 >= 4) runs.push({ x0, x1: x - 1, y, room: level.roomAt[id(x0, y)] }); x0 = -1; }
+    }
+  }
+  const byRoom = new Map();
+  for (const r of runs) { if (r.room < 0) continue; if (!byRoom.has(r.room)) byRoom.set(r.room, []); byRoom.get(r.room).push(r); }
+  for (const [ri, rs] of byRoom) {
+    const R = level.rooms[ri];
+    if (R.role === 'treasure' || R.role === 'secret' || R.kind === 'boss') continue;
+    if (R.open) {
+      for (const p of rng.shuffle(rs.slice()).slice(0, rng.int(0, 3))) {
+        const w = p.x1 - p.x0 + 1, n = w <= 6 ? rng.int(2, 6) : w <= 10 ? rng.int(5, 8) : rng.int(10, 15);
+        for (let k = 0; k < n; k++) out.critters.crows.push({ x: (p.x0 + 0.5 + rng.next() * (w - 1)) * T, y: (p.y + 1) * T, x0: p.x0 * T, x1: (p.x1 + 1) * T, seed: rng.int(0, 9999) });
+      }
+    } else {
+      for (const p of rs) {
+        const w = p.x1 - p.x0 + 1, n = w < 15 ? rng.int(0, 1) : rng.int(0, 2);
+        for (let k = 0; k < n; k++) out.critters.rats.push({ x: (p.x0 + 0.5 + rng.next() * (w - 1)) * T, y: (p.y + 1) * T, x0: (p.x0 + 0.3) * T, x1: (p.x1 + 0.7) * T, seed: rng.int(0, 9999) });
+      }
+    }
+  }
+  // bat nests: round(0.2 * rooms) +- 1, each in a clear disc 7 cells across the radius
+  const want = Math.max(0, Math.round(0.2 * level.rooms.length) + rng.int(-1, 1)), cands = [];
+  for (let y = 8; y < H - 8; y += 2) for (let x = 8; x < W - 8; x += 2) {
+    if (f(x, y) & (K.Collision | K.Secret) || level.roomAt[id(x, y)] < 0) continue;
+    let ok = true;
+    for (let dy = -7; dy <= 7 && ok; dy++) for (let dx = -7; dx <= 7 && ok; dx++) if (dx * dx + dy * dy <= 49 && (f(x + dx, y + dy) & (K.Collision | K.OneWay))) ok = false;
+    if (ok) cands.push({ x, y });
+  }
+  for (const c of rng.shuffle(cands)) {
+    if (out.critters.nests.length >= want) break;
+    if (out.critters.nests.some((n) => Math.hypot(n.cx - c.x, n.cy - c.y) < 20)) continue;
+    out.critters.nests.push({ cx: c.x, cy: c.y, x: (c.x + 0.5) * T, y: (c.y + 0.5) * T, n: rng.int(20, 25), seed: rng.int(0, 9999) });
+  }
+
+  out.stats = {
+    zones: out.zones.length, furniture: out.furniture.length, floorJunk: out.floorJunk.length, wallJunk: out.wallJunk.length,
+    stamps: out.stamps.length, ceil: out.ceil.length, veg: out.veg.length, ivy: out.ivy.length, leaves: out.leaves.length, beams: out.beams.length,
+    smoke: out.smoke.length, lights: out.lights.length, candles: candles.length, torches: kept.length,
+    rats: out.critters.rats.length, crows: out.critters.crows.length, nests: out.critters.nests.length,
+  };
+  level.decor = out;
+  return out;
+}
+
+function lightOf(preset, color) { const P = KIT.light[preset]; return { r: P.r, a: lightAlpha(P.i), color: color || '#ffffff' }; }
+
+// Lloyd relaxation in a rectangle: each point moves to the centroid of its Voronoi cell, found on a 4-px grid.
+function lloyd(pts, x0, y0, x1, y1, steps) {
+  if (pts.length < 2 || x1 <= x0 || y1 <= y0) return;
+  for (let s = 0; s < steps; s++) {
+    const sx = new Float64Array(pts.length), sy = new Float64Array(pts.length), n = new Float64Array(pts.length);
+    for (let y = y0; y <= y1; y += 6) for (let x = x0; x <= x1; x += 6) {
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < pts.length; i++) { const dx = pts[i][0] - x, dy = pts[i][1] - y, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = i; } }
+      sx[best] += x; sy[best] += y; n[best]++;
+    }
+    for (let i = 0; i < pts.length; i++) if (n[i]) { pts[i][0] = sx[i] / n[i]; pts[i][1] = sy[i] / n[i]; }
+  }
+}
+

@@ -225,3 +225,18 @@ export const FIRST_BIOME = 'undercroft';
 // Depth of each biome on the route, for the run summary.
 export const BIOME_ORDER = ['undercroft', 'rookery', 'sump', 'founder', 'foundry', 'reliquary', 'crown'];
 export const BIOME_STAGE = { undercroft: 1, rookery: 2, sump: 2, founder: 3, foundry: 4, reliquary: 4, crown: 5 };
+
+// Level dressing per biome (src/world/decor.js), inside the kit's measured ranges: floor junk density
+// (p25-p75 0.45-0.8), wall junk density (0.25-0.5), vegetation (0-0.45, up to 0.9), floor stamps (0.7-1),
+// the wall-stamp noise threshold (0.34 base, 0.5-1 per biome), the junk mode, and weather.
+const VISUALS = {
+  undercroft: { floorJunk: 0.6, wallJunk: 0.4, vegetation: 0.3, floorStamps: 1, wallStamp: 0.34 },
+  rookery: { floorJunk: 0.45, wallJunk: 0.25, vegetation: 0.45, floorStamps: 1, wallStamp: 0.34, junkMode: 'insideOutside' },
+  sump: { floorJunk: 0.5, wallJunk: 0.4, vegetation: 0.6, floorStamps: 1, wallStamp: 0.34 },
+  founder: { floorJunk: 0.45, wallJunk: 0.25, vegetation: 0, floorStamps: 0.7, wallStamp: 0.34 },
+  foundry: { floorJunk: 0.8, wallJunk: 0.5, vegetation: 0.05, floorStamps: 0.7, wallStamp: 0.34 },
+  reliquary: { floorJunk: 0.6, wallJunk: 0.5, vegetation: 0.15, floorStamps: 0.85, wallStamp: 0.34 },
+  crown: { floorJunk: 0.45, wallJunk: 0.25, vegetation: 0.2, floorStamps: 1, wallStamp: 0.34, junkMode: 'insideOutside', weather: 'storm' },
+  lull: { floorJunk: 0.45, wallJunk: 0.25, vegetation: 0.45, floorStamps: 1, wallStamp: 0.34 },
+};
+for (const [id, v] of Object.entries(VISUALS)) if (BIOMES[id]) BIOMES[id].visuals = v;

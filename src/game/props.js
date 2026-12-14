@@ -1,5 +1,6 @@
 // Fixtures of the level: things you open, read, buy, break, walk through or just admire.
 import { clamp, rnd, TAU, lerp, rgba, mixHex } from '../core/util.js';
+import { KIT, lightAlpha, flicker } from '../world/decor.js';
 import { T } from '../world/tiles.js';
 import { BIOMES } from '../world/biomes.js';
 import { RARITY } from './items.js';
@@ -91,7 +92,7 @@ const PROP_TYPES = {
   torch: {
     init: (p, s, g) => {
       const L = g.level;
-      p.color = g.palette.torch; p.lightR = 118; p.hang = 0; p.stand = 0; p.wall = 0;
+      p.color = g.palette.torch; p.hang = 0; p.stand = 0; p.wall = 0; p.phase = (p.x * 0.37 + p.y * 0.11) % TAU;
       for (let k = 1; k <= 8 && !p.hang; k++) if (L.solidAtPx(p.x, p.y - k * T)) p.hang = p.y - 20 - (Math.floor((p.y - k * T) / T) + 1) * T;
       if (!p.hang) for (const side of [-1, 1]) for (let k = 1; k <= 2 && !p.wall; k++) if (L.solidAtPx(p.x + side * k * T, p.y - 8)) {
         p.wall = side; p.wx = side > 0 ? Math.floor((p.x + side * k * T) / T) * T : (Math.floor((p.x + side * k * T) / T) + 1) * T;
@@ -99,6 +100,8 @@ const PROP_TYPES = {
       if (!p.hang && !p.wall) for (let k = 1; k <= 5 && !p.stand; k++) if (L.solidAtPx(p.x, p.y + k * T)) p.stand = Math.floor((p.y + k * T) / T) * T - p.y;
       // where the flame is
       if (p.wall) { p.fx = p.wx - p.wall * 8; p.fy = p.y - 13; } else { p.fx = p.x; p.fy = p.y - 8; }
+      // the kit's presets: a torch on a wall or a post (160 px, 2), a hanging lantern that swings (200 px, 1.8)
+      p.preset = p.hang > 0 ? KIT.light.lantern : KIT.light.torch;
     },
     update: (p, g) => { if (Math.random() < (p.wall ? 0.16 : 0.05)) g.fx.part({ x: p.fx + rnd(-1.5, 1.5), y: p.fy - (p.wall ? 4 : 2), vx: rnd(-6, 6), vy: -rnd(14, 30), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true }); },
     draw: (p, ctx) => {
@@ -106,7 +109,15 @@ const PROP_TYPES = {
       if (p.wall && art('prop/sconce')) {
         sprite(ctx, 'prop/sconce', p.wx - p.wall * 6.5, y + 2, 1, 0.5, 1, p.wall > 0);
       } else if (art('prop/lantern')) {
-        if (p.hang > 0) chainLinks(ctx, x, y - 20 - p.hang, y - 19);
+        if (p.hang > 0) {
+          // it swings from where its chain is fixed
+          const top = y - 20 - p.hang, a = Math.sin(p.t * 1.4 + p.phase) * 0.09;
+          ctx.save(); ctx.translate(x, top); ctx.rotate(a); ctx.translate(-x, -top);
+          chainLinks(ctx, x, top, y - 19); sprite(ctx, 'prop/lantern', x, y + 4);
+          ctx.restore();
+          glowDisc(ctx, p.fx, p.fy, 5 + f, mixHex(p.color, '#ffffff', 0.35), 0.28);
+          return;
+        }
         else if (p.stand > 0) { ctx.fillStyle = '#000'; ctx.fillRect(x + 7, y - 22, 2, p.stand + 22); ctx.fillRect(x, y - 22, 9, 2); ctx.fillRect(x + 4, y + p.stand - 3, 8, 3); }
         sprite(ctx, 'prop/lantern', x, y + 4);
       } else {
@@ -116,7 +127,26 @@ const PROP_TYPES = {
       // the flame breathes
       glowDisc(ctx, p.fx, p.fy, 5 + f, mixHex(p.color, '#ffffff', 0.35), 0.28);
     },
-    light: (p) => ({ x: p.fx, y: p.fy, r: p.lightR * (0.94 + Math.sin(p.t * 13) * 0.04 + Math.sin(p.t * 29) * 0.03), color: p.color, a: 0.95 }),
+    light: (p) => {
+      if (p.hang > 0) { const a = Math.sin(p.t * 1.4 + p.phase) * 0.09, len = p.hang + 12; p.fx = p.x - Math.sin(a) * len; p.fy = p.y - 8 - (1 - Math.cos(a)) * len; }
+      return { x: p.fx, y: p.fy, r: p.preset.r, color: p.color, a: lightAlpha(p.hang > 0 ? p.preset.i : flicker(p.preset.i, p.t, p.phase)) };
+    },
+  },
+  // Candles at a ladder's foot (the kit: 96 px apart): a few stubs on a dish, 115 px, intensity 4, flickering.
+  candle: {
+    init: (p) => { p.phase = (p.x * 0.29) % TAU; p.n = 2 + ((p.x * 7) | 0) % 2; },
+    update: (p, g) => { if (Math.random() < 0.05) g.fx.part({ x: p.x + rnd(-3, 3), y: p.y - 12, vx: rnd(-3, 3), vy: -rnd(8, 18), life: 0.6, max: 0.6, size: 1, color: g.palette.torch, gravity: -20, drag: 1, glow: true, shrink: true }); },
+    draw: (p, ctx, g) => {
+      const x = Math.round(p.x), y = Math.round(p.y);
+      ctx.fillStyle = '#000'; ctx.fillRect(x - 6, y - 2, 12, 2);
+      for (let k = 0; k < p.n; k++) {
+        const cx = x - 4 + k * 4, h = 5 + ((k * 5 + p.n) % 4) * 2;
+        ctx.fillStyle = '#000'; ctx.fillRect(cx - 1, y - 2 - h, 3, h);
+        ctx.fillStyle = mixHex(g.palette.torch, '#ffffff', 0.4); ctx.fillRect(cx, y - 4 - h - ((p.t * 9 + k) % 2 < 1 ? 1 : 0), 1, 2);
+      }
+      glowDisc(ctx, x, y - 10, 4, mixHex(g.palette.torch, '#ffffff', 0.3), 0.2);
+    },
+    light: (p, g) => ({ x: p.x, y: p.y - 10, r: KIT.light.candle.r, color: g.palette.torch, a: lightAlpha(flicker(KIT.light.candle.i, p.t, p.phase)) * 0.75 }),
   },
   // A black chain hanging into the room, swaying a little, with a hook on the end.
   chain: {
@@ -194,7 +224,8 @@ const PROP_TYPES = {
     },
     prompt: (p, g) => (p.on && g.props.filter((q) => q.type === 'teleporter' && q.on).length > 1 ? 'Travel' : null),
     interact: (p, g) => g.openTeleport(p),
-    light: (p, g) => ({ x: p.x, y: p.y - 29, r: p.on ? 96 : 44, color: g.palette.glow, a: p.on ? 0.8 : 0.35 }),
+    // the kit: a dim blue 200 px, 0.7 while unused; orange-red 240 px, 4 once woken
+    light: (p) => (p.on ? { x: p.x, y: p.y - 29, r: KIT.light.teleportOn.r, color: '#ff6a3a', a: lightAlpha(KIT.light.teleportOn.i) * 0.7 } : { x: p.x, y: p.y - 29, r: KIT.light.teleport.r, color: '#5a8aff', a: lightAlpha(KIT.light.teleport.i) }),
   },
   exit: {
     init: (p, s, g) => { p.exit = s.exit; p.h = 52; p.w = 34; p.icon = 'exit'; p.dest = s.dest; p.color = s.dest && BIOMES[s.dest] ? BIOMES[s.dest].palette.accent : '#ffd76a'; },
@@ -226,7 +257,8 @@ const PROP_TYPES = {
     },
     prompt: (p, g) => (p.exit.locked ? null : p.sealed ? 'Sealed' : 'Enter ' + g.destName(p.dest)),
     interact: (p, g) => g.takeExit(p),
-    light: (p) => (p.exit.locked || p.sealed ? null : { x: p.x, y: p.y - 22, r: 96, color: p.color, a: 0.85 }),
+    // tinted by the destination's colour, 140 px, 1.5
+    light: (p) => (p.exit.locked || p.sealed ? null : { x: p.x, y: p.y - 22, r: KIT.light.exit.r, color: p.color, a: lightAlpha(KIT.light.exit.i) }),
   },
   door: {
     init: (p, s, g) => {
@@ -420,7 +452,7 @@ const PROP_TYPES = {
       }
       npc(ctx, p, 'merchant');
     },
-    light: (p) => ({ x: p.x, y: p.y - 46, r: 96, color: '#ffb060', a: 0.7 }),
+    light: (p) => ({ x: p.x, y: p.y - 46, r: KIT.light.shop.r, color: '#ffb060', a: lightAlpha(KIT.light.shop.i) + 0.15 }),
     prompt: () => 'Talk',
     interact: (p, g) => { const lines = ['"Brass spends the same on either side of the grave."', '"Everything here washed up. Like you."', '"No refunds. No resurrections. Well - one of those."', '"The bell tolls, the shelves refill. Do not ask."']; g.toast(lines[p.line++ % lines.length]); },
   },
@@ -481,7 +513,7 @@ const PROP_TYPES = {
     },
     prompt: () => 'Temper your gear',
     interact: (p, g) => g.menuForge(p),
-    light: (p) => ({ x: p.x - 6, y: p.y - 10, r: 80, color: '#ff8a3a', a: 0.8 }),
+    light: (p) => ({ x: p.x - 6, y: p.y - 10, r: KIT.light.brazier.r, color: '#ff8a3a', a: lightAlpha(KIT.light.brazier.i) * 0.85 }),
   },
   fountain: {
     init: (p) => { p.w = 30; p.h = 26; p.used = false; },
@@ -499,7 +531,8 @@ const PROP_TYPES = {
       const pl = g.player; p.used = true; pl.flask = pl.flaskMax; pl.heal(Math.round(pl.maxHp * 0.5)); pl.rally = 0;
       g.fx.burst(pl.x, pl.y - 20, 18, { color: '#58d6c9', speed: 80, life: 0.7, gravity: -120, glow: true }); g.audio.play('heal'); g.toast('Your flask is full again.');
     },
-    light: (p) => (p.used ? null : { x: p.x, y: p.y - 12, r: 70, color: '#58d6c9', a: 0.7 }),
+    // full: 250 px, 2; drunk dry: 200 px, 0.5
+    light: (p) => (p.used ? { x: p.x, y: p.y - 12, r: KIT.light.fountainEmpty.r, color: '#58d6c9', a: lightAlpha(KIT.light.fountainEmpty.i) } : { x: p.x, y: p.y - 12, r: KIT.light.fountain.r, color: '#58d6c9', a: lightAlpha(KIT.light.fountain.i) * 0.85 }),
   },
   sigil: {
     init: (p, s) => { p.sigil = s.sigil; p.w = 20; p.h = 30; p.icon = 'sigil'; },

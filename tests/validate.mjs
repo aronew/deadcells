@@ -161,11 +161,43 @@ if (!only && nLevels > 0) {
         }
         for (const room of L.rooms) if (!room.secret && !(dist.get(room.id) <= 2)) err(tag, `room ${room.id} (${room.base}, ${room.role}) is ${dist.get(room.id) ?? 'unreachable'} rooms from a teleporter`);
       }
+      checkDecor(L, tag);
       const roles = {};
       for (const room of L.rooms) roles[room.role] = (roles[room.role] || 0) + 1;
       console.log(`  ${tag.padEnd(18)} ${L.rooms.length} rooms (${Object.entries(roles).map(([k, v]) => k + ' ' + v).join(', ')}), ${L.enemyCount} enemies, max repeat ${L.repeats ?? '-'}, ${L.tries ?? '-'} tries, ${Date.now() - t1}ms`);
     }
   }
 }
+// The decor pass (the kit's visuals rules): nothing on doors, ladders, water or excluded cells, nothing
+// overlapping, treasure rooms bare, torches 144 px apart, candles standing on a floor at a ladder's foot.
+function checkDecor(L, tag) {
+  const D = L.decor;
+  if (!D) { err(tag, 'no decor'); return; }
+  const K = { Collision: 1, Ladder: 4, Water: 16, Door: 1 << 13, NoDeco: 1 << 21 };
+  const at = (x, y) => (x < 0 || y < 0 || x >= L.w || y >= L.h ? K.Collision : D.flags[y * L.w + x]);
+  const room = (px, py) => L.rooms[L.roomAt[Math.floor(py / T) * L.w + Math.floor(px / T)]];
+  const ground = new Set();
+  for (const f of [...D.furniture, ...D.floorJunk]) {
+    const cy = Math.floor((f.y - 1) / T), cx = Math.floor(f.x / T), v = at(cx, cy);
+    if (v & (K.Collision | K.Ladder | K.Water | K.Door | K.NoDeco)) err(tag, `${f.key} at ${cx},${cy} sits on a blocked cell`);
+    if (!(at(cx, cy + 1) & K.Collision)) err(tag, `${f.key} at ${cx},${cy} is not on the ground`);
+    if (room(f.x, f.y - 1)?.role === 'treasure') err(tag, `junk in a treasure room at ${cx},${cy}`);
+  }
+  for (const f of D.floorJunk) { const k = Math.floor(f.x / T) + ',' + Math.floor((f.y - 1) / T); if (ground.has(k)) err(tag, `two floor pieces on ${k}`); ground.add(k); }
+  const wall = new Set();
+  for (const w of D.wallJunk) {
+    const x0 = Math.round(w.x / T - w.size / 2), y0 = Math.round(w.y / T - w.size / 2);
+    for (let j = 0; j < w.size; j++) for (let i = 0; i < w.size; i++) {
+      const k = (x0 + i) + ',' + (y0 + j), v = at(x0 + i, y0 + j);
+      if (wall.has(k)) err(tag, `wall pieces overlap at ${k}`);
+      if (v & (K.Collision | K.Ladder | K.Water | K.Door | K.NoDeco)) err(tag, `${w.kind} covers a blocked cell at ${k}`);
+      wall.add(k);
+    }
+  }
+  const torches = L.spawns.filter((s) => s.type === 'torch' && s.kit !== 'treasure');
+  for (let i = 0; i < torches.length; i++) for (let j = i + 1; j < torches.length; j++) if (Math.hypot(torches[i].x - torches[j].x, torches[i].y - torches[j].y) < 144) err(tag, 'two torches closer than 144 px');
+  for (const c of L.spawns.filter((s) => s.type === 'candle')) if (!isSolidTile(L.tiles[Math.floor(c.y / T) * L.w + Math.floor(c.x / T)])) err(tag, `candle at ${c.x},${c.y} floats`);
+}
+
 console.log(errors ? `FAILED: ${errors} errors, ${warnings} warnings` : `OK (${warnings} warnings)`);
 process.exit(errors ? 1 : 0);

@@ -9,8 +9,47 @@ import { art } from './art.js';
 
 // biomes that borrow another's painted layers when they have none of their own
 const ART_ALIAS = {};
-// how far each layer slides with the camera
-const DEPTH = { far: { z: 0.08 }, mid: { z: 0.2 }, near: { z: 0.38 } };
+// How far each layer slides with the camera: the kit's scroll factors (far 0.02-0.3, mid 0.4-0.7,
+// near 0.8-0.95). Vertical travel is compressed, as the kit's scrollY is lower than its scrollX.
+const DEPTH = { far: { z: 0.12 }, mid: { z: 0.45 }, near: { z: 0.8 } };
+
+// The kit's colour grading: a 256-entry ramp indexed by luma (0.299 R + 0.587 G + 0.114 B), its stops
+// running dark to light from luma 0.10 to 0.59, blended with the original by the layer's scale
+// (backgrounds 1; the playfield, props and characters are not graded here).
+export function makeRamp(stops) {
+  const lum = (c) => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+  const cs = stops.map((h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]);
+  // set each stop to its place on the luma line, keeping its hue
+  const n = cs.length;
+  const fixed = cs.map((c, i) => {
+    const want = 0.1 + (0.59 - 0.1) * (i / (n - 1)), have = Math.max(0.01, lum(c));
+    let k = want / have, out = c.map((v) => v * k);
+    const over = Math.max(...out);
+    if (over > 255) { const extra = (want * 255 - lum(out.map((v) => Math.min(255, v))) * 255); out = out.map((v) => Math.min(255, v) + Math.max(0, extra) * 0.6); }
+    return out.map((v) => Math.max(0, Math.min(255, v)));
+  });
+  const ramp = new Uint8ClampedArray(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = (i / 255) * (n - 1), a = Math.min(n - 2, Math.floor(t)), f = t - a;
+    for (let c = 0; c < 3; c++) ramp[i * 3 + c] = fixed[a][c] + (fixed[a + 1][c] - fixed[a][c]) * f;
+  }
+  return ramp;
+}
+export function gradeCanvas(c, ramp, scale) {
+  if (!scale) return c;
+  const x = c.getContext('2d'), img = x.getImageData(0, 0, c.width, c.height), d = img.data;
+  for (let o = 0; o < d.length; o += 4) {
+    if (!d[o + 3]) continue;
+    const i = Math.round(0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2]) * 3;
+    d[o] += (ramp[i] - d[o]) * scale; d[o + 1] += (ramp[i + 1] - d[o + 1]) * scale; d[o + 2] += (ramp[i + 2] - d[o + 2]) * scale;
+  }
+  x.putImageData(img, 0, 0);
+  return c;
+}
+// a biome's ramp from its palette, dark to light, unless it names its own
+export function biomeRamp(p, v = {}) {
+  return makeRamp(v.ramp || [mixHex(p.sky[0], '#000000', 0.4), p.layers[2], p.layers[1], p.sky[1], p.haze]);
+}
 
 // Copy a painted layer onto a canvas and find its small lamps: tight clusters of near-white pixels.
 // Big bright areas (windows, furnace mouths, the sun) are painted with their own glow and are left be.
@@ -286,6 +325,11 @@ const KITS = {
 export class Background {
   constructor(biome, vw, vh) {
     const p = biome.palette; this.pal = p; this.vw = vw; this.vh = vh;
+    this.vis = biome.visuals || {};
+    this.ramp = biomeRamp(p, this.vis);
+    // weather: lightning bursts of 3-7 flashes every 3-7 s, 0.1-0.3 s apart
+    this.storm = this.vis.weather === 'storm' ? { next: 2 + Math.random() * 3, flashes: [], last: 0 } : null;
+    this.flash = 0;
     const seed = biome.id.length * 131 + biome.tier * 17 + 7;
     this.fog = layerCanvas(512, 96, (x) => {
       for (let k = 0; k < 26; k++) {
@@ -357,7 +401,8 @@ export class Background {
         else x.fillRect(Math.round(l.x + dx - 1.5), Math.round(l.y - 2), 3, 4);
       }
     });
-    this.layers = [{ z: 0.07, zy: 0.05, c: mk(0) }, { z: 0.18, zy: 0.1, c: mk(1) }, { z: 0.36, zy: 0.18, c: mk(2) }];
+    // code-built: far 0.02-0.05, then the ridge group stepping up toward 0.9
+    this.layers = [{ z: 0.04, zy: 0.02, c: mk(0) }, { z: 0.45, zy: 0.22, c: mk(1) }, { z: 0.8, zy: 0.4, c: mk(2) }];
     this.shafts = outdoor ? null : this.makeShafts(p, seed, vh);
   }
 
@@ -377,7 +422,7 @@ export class Background {
   draw(ctx, camX, camY, t, levelH, levelW = 4000) {
     const vw = this.vw, vh = this.vh;
     const depth = Math.max(1, levelH - vh), fy = Math.min(1, Math.max(0, camY / depth));
-    if (this.art) { this.drawArt(ctx, camX, camY, t, fy); this.drawFog(ctx, camX, t); return; }
+    if (this.art) { this.drawArt(ctx, camX, camY, t, fy); this.drawFog(ctx, camX, t); this.drawStorm(ctx, t); return; }
     ctx.drawImage(this.sky, 0, -Math.round((this.sky.height - vh) * fy));
     if (this.stars) { const ox = -((camX * 0.02) % LW); ctx.drawImage(this.stars, ox, 0); ctx.drawImage(this.stars, ox + LW, 0); }
     if (this.orb) ctx.drawImage(this.orb, Math.round(vw * (this.stars ? 0.64 : 0.24) - camX * 0.012), Math.round((this.stars ? 6 : 96) - fy * 50));
@@ -395,6 +440,28 @@ export class Background {
       }
     }
     this.drawFog(ctx, camX, t);
+    this.drawStorm(ctx, t);
+  }
+
+  // A flash washes over the backdrop only, so the rock and the actors stand out black against it.
+  drawStorm(ctx, t) {
+    const S = this.storm;
+    if (!S) return;
+    const dt = Math.min(0.1, Math.max(0, t - S.last)); S.last = t;
+    S.next -= dt;
+    if (S.next <= 0) {
+      let at = 0;
+      for (let i = 0, n = 3 + Math.floor(Math.random() * 5); i < n; i++) { S.flashes.push({ at, power: 0.5 + Math.random() * 0.5, fade: 0.2 + Math.random() * 0.2 }); at += 0.1 + Math.random() * 0.2; }
+      S.next = at + 3 + Math.random() * 4;
+    }
+    let a = 0;
+    for (const f of S.flashes) { f.at -= dt; if (f.at <= 0) a = Math.max(a, f.power * Math.max(0, 1 + f.at / f.fade)); }
+    S.flashes = S.flashes.filter((f) => f.at > -f.fade);
+    this.flash = a;
+    if (a <= 0.01) return;
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.45;
+    ctx.fillStyle = mixHex(this.pal.sky[2], '#ffffff', 0.6); ctx.fillRect(0, 0, this.vw, this.vh);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
   }
 
   drawFog(ctx, camX, t) {
@@ -423,6 +490,8 @@ export class Background {
     for (const k of ['far', 'mid', 'near']) {
       const img = pick(k); if (!img) continue;
       const { c, lamps } = paintedLayer(img, k), w = c.width;
+      // the kit grades backgrounds at 1; these are fully painted, so the ramp is blended at 0.35 by default
+      gradeCanvas(c, this.ramp, this.vis.grade ?? 0.35);
       // the layer and its mirror image side by side repeat without a seam; the lamps go with them
       this.art.layers.push({ c: mirrored(c), z: DEPTH[k].z, lamps: [...lamps, ...lamps.map((l) => ({ ...l, x: 2 * w - l.x }))] });
     }

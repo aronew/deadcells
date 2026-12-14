@@ -9,6 +9,8 @@ import { drawFigure } from './rig.js';
 import { drawHero } from './hero.js';
 import { drawProjectile, drawZone, drawTrap, drawPickup } from '../game/entities.js';
 import { Ambience } from '../game/fx.js';
+import { Critters } from './critters.js';
+import { KIT, lightAlpha, flicker } from '../world/decor.js';
 
 export const VIEW_W = 640;
 export const VIEW_H = 360;
@@ -25,6 +27,23 @@ function lightSprite(color) {
     x.fillStyle = g; x.fillRect(0, 0, 128, 128);
     lightSprites.set(color, c);
   }
+  return c;
+}
+
+// A long strip of soft smoke, made once; tinted pale so the backdrop's colour shows through it.
+function makeSmoke(tint) {
+  const c = makeCanvas(256, 22), x = c.getContext('2d');
+  for (let k = 0; k < 40; k++) {
+    const cx = (k * 97) % 256, cy = 13 + ((k * 37) % 7), r = 8 + ((k * 53) % 9);
+    for (const dx of [-256, 0, 256]) {
+      const g = x.createRadialGradient(cx + dx, cy, 1, cx + dx, cy, r);
+      g.addColorStop(0, 'rgba(230,236,255,0.35)'); g.addColorStop(1, 'rgba(230,236,255,0)');
+      x.fillStyle = g; x.fillRect(cx + dx - r, cy - r, r * 2, r * 2);
+    }
+  }
+  const m = x.createLinearGradient(0, 0, 0, 22); m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(0.6, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0.6)');
+  x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, 256, 22);
+  x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.7; x.fillStyle = tint; x.fillRect(0, 0, 256, 22);
   return c;
 }
 
@@ -47,6 +66,14 @@ export class Renderer {
     this.terrain = new Terrain(g.level, pal);
     this.bg = new Background(g.level.biomeDef, RW, RH);
     this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc');
+    // the decor pass's lights (room lights, cliff-edge highlights, overhangs, water), filed by 256-px cell
+    const D = g.level.decor;
+    this.decLights = new Map();
+    if (D) for (const l of D.lights) { const k = ((l.x / 256) | 0) + ',' + ((l.y / 256) | 0); if (!this.decLights.has(k)) this.decLights.set(k, []); this.decLights.get(k).push(l); }
+    this.smoke = D ? D.smoke : [];
+    this.water = D ? D.water : [];
+    this.smokeTex = makeSmoke(mixHex(pal.haze, '#ffffff', 0.35));
+    this.critters = new Critters(D);
     this.snap(g);
   }
   target(g) {
@@ -68,6 +95,7 @@ export class Renderer {
     c.x = lerp(c.x, tx, damp(9, dt));
     c.y = lerp(c.y, ty, damp(p.onGround ? 7 : 10, dt));
     if (this.motes) this.motes.update(dt, c, VIEW_W, VIEW_H);
+    if (this.critters) this.critters.update(dt, p, c, VIEW_W, VIEW_H);
   }
   toScreen(x, y) { return [x - this.ox - this.fracX, y - this.oy - this.fracY]; }
 
@@ -109,6 +137,15 @@ export class Renderer {
       const li = pr.light(g); if (li) this.light(li.x, li.y, li.r, li.color, li.a);
     }
     for (const z of g.zones) if (z.type === 'fire') this.light(z.x, z.y - 6, z.w * 1.3, '#ff9a4a', 0.7);
+    // the decor lights; a quarter of them flicker by the kit's formula, phases one radian apart
+    for (let gy = Math.floor((oy - 160) / 256); gy <= Math.floor((oy + RH + 160) / 256); gy++) for (let gx = Math.floor((ox - 160) / 256); gx <= Math.floor((ox + RW + 160) / 256); gx++) {
+      const ls = this.decLights.get(gx + ',' + gy); if (!ls) continue;
+      for (const l of ls) {
+        if (l.x < x0 - l.r || l.x > x1 + l.r || l.y < y0 - l.r || l.y > y1 + l.r) continue;
+        if (l.elite && !g.enemies.some((e) => e.elite && !e.dead && e.room === l.room)) continue;
+        this.light(l.x, l.y, l.r, l.color, l.flicker ? l.a * (1 + ((Math.cos(time * 3 + l.phase) + 1) * 0.05 + Math.random() * 0.06)) : l.a);
+      }
+    }
     this.glow(ctx, ox, oy, 0.78);
 
     ctx.save(); ctx.translate(-ox, -oy);
@@ -118,17 +155,21 @@ export class Renderer {
     }
     for (const z of g.zones) drawZone(ctx, z, time);
     for (const tr of g.traps) drawTrap(ctx, tr, time);
-    for (const c of g.pickups) { if (!vis(c) || L.hiddenAtPx(c.x, c.y - 4)) continue; drawPickup(ctx, c, time); if (c.type === 'res') this.light(c.x, c.y, 22, '#58d6c9', 0.6); else if (c.type === 'gem') this.light(c.x, c.y - 8, 40, '#ffd76a', 0.6); }
+    // pickups glow: currency 100 px, gold 11 cells
+    for (const c of g.pickups) { if (!vis(c) || L.hiddenAtPx(c.x, c.y - 4)) continue; drawPickup(ctx, c, time); if (c.type === 'res') this.light(c.x, c.y, KIT.light.currency.r, '#58d6c9', 0.45); else if (c.type === 'gem') this.light(c.x, c.y - 8, 11 * T, '#ffd76a', 0.5); }
     const jolt = fx.hitstop > 0 ? ((this.frame = (this.frame || 0) + 1) & 2 ? 1 : -1) : 0;
     for (const e of g.enemies) {
       if (!vis(e)) continue;
       if (jolt && time - e.lastHit < 0.05) { ctx.translate(jolt, 0); e.draw(ctx, g); ctx.translate(-jolt, 0); }
       else e.draw(ctx, g);
-      if (e.elite && !e.dead) this.light(e.x, e.y - e.h / 2, 80, e.guardian ? '#58d6c9' : '#ff5a8a', 0.55);
+      // the kit: elites carry a red light, 240 px, 1.8
+      if (e.elite && !e.dead) this.light(e.x, e.y - e.h / 2, KIT.light.elite.r, e.guardian ? '#58d6c9' : '#ff3a2a', lightAlpha(KIT.light.elite.i) * 0.6);
       else if (e.def.boss && !e.dead) this.light(e.x, e.y - e.h / 2, 150, e.type === 'founder' ? '#ff8a3a' : '#9ec0ff', e.enraged ? 0.9 : 0.6);
       else if ((e.type === 'thrall' || e.type === 'tallow') && !e.dead) this.light(e.x, e.y - e.h * 0.8, 54, '#ffb060', 0.6);
     }
     if (!g.hidePlayer) {
+      // the hero's own light: 250 px, intensity 1
+      if (!p.dead) this.light(p.x, p.y - 20, KIT.light.hero.r, mixHex(g.palette.torch, '#ffffff', 0.5), 0.35);
       const f = p.figure();
       if (!drawHero(ctx, p, f)) drawFigure(ctx, f);
       if (p.critNext > 0 || p.riposte > 0) { ctx.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ctx.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ctx.globalAlpha = 1; }
@@ -182,6 +223,12 @@ export class Renderer {
 
     // ---- glow of moving things: sparks, shots, blows, elites
     this.glow(ctx, ox, oy, 0.6);
+
+    // ---- ground smoke along the floors, and the critters, just behind the rock
+    this.drawSmoke(ctx, ox, oy, time);
+    ctx.save(); ctx.translate(-ox, -oy);
+    if (this.critters) this.critters.draw(ctx, time, x0, y0, x1, y1);
+    ctx.restore();
 
     // ---- the rock in front of it all: pure black, unlit
     this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
@@ -238,17 +285,43 @@ export class Renderer {
     A.length = 0;
   }
 
+  // The kit's water: the body, then four drifting surface layers at 0.6 alpha, scrolling -0.15 px a tick
+  // with a 4-px wobble; each surface cell carries its own light (decor pass).
   drawLiquid(ctx, L, color, ox, oy, time) {
     const cx0 = Math.floor(ox / T), cx1 = Math.floor((ox + RW) / T), cy0 = Math.floor(oy / T), cy1 = Math.floor((oy + RH) / T);
+    const lite = mixHex(color, '#ffffff', 0.5), tick = time * 60;
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       if (!(L.flag(cx, cy) & F_LIQUID)) continue;
       const x = cx * T - ox, y = cy * T - oy, top = !(L.flag(cx, cy - 1) & F_LIQUID);
-      ctx.globalAlpha = 0.5; ctx.fillStyle = color;
-      if (top) {
-        for (let k = 0; k < T; k += 4) { const h = 5 + Math.round(Math.sin(time * 2.2 + (cx * T + k) * 0.11) * 1.5); ctx.fillRect(x + k, y + h, 4, T - h); }
-        ctx.globalAlpha = 0.85; ctx.fillStyle = mixHex(color, '#ffffff', 0.5);
-        for (let k = 0; k < T; k += 4) { const h = 5 + Math.round(Math.sin(time * 2.2 + (cx * T + k) * 0.11) * 1.5); ctx.fillRect(x + k, y + h, 4, 1); }
-      } else ctx.fillRect(x, y, T, T);
+      ctx.globalAlpha = 0.45; ctx.fillStyle = color;
+      if (!top) { ctx.fillRect(x, y, T, T); continue; }
+      ctx.fillRect(x, y + 6, T, T - 6);
+      for (let k = 0; k < 4; k++) {
+        const scroll = -0.15 * tick * (1 + k * 0.35), wob = Math.sin(time * (0.9 + k * 0.4) + k * 1.7) * 4;
+        ctx.globalAlpha = 0.6 / (1 + k * 0.6); ctx.fillStyle = k === 0 ? lite : color;
+        for (let i = 0; i < T; i += 2) {
+          const wx = cx * T + i + scroll + wob, h = 4 + k * 1.5 + Math.sin(wx * (0.09 + k * 0.03) + k) * 1.6;
+          ctx.fillRect(x + i, Math.round(y + h), 2, k === 0 ? 1 : 2);
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // One stretched, tinted cloud strip along each floor run of four cells or more.
+  drawSmoke(ctx, ox, oy, time) {
+    const tex = this.smokeTex, tw = tex.width;
+    ctx.globalAlpha = 0.16;
+    for (const s of this.smoke) {
+      const x = s.x * T - ox, y = (s.y + 1) * T - oy, w = s.w * T;
+      if (x > RW || x + w < 0 || y < -20 || y - 24 > RH) continue;
+      const off = ((time * 7 + s.ph * 40) % tw + tw) % tw;
+      for (let k = 0; k < w; k += tw) {
+        const ww = Math.min(tw, w - k);
+        const a = Math.min(ww, tw - off);
+        ctx.drawImage(tex, off, 0, a, tex.height, x + k, y - tex.height + 4, a, tex.height);
+        if (a < ww) ctx.drawImage(tex, 0, 0, ww - a, tex.height, x + k + a, y - tex.height + 4, ww - a, tex.height);
+      }
     }
     ctx.globalAlpha = 1;
   }
