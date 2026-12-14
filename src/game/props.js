@@ -1,6 +1,5 @@
 // Fixtures of the level: things you open, read, buy, break, walk through or just admire.
 import { clamp, rnd, TAU, lerp, rgba, mixHex } from '../core/util.js';
-import { makeCanvas } from '../render/terrain.js';
 import { T } from '../world/tiles.js';
 import { BIOMES } from '../world/biomes.js';
 import { RARITY } from './items.js';
@@ -57,29 +56,18 @@ function chainLinks(ctx, x, y0, y1) {
 }
 
 // The door darkened as it turns away from the light, made once.
-let darkDoor = null;
-function doorShade() {
-  const im = art('prop/door');
-  if (!im) return null;
-  if (!darkDoor) {
-    darkDoor = makeCanvas(im.width, im.height);
-    const x = darkDoor.getContext('2d');
-    x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = 'rgba(6,8,14,0.55)'; x.fillRect(0, 0, im.width, im.height);
-  }
-  return darkDoor;
-}
-
-// Break the door's own picture into jagged pieces that fly the way it was hit.
+// Break the door into jagged pieces of its own face that fly the way it was hit. They start packed
+// into the narrow shape it had on edge and open out as they turn toward us in the air.
 function shatterDoor(p, dir) {
-  const im = art('prop/door');
+  const im = art('prop/door_face'), edge = art('prop/door_edge');
   if (!im) return [];
-  const w = im.width, h = im.height, left = p.x - w / 2, top = p.y + 1 - h;
-  const cols = 2, rows = 6, pts = [];
+  const w = im.width, h = im.height, top = p.y + 1 - h, sx0 = edge ? edge.width / w : 0.2;
+  const cols = 3, rows = 6, pts = [];
   for (let r = 0; r <= rows; r++) {
     pts.push([]);
     for (let c = 0; c <= cols; c++) {
       const edgeX = c === 0 || c === cols, edgeY = r === 0 || r === rows;
-      pts[r].push([c / cols * w + (edgeX ? 0 : rnd(-5, 5)), r / rows * h + (edgeY ? 0 : rnd(-6, 6))]);
+      pts[r].push([c / cols * w + (edgeX ? 0 : rnd(-4, 4)), r / rows * h + (edgeY ? 0 : rnd(-6, 6))]);
     }
   }
   const out = [];
@@ -89,7 +77,7 @@ function shatterDoor(p, dir) {
       const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
       const lift = 1 - cy / h;                       // the top flies further than the foot
       out.push({
-        poly: tri.map(([x, y]) => [x - cx, y - cy]), cx, cy, x: left + cx, y: top + cy,
+        poly: tri.map(([x, y]) => [x - cx, y - cy]), cx, cy, x: p.x + (cx - w / 2) * sx0, y: top + cy, sx: sx0, sx0, age: 0,
         vx: dir * rnd(90, 300) * (0.6 + lift * 0.6) + rnd(-30, 30), vy: -rnd(60, 240) * (0.5 + lift), rot: 0, vr: rnd(-14, 14), life: rnd(1.3, 1.9), rest: false,
       });
     }
@@ -268,7 +256,7 @@ const PROP_TYPES = {
       if (p.blocker.open && p.swing < 1) p.swing = Math.min(1, p.swing + dt * 4);
       if (!p.shards) return;
       for (const s of p.shards) {
-        s.life -= dt;
+        s.life -= dt; s.age += dt; s.sx = lerp(s.sx0, 1, Math.min(1, s.age / 0.2));
         if (s.rest) continue;
         s.vy += 900 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.rot += s.vr * dt;
         if (s.y > p.y - 3) {
@@ -281,32 +269,22 @@ const PROP_TYPES = {
       if (!p.shards.length) p.shards = null;
     },
     draw: (p, ctx, g) => {
-      const x = Math.round(p.x), y = Math.round(p.y), h = T * 4, im = art('prop/door');
+      const x = Math.round(p.x), y = Math.round(p.y), h = T * 4, flip = p.dir < 0;
       if (p.hard && p.blocker.open) {            // smashed: only the flying pieces are left, then nothing
+        const im = art('prop/door_face');
         if (!im || !p.shards) return;
         for (const s of p.shards) {
           ctx.save();
           ctx.globalAlpha = clamp(s.life / 0.5, 0, 1);
-          ctx.translate(Math.round(s.x), Math.round(s.y)); ctx.rotate(s.rot);
+          ctx.translate(Math.round(s.x), Math.round(s.y)); ctx.scale(s.sx, 1); ctx.rotate(s.rot);
           ctx.beginPath(); ctx.moveTo(s.poly[0][0], s.poly[0][1]); ctx.lineTo(s.poly[1][0], s.poly[1][1]); ctx.lineTo(s.poly[2][0], s.poly[2][1]); ctx.closePath(); ctx.clip();
           ctx.drawImage(im, -s.cx, -s.cy);
           ctx.restore();
         }
         return;
       }
-      if (im) {
-        // closed it stands three-quarters on in the doorway; pushed, it turns flat against the wall
-        // beyond, darkening as it turns from the light
-        if (p.swing === 0) { ctx.drawImage(im, x - (im.width >> 1), y + 1 - im.height); return; }
-        const e = 1 - (1 - p.swing) * (1 - p.swing), wv = Math.round(im.width * lerp(1, 1.45, e));
-        const hinge = x - p.dir * (im.width >> 1), left = p.dir > 0 ? hinge : hinge - wv;
-        ctx.save();
-        if (p.dir < 0) { ctx.translate(left + wv, 0); ctx.scale(-1, 1); ctx.translate(-left, 0); }
-        ctx.globalAlpha = 1 - e; ctx.drawImage(im, left, y + 1 - im.height, wv, im.height);
-        ctx.globalAlpha = e; ctx.drawImage(doorShade(), left, y + 1 - im.height, wv, im.height);
-        ctx.restore();
-        return;
-      }
+      // closed it is seen on edge; it turns toward us as it swings open on its hinge at x
+      if (p.swing === 0 ? sprite(ctx, 'prop/door_edge', x, y) : sprite(ctx, p.swing < 0.45 ? 'prop/door_turn' : 'prop/door_face', x - (flip ? -1 : 1) * 3, y, 1, 0, 1, flip)) return;
       const wv = Math.round(lerp(8, 30, p.swing)), ox = p.swing > 0 ? (p.dir > 0 ? 0 : -wv) : -4;
       ctx.fillStyle = '#07090d'; ctx.fillRect(x + ox - 1, y - h, wv + 2, h);
       ctx.fillStyle = p.swing > 0 ? '#4a3626' : '#6a4a30'; ctx.fillRect(x + ox, y - h + 1, wv, h - 1);

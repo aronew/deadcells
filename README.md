@@ -124,9 +124,9 @@ generated for the game with Higgsfield and processed for it by `tools/process_ar
   slab, iron grate), a ladder, things that stand on floors and things that hang from ceilings. They are cut to pure
   black. The terrain bake draws a run of one-way tiles as one ledge, a ladder whole from its top, and scatters the
   rest by hash; pieces behind the play space are tinted toward the biome's deepest colour.
-- **Props**: the wooden door (it swings open from its hinge, or bursts into shards when struck hard), the ring gate
-  (a turning tunnel of light once woken), the merchant's stall, hanging lanterns and wall sconces; boss doors drop a
-  portcullis.
+- **Props**: the wooden door (seen on edge while shut, it turns toward you as it swings open, or bursts into
+  shards of itself when struck hard), the ring gate (a turning tunnel of light once woken), the merchant's stall,
+  hanging lanterns and wall sconces; boss doors drop a portcullis.
 - **Sprites**: sheets are sliced into single images by finding each object's outline, then scaled to the size the
   game uses (`icon/` for the HUD and menus, `prop/` and `pick/` at world size).
 - **Interface**: frames are kept at twice their on-screen size so they stay sharp on the full-resolution HUD canvas.

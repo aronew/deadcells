@@ -67,9 +67,9 @@ SHEETS = {
                            'bloodletter', 'kindling', 'counterweight', 'glassbell', 'scavenger', 'momentum', 'ironhide',
                            'rite_extra1', 'rite_extra2']),
     'sheet_extra': (4, 1, ['sigil_breaker', 'exit', 'crate', 'urn_b']),
-    'sheet_doors': (5, 1, [None, None, None, None, 'portcullis']),
+    'sheet_doors': (5, 1, ['door_edge', 'door_turn', 'door_face', None, 'portcullis']),
     # one object each (tools/props/kit.mjs)
-    'door': (1, 1, ['door']), 'gate': (1, 1, ['gate']), 'shop': (1, 1, ['shop']),
+    'gate': (1, 1, ['gate']), 'shop': (1, 1, ['shop']),
     'lamps': (2, 1, ['lantern', 'sconce']),
     # the black silhouette kit: platform decks, ladder, things standing on floors and hanging from ceilings
     'ink_ledges': (1, 4, [None, 'ledge_beam', 'ledge_stone', 'ledge_grate']),
@@ -99,8 +99,8 @@ PLACE = {
     'urn': [('prop', 15)], 'altar': [('prop', 36)], 'forge': [('prop', 42)], 'fountain': [('prop', 36)],
     'pedestal': [('prop', 18)], 'signpost': [('prop', 22)],
     'exit': [('prop', 44)], 'crate': [('prop', 16)], 'urn_b': [('prop', 15)],
-    'portcullis': [('tall', 96)],
-    'door': [('tall', 100)], 'gate': [('tall', 66)], 'shop': [('prop', 116)], 'lantern': [('tall', 24)],
+    **{n: [('tall', 96)] for n in ['door_edge', 'door_turn', 'door_face', 'portcullis']},
+    'gate': [('tall', 66)], 'shop': [('prop', 116)], 'lantern': [('tall', 24)],
     'sconce': [('tall', 28)],
     # ('ink', f): flat black, f times the size it was painted at; ('inkw', w): flat black, w pixels wide
     **{n: [('ink', 0.12)] for n in SHEETS['ink_ledges'][2] if n},

@@ -21,8 +21,6 @@ const INK = [
 ].join(' ');
 
 export const KIT = [
-  { id: 'door', size: '1024x1536', bg: 'transparent', text: `${STYLE}
-A single heavy old door standing upright, turned three-quarters toward the viewer so both its thick edge and its face show; tall and narrow, about one wide to four and a half tall. Thick dark oak planks running top to bottom, bound by three black iron straps with big rivets, a heavy iron ring pull, a small barred peephole near the top, iron-capped corners. Worn and scratched, chipped plank ends at the bottom. Warm amber rim light down the left edge, cool blue-grey fill on the face. Only the door: no door frame, no hinges sticking out, no wall.` },
   { id: 'gate', size: '1024x1536', bg: 'transparent', text: `${STYLE}
 A standing travel gate: a tall upright ring of carved dark stone, a little taller than a man, standing on a low stepped stone plinth. The ring is thick and heavy, built from wedge-shaped carved blocks like an arch that closes into a full circle, with a keystone at the top carrying a small carved eye symbol; thin carved grooves along the ring glow pale teal, a few blocks are cracked and chipped, a little moss at the base. The middle of the ring is completely empty and transparent: nothing inside the ring at all.` },
   { id: 'shop', size: '1536x1024', bg: 'transparent', text: `${STYLE}
