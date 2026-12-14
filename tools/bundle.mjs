@@ -1,6 +1,6 @@
 // Builds dist/tollbound.html: the whole game in one self-contained file (no network, no build
 // dependencies). Each module becomes a function scope; imports become lookups on its exports.
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,6 +14,7 @@ async function load(file) {
   const m = { id: 'm' + mods.size, deps: [] };
   mods.set(file, m);
   let src = await readFile(file, 'utf8');
+  if (file === resolve(root, 'src/gen/art.js')) src = await inlineArt(src);
   const imports = [];
   src = src.replace(/^import\s*\{([^}]*)\}\s*from\s*'([^']+)';?[ \t]*$/gm, (all, names, spec) => {
     const dep = resolve(dirname(file), spec);
@@ -28,6 +29,17 @@ async function load(file) {
   const head = imports.map((im) => `const { ${im.names} } = ${mods.get(im.dep).id};`).join('\n');
   m.code = `// ---- ${relative(root, file)}\nconst ${m.id} = (() => {\n${head}\n${src.trim()}\nreturn { ${names.join(', ')} };\n})();\n`;
   order.push(m);
+}
+
+// The generated art goes into the page as data URIs, so the file still needs no network.
+async function inlineArt(src) {
+  const keys = [...src.matchAll(/^  '([^']+)',$/gm)].map((m) => m[1]);
+  const parts = [];
+  for (const k of keys) {
+    const b64 = (await readFile(resolve(root, 'assets/art', k + '.webp'))).toString('base64');
+    parts.push(`  '${k}': 'data:image/webp;base64,${b64}',`);
+  }
+  return src.replace('export const ART_INLINE = null;', `export const ART_INLINE = {\n${parts.join('\n')}\n};`);
 }
 
 await load(entry);

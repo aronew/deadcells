@@ -4,6 +4,7 @@ import { T, isSolidTile, isOneWayTile } from '../world/tiles.js';
 import { hitEnemy, blast, hurtPlayer, applyStatus } from './combat.js';
 import { levelMult } from './items.js';
 import { lineOfSight } from './physics.js';
+import { art, sprite } from '../render/art.js';
 
 export function floorBelow(L, x, y, max = 260) {
   for (let d = 0; d < max; d += 4) {
@@ -360,8 +361,19 @@ export function updatePickups(g, dt) {
   }
 }
 
+const FOODS = ['apple', 'drumstick', 'bread'];
 export function drawPickup(ctx, c, time) {
   const x = Math.round(c.x), y = Math.round(c.y);
+  if (art('pick/brass')) {
+    if (c.type === 'brass') {            // a coin turning over
+      const im = art('pick/brass'), w = Math.max(1, Math.round(im.width * (Math.abs(Math.cos(time * 9 + c.ph)) * 0.8 + 0.2)));
+      ctx.drawImage(im, x - (w >> 1), y - 5, w, im.height); return;
+    }
+    if (c.type === 'res') { if (c.t < 0) return; sprite(ctx, 'pick/res', x, y + Math.sin(time * 10 + c.ph) * 0.8, 1, 0.5, 0.5); return; }
+    if (c.type === 'gem') { sprite(ctx, 'pick/gem', x, y - 1 + Math.sin(time * 3 + c.x) * 1.5); return; }
+    if (c.type === 'pile') { sprite(ctx, 'pick/pile', x, y + 1); return; }
+    if (c.type === 'food') { if (c.v === undefined) c.v = (Math.random() * 3) | 0; sprite(ctx, 'pick/' + FOODS[c.v], x, y + Math.sin(time * 2.4 + c.x) * 1); return; }
+  }
   if (c.type === 'brass') {
     const w = Math.abs(Math.cos(time * 9 + c.ph)) * 2.4 + 0.6;
     ctx.fillStyle = '#07090d'; ctx.beginPath(); ctx.ellipse(x, y, w + 1, 3.4, 0, 0, TAU); ctx.fill();

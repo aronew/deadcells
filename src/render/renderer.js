@@ -98,7 +98,7 @@ export class Renderer {
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-    this.bg.draw(ctx, ox, oy, time, L.pxH);
+    this.bg.draw(ctx, ox, oy, time, L.pxH, L.pxW);
     this.terrain.draw(ctx, 'back', ox, oy, RW, RH);
 
     // lamps and other standing lights warm the space behind everything; the terrain in front of

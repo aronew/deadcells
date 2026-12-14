@@ -3,6 +3,7 @@ import { Input } from './core/input.js';
 import { Sound } from './core/audio.js';
 import { Renderer, VIEW_W, VIEW_H } from './render/renderer.js';
 import { loadTileAtlas } from './render/terrain.js';
+import { loadArt } from './render/art.js';
 import { Hud } from './ui/hud.js';
 import { Game } from './game/game.js';
 import { TICK } from './game/tuning.js';
@@ -64,7 +65,7 @@ function buildTouch(root, input, tapConfirms) {
 async function boot() {
   const stage = document.getElementById('stage'), view = document.getElementById('view'), over = document.getElementById('hud');
   const vctx = view.getContext('2d');
-  await loadTileAtlas();
+  await Promise.all([loadTileAtlas(), loadArt()]);
   const input = new Input(window);
   input.bindMouse(stage);
   const audio = new Sound();

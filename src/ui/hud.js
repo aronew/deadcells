@@ -8,6 +8,7 @@ import { itemLines, itemTitle, GAME_TITLE } from '../game/game.js';
 import { promptFor } from '../core/input.js';
 import { VIEW_W, VIEW_H } from '../render/renderer.js';
 import { makeCanvas } from '../render/terrain.js';
+import { art, itemArtKey } from '../render/art.js';
 
 const UI_FONT = '"Trebuchet MS", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
 const TITLE_FONT = 'Georgia, "Palatino Linotype", "Times New Roman", serif';
@@ -43,7 +44,62 @@ export class Hud {
     return lines;
   }
   width(str, size, kind = 'ui') { this.font(size, kind); return this.ctx.measureText(str).width / this.s; }
-  icon(item, x, y, scale = 1) { const c = this.ctx, S = this.s; c.save(); c.scale(S, S); drawItemIcon(c, item, x, y, scale); c.restore(); }
+  icon(item, x, y, scale = 1) {
+    const im = art('icon/' + itemArtKey(item));
+    if (im) { const box = 19 * scale, k = box / Math.max(im.width, im.height); this.img(im, x - im.width * k / 2, y - im.height * k / 2, im.width * k, im.height * k); return; }
+    const c = this.ctx, S = this.s; c.save(); c.scale(S, S); drawItemIcon(c, item, x, y, scale); c.restore();
+  }
+  // a painted image (or art key) in view units, smoothed: the HUD canvas is full resolution
+  img(im, x, y, w, h, alpha = 1) {
+    if (typeof im === 'string') im = art(im);
+    if (!im) return false;
+    const c = this.ctx, S = this.s;
+    c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;
+    const x0 = Math.round(x * S), y0 = Math.round(y * S);
+    c.drawImage(im, x0, y0, Math.round((x + w) * S) - x0, Math.round((y + h) * S) - y0);
+    c.globalAlpha = 1;
+    return true;
+  }
+  // part of an image: source rectangle (sx, sy, sw, sh) into a view rectangle, snapped to device pixels
+  part(im, sx, sy, sw, sh, x, y, w, h) {
+    if (sw <= 0 || sh <= 0 || w <= 0 || h <= 0) return;
+    const S = this.s, x0 = Math.round(x * S), y0 = Math.round(y * S);
+    this.ctx.drawImage(im, sx, sy, sw, sh, x0, y0, Math.round((x + w) * S) - x0, Math.round((y + h) * S) - y0);
+  }
+  // A frame stretched sideways: cuts are source x positions; pieces alternate fixed, stretched,
+  // fixed... Fixed pieces and the height scale by k (view units per source pixel).
+  hslice(key, x, y, w, k, cuts, alpha = 1) {
+    const im = art(key); if (!im) return false;
+    const xs = [0, ...cuts, im.width], fixed = xs.slice(1).reduce((a, b, i) => a + (i % 2 ? 0 : (b - xs[i]) * k), 0);
+    const stretchSrc = xs.slice(1).reduce((a, b, i) => a + (i % 2 ? b - xs[i] : 0), 0), q = Math.max(0, w - fixed) / Math.max(1, stretchSrc);
+    const c = this.ctx; c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;
+    let dx = x;
+    for (let i = 0; i + 1 < xs.length; i++) { const sw = xs[i + 1] - xs[i], dw = sw * (i % 2 ? q : k); this.part(im, xs[i], 0, sw, im.height, dx, y, dw, im.height * k); dx += dw; }
+    c.globalAlpha = 1;
+    return true;
+  }
+  // the same, stretched up and down
+  vslice(key, x, y, w, h, k, cuts) {
+    const im = art(key); if (!im) return false;
+    const ys = [0, ...cuts, im.height], fixed = ys.slice(1).reduce((a, b, i) => a + (i % 2 ? 0 : (b - ys[i]) * k), 0);
+    const stretchSrc = ys.slice(1).reduce((a, b, i) => a + (i % 2 ? b - ys[i] : 0), 0), q = Math.max(0, h - fixed) / Math.max(1, stretchSrc);
+    this.ctx.imageSmoothingEnabled = true;
+    let dy = y;
+    for (let i = 0; i + 1 < ys.length; i++) { const sh = ys[i + 1] - ys[i], dh = sh * (i % 2 ? q : k); this.part(im, 0, ys[i], im.width, sh, x, dy, w, dh); dy += dh; }
+    return true;
+  }
+  // the ornate panel, nine-sliced: corners of cs view units
+  ornate(x, y, w, h, cs = 22, alpha = 1) {
+    const im = art('ui/panel'); if (!im) return false;
+    const C = 132, W = im.width, H = im.height, c = this.ctx, m = cs * 0.24;   // the art has a soft margin
+    x -= m; y -= m; w += m * 2; h += m * 2;
+    c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.globalAlpha = alpha;
+    const sx = [0, C, W - C, W], sy = [0, C, H - C, H], dx = [x, x + cs, x + w - cs, x + w], dy = [y, y + cs, y + h - cs, y + h];
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) this.part(im, sx[i], sy[j], sx[i + 1] - sx[i], sy[j + 1] - sy[j], dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j]);
+    c.globalAlpha = 1;
+    return true;
+  }
+  framedPanel(x, y, w, h, border, fill, cs) { if (!this.ornate(x, y, w, h, cs || clamp(Math.min(w, h) * 0.2, 10, 24))) this.panel(x, y, w, h, border, fill); }
   key(label, x, y, size = 6) {
     const w = Math.max(11, this.width(label, size) + 6);
     this.rect(x - w / 2, y - size - 2, w, size + 5, '#0b0f16', 0.92); this.rect(x - w / 2, y + 2, w, 1, '#3a4a60');
@@ -85,45 +141,57 @@ export class Hud {
   }
 
   vitals(g, dt) {
-    const p = g.player, x = 10, y = 10, w = clamp(96 + p.maxHp * 0.42, 120, 250), h = 9;
+    const framed = !!art('ui/hpbar');
+    const p = g.player, x = framed ? 42 : 10, y = framed ? 20 : 10, w = clamp(96 + p.maxHp * 0.42, 120, 250), h = 9;
     const frac = clamp(p.hp / p.maxHp, 0, 1);
     this.hpLag = Math.max(frac, lerp(this.hpLag, frac, 1 - Math.exp(-dt * 3)));
-    this.rect(x - 2, y - 2, w + 4, h + 4, '#05070b', 0.9);
+    if (!framed) this.rect(x - 2, y - 2, w + 4, h + 4, '#05070b', 0.9);
     this.rect(x, y, w, h, '#1a1216');
     this.rect(x, y, w * clamp(this.hpLag, 0, 1), h, '#7a2a22');
     if (p.rally > 0) this.rect(x + w * frac, y, w * clamp(p.rally / p.maxHp, 0, 1 - frac), h, '#e8c8a0', 0.55 + Math.sin(g.realTime * 10) * 0.15);
     this.rect(x, y, w * frac, h, p.curse > 0 ? '#c83a6a' : '#d8483a');
     this.rect(x, y, w * frac, 2, '#ff8a7a', 0.7);
     if (p.barrier > 0) this.rect(x, y + h - 2, w * clamp(p.barrier / p.maxHp, 0, 1), 2, '#c8d2e0');
+    // the frame's slot runs from source x 63 to 565 and y 33 to 52 (at half scale: 9.5 units tall)
+    if (framed) this.hslice('ui/hpbar', x - 31.5, y - 16.75, w + 31.5 + 17.5, 0.5, [76, 300, 336, 552]);
     this.text(`${Math.max(0, Math.ceil(p.hp))} / ${p.maxHp}`, x + w / 2, y + 7.6, 6.5, '#ffffff', 'center');
     // flasks
+    const flaskArt = art('icon/flask'), fx = x + w + (framed ? 24 : 9);
     for (let i = 0; i < p.flaskMax; i++) {
-      const fx0 = x + w + 9 + i * 13, full = i < p.flask;
+      const fx0 = fx + i * 13, full = i < p.flask;
+      if (flaskArt) { this.img(flaskArt, fx0 - 1, y - 4, 11, 14.5, full ? 1 : 0.28); continue; }
       this.rect(fx0, y - 1, 9, 11, '#05070b', 0.9); this.rect(fx0 + 3, y - 3, 3, 3, '#05070b', 0.9);
       this.rect(fx0 + 1, y, 7, 9, full ? TEAL : '#1c2630'); if (full) this.rect(fx0 + 2, y + 1, 2, 3, '#c8fff6');
     }
-    this.text(promptFor(g.input, 'heal'), x + w + 9 + p.flaskMax * 13 + 2, y + 8, 5.5, DIM);
+    this.text(promptFor(g.input, 'heal'), fx + p.flaskMax * 13 + 2, y + 8, 5.5, DIM);
     // scrolls read
-    let sx = x;
+    let sx = x, sy = framed ? y + 24 : y + 15;
     for (const id of ['fervor', 'cunning', 'resolve']) {
-      this.rect(sx, y + 15, 5, 5, STATS[id].color); this.text(String(p.stats[id]), sx + 8, y + 20.5, 6.5, INK);
-      sx += 24;
+      if (!this.img('icon/scroll_' + id, sx - 2, sy - 2.5, 11, 9)) this.rect(sx, sy, 5, 5, STATS[id].color);
+      this.text(String(p.stats[id]), sx + 11, sy + 5.5, 6.5, INK);
+      sx += 27;
     }
-    if (p.curse > 0) this.text(`CURSED  ${p.curse}`, sx + 4, y + 20.5, 6.5, '#ff5a8a', 'left', 'ui', 0.75 + Math.sin(g.realTime * 8) * 0.25);
+    if (p.curse > 0) this.text(`CURSED  ${p.curse}`, sx + 4, sy + 5.5, 6.5, '#ff5a8a', 'left', 'ui', 0.75 + Math.sin(g.realTime * 8) * 0.25);
     let ix = x;
-    for (const [on, col, name] of [[p.st.burn > 0, '#ff8a3a', 'BURNING'], [p.st.poison > 0, '#9dff6a', 'POISONED'], [p.st.bleed > 0, '#e0405a', 'BLEEDING']]) if (on) { this.text(name, ix, y + 31, 5.5, col); ix += this.width(name, 5.5) + 8; }
+    for (const [on, col, name] of [[p.st.burn > 0, '#ff8a3a', 'BURNING'], [p.st.poison > 0, '#9dff6a', 'POISONED'], [p.st.bleed > 0, '#e0405a', 'BLEEDING']]) if (on) { this.text(name, ix, sy + 16, 5.5, col); ix += this.width(name, 5.5) + 8; }
   }
 
   slots(g) {
     // with thumbs on the glass the bottom corners are taken: the bar moves to the top centre
     const touch = g.input.touchActive && g.input.lastDevice === 'touch';
-    const p = g.player, sz = touch ? 24 : 28, y = touch ? 6 : VIEW_H - 38, x0 = touch ? VIEW_W / 2 - (sz * 4 + 23) / 2 : 10;
+    const p = g.player, sz = touch ? 24 : 28, y = touch ? 6 : VIEW_H - 38, x0 = touch ? (art('ui/hpbar') ? 352 : VIEW_W / 2 - (sz * 4 + 23) / 2) : 10;
     const defs = [[p.weapons[0], 'attack'], [p.weapons[1], 'alt'], [p.skills[0], 'skill1'], [p.skills[1], 'skill2']];
     defs.forEach(([it, act], i) => {
       const x = x0 + i * (sz + 5) + (i >= 2 ? 8 : 0);
       const col = it ? RARITY[it.rarity].color : '#2c3648';
       const active = p.atk && p.atk.item === it;
-      this.panel(x, y, sz, sz, active ? '#ffffff' : col, 'rgba(8,11,17,0.82)');
+      if (art('ui/slot')) {
+        this.rect(x + 2, y + 2, sz - 4, sz - 4, '#080b11', 0.85);
+        if (it) { const c = this.ctx, S = this.s, gr = c.createRadialGradient((x + sz / 2) * S, (y + sz / 2) * S, 1, (x + sz / 2) * S, (y + sz / 2) * S, sz * 0.62 * S); gr.addColorStop(0, col + '55'); gr.addColorStop(1, col + '00'); c.fillStyle = gr; c.fillRect((x + 2) * S, (y + 2) * S, (sz - 4) * S, (sz - 4) * S); }
+        this.img('ui/slot', x - 2, y - 2, sz + 4, sz + 4);
+        if (active) this.img('ui/slot', x - 3, y - 3, sz + 6, sz + 6, 0.6);
+        if (it && it.rarity > 0) this.rect(x + 4, y + sz - 3.2, sz - 8, 1, col, 0.9);
+      } else this.panel(x, y, sz, sz, active ? '#ffffff' : col, 'rgba(8,11,17,0.82)');
       if (it) {
         this.icon(it, x + sz / 2, y + sz / 2 - 1, touch ? 1 : 1.15);
         if (it.ammoMax) {
@@ -142,11 +210,14 @@ export class Hud {
   }
 
   purse(g) {
-    const p = g.player, x = VIEW_W - 10, y = 92;
+    const p = g.player, x = VIEW_W - 10, y = art('ui/mapframe') ? 112 : 92;
     const b = this.pulses.brass || 0, r = this.pulses.res || 0;
-    this.text(String(p.brass), x, y, 8 + b * 2, '#f0c860', 'right'); this.rect(x - this.width(String(p.brass), 8 + b * 2) - 9, y - 6, 5, 5, '#e0a83a');
-    this.text(String(p.resonance), x, y + 12, 8 + r * 2, TEAL, 'right'); this.rect(x - this.width(String(p.resonance), 8 + r * 2) - 9, y + 6, 5, 5, TEAL);
-    if (g.meta.resonance > 0) this.text(`banked ${g.meta.resonance}`, x, y + 21, 5, DIM, 'right');
+    const bw = this.width(String(p.brass), 8 + b * 2), rw = this.width(String(p.resonance), 8 + r * 2);
+    this.text(String(p.brass), x, y, 8 + b * 2, '#f0c860', 'right');
+    if (!this.img('icon/brass', x - bw - 12 - b, y - 8 - b / 2, 9 + b, 9.4 + b)) this.rect(x - bw - 9, y - 6, 5, 5, '#e0a83a');
+    this.text(String(p.resonance), x, y + 13, 8 + r * 2, TEAL, 'right');
+    if (!this.img('icon/res', x - rw - 10 - r, y + 3.5 - r / 2, 6 + r, 10 + r)) this.rect(x - rw - 9, y + 7, 5, 5, TEAL);
+    if (g.meta.resonance > 0) this.text(`banked ${g.meta.resonance}`, x, y + 22, 5, DIM, 'right');
   }
 
   buildMini(g) {
@@ -182,8 +253,9 @@ export class Hud {
     const L = g.level, p = g.player, c = this.ctx, S = this.s;
     this.miniT -= dt;
     if (this.miniT <= 0 || this.miniLevel !== L) { this.buildMini(g); this.miniT = 0.3; }
-    const w = 112, h = 70, x = VIEW_W - w - 10, y = 10, z = 2.2;
-    this.panel(x - 1, y - 1, w + 2, h + 2, '#2c3648', 'rgba(6,8,13,0.72)');
+    const framed = !!art('ui/mapframe');
+    const w = 112, h = 70, x = VIEW_W - w - 10, y = framed ? 19 : 10, z = 2.2;
+    if (framed) this.rect(x, y, w, h, '#06080d', 0.72); else this.panel(x - 1, y - 1, w + 2, h + 2, '#2c3648', 'rgba(6,8,13,0.72)');
     const cx = p.x / T, cy = (p.y - 16) / T;
     c.save(); c.beginPath(); c.rect(x * S, y * S, w * S, h * S); c.clip();
     c.imageSmoothingEnabled = false;
@@ -191,19 +263,25 @@ export class Hud {
     this.mapIcons(g, (wx, wy) => [x + w / 2 + (wx / T - cx) * z, y + h / 2 + (wy / T - cy) * z], false);
     c.restore();
     this.rect(x + w / 2 - 1.5, y + h / 2 - 1.5, 3, 3, '#ffffff', 0.6 + Math.sin(g.realTime * 8) * 0.4);
-    this.text(promptFor(g.input, 'map'), x + 3, y + h - 3, 5, DIM);
+    // the frame's window is source x 25..465, y 55..448
+    if (framed) { const k = w / 440; this.vslice('ui/mapframe', x - 25 * k, y - 55 * k, 480 * k, h + (55 + 33) * k, k, [80, 430]); }
+    this.text(promptFor(g.input, 'map'), x + 4, y + h - 4, 5, DIM);
   }
 
   bossBar(g, dt) {
-    const b = g.boss, w = 300, x = (VIEW_W - w) / 2, y = VIEW_H - 26, frac = clamp(b.hp / b.maxHp, 0, 1);
+    const framed = !!art('ui/bossbar'), bh = framed ? 9 : 6;
+    const b = g.boss, w = 300, x = (VIEW_W - w) / 2, y = VIEW_H - (framed ? 30 : 26), frac = clamp(b.hp / b.maxHp, 0, 1);
     this.bossLag = Math.max(frac, lerp(this.bossLag, frac, 1 - Math.exp(-dt * 2.5)));
-    this.text(b.def.name, VIEW_W / 2, y - 5, 9, INK, 'center', 'title');
-    this.rect(x - 2, y - 2, w + 4, 10, '#05070b', 0.92);
-    this.rect(x, y, w, 6, '#1a1216'); this.rect(x, y, w * this.bossLag, 6, '#f0e2b8'); this.rect(x, y, w * frac, 6, b.enraged ? '#ff7a2a' : '#c8402e'); this.rect(x, y, w * frac, 1.5, '#ff9a8a', 0.7);
+    this.text(b.def.name, VIEW_W / 2, framed ? y - 30 : y - 5, 9, INK, 'center', 'title');
+    if (!framed) this.rect(x - 2, y - 2, w + 4, 10, '#05070b', 0.92);
+    this.rect(x, y, w, bh, '#1a1216'); this.rect(x, y, w * this.bossLag, bh, '#f0e2b8'); this.rect(x, y, w * frac, bh, b.enraged ? '#ff7a2a' : '#c8402e'); this.rect(x, y, w * frac, 1.5, '#ff9a8a', 0.7);
     const marks = b.type === 'founder' ? [0.55] : [0.66, 0.33];
-    for (const m of marks) this.rect(x + w * m - 0.5, y - 1, 1, 8, '#05070b');
+    for (const m of marks) this.rect(x + w * m - 0.5, y - 1, 1, bh + 2, '#05070b');
     const pz = clamp(b.poise / b.def.poise, 0, 1);
-    if (b.stun > 0) this.text('STAGGERED', VIEW_W / 2, y + 16, 6, GOLD, 'center'); else if (pz > 0.02) this.rect(x, y + 7, w * pz, 1.5, GOLD, 0.9);
+    if (!b.stun && pz > 0.02) this.rect(x, y + bh - 1.5, w * pz, 1.5, GOLD, 0.9);
+    // the frame's slot is source x 59..782, y 73..112; it is drawn so the slot wraps the bar
+    if (framed) { const k = (bh + 4) / 39; this.hslice('ui/bossbar', x - 59 * k, y - 2 - 73 * k, w + (59 + 58) * k, k, [72, 345, 495, 768]); }
+    if (b.stun > 0) this.text('STAGGERED', VIEW_W / 2, y + (framed ? 24 : 16), 6, GOLD, 'center');
   }
 
   prompt(g) {
@@ -217,7 +295,8 @@ export class Hud {
       w = Math.min(230, w + 14);
       const all = []; for (const l of lines) all.push(...this.wrap(l, w - 12, 6));
       const h = 20 + all.length * 8 + 12, x = clamp(sx - w / 2, 4, VIEW_W - w - 4), y = clamp(sy - h - 4, 4, VIEW_H - h - 4);
-      this.panel(x, y, w, h, RARITY[it.rarity].color);
+      this.framedPanel(x, y, w, h, RARITY[it.rarity].color, PANEL, 12);
+      this.rect(x + 7, y + 15, w - 14, 0.7, RARITY[it.rarity].color, 0.6);
       this.text(title, x + 7, y + 12, 8, RARITY[it.rarity].color);
       all.forEach((l, i) => this.text(l, x + 7, y + 23 + i * 8, 6, l.startsWith('+') ? '#bfe8ff' : i === 0 ? INK : DIM));
       const ky = y + h - 5; const kwid = this.key(kw, x + 13, ky, 5.5); this.text(label, x + 13 + kwid / 2 + 4, ky, 6, pr.price && g.player.brass < pr.price ? '#ff7a6a' : INK);
@@ -278,12 +357,12 @@ export class Hud {
     }
     // the sexton's ledger
     const x = VIEW_W - side - 6; let y = 24;
-    this.panel(x - 6, 10, side + 2, VIEW_H - 30);
+    this.framedPanel(x - 6, 10, side + 2, VIEW_H - 30, '#2c3648', PANEL, 18);
     this.text('LEDGER', x, y, 7, GOLD); y += 12;
-    for (const id of ['fervor', 'cunning', 'resolve']) { this.rect(x, y - 5, 5, 5, STATS[id].color); this.text(`${STATS[id].name}  ${p.stats[id]}`, x + 9, y, 6.5, INK); y += 9; }
+    for (const id of ['fervor', 'cunning', 'resolve']) { if (!this.img('icon/scroll_' + id, x - 2, y - 7, 10, 8)) this.rect(x, y - 5, 5, 5, STATS[id].color); this.text(`${STATS[id].name}  ${p.stats[id]}`, x + 11, y, 6.5, INK); y += 9; }
     y += 4; this.text('RITES', x, y, 7, GOLD); y += 10;
     if (!p.perks.size) { this.text('None yet.', x, y, 6, DIM); y += 9; }
-    for (const id of p.perks) { this.text(RITES[id].name, x, y, 6.5, '#d8c0ff'); y += 8; for (const l of this.wrap(RITES[id].text, side - 12, 5.5)) { this.text(l, x, y, 5.5, DIM); y += 7; } y += 2; }
+    for (const id of p.perks) { const ic = this.img('icon/' + id, x - 1, y - 7, 9, 9); this.text(RITES[id].name, x + (ic ? 11 : 0), y, 6.5, '#d8c0ff'); y += 8; for (const l of this.wrap(RITES[id].text, side - 12, 5.5)) { this.text(l, x, y, 5.5, DIM); y += 7; } y += 2; }
     y += 4; this.text('SIGILS', x, y, 7, GOLD); y += 10;
     this.text('Rootcall', x, y, 6.5, g.meta.sigils.rootcall ? TEAL : '#4a5464'); y += 9; this.text('Breaker', x, y, 6.5, g.meta.sigils.breaker ? TEAL : '#4a5464'); y += 13;
     this.text('LEGEND', x, y, 7, GOLD); y += 10;
@@ -300,10 +379,20 @@ export class Hud {
       if (m.sub) this.text(m.sub, VIEW_W / 2, 84, 7.5, DIM, 'center');
       m.options.forEach((o, i) => {
         const sel = i === m.sel, x = x0 + i * (cw + gap), y = y0 - (sel ? 6 : 0);
-        this.panel(x, y, cw, ch, sel ? (o.color || GOLD) : '#2c3648', sel ? 'rgba(16,21,31,0.97)' : PANEL);
-        if (sel) this.rect(x, y, cw, 3, o.color || GOLD);
-        this.text(o.label, x + cw / 2, y + 26, 10, o.color || INK, 'center', 'title');
-        let ty = y + 46;
+        const ornate = !!art('ui/panel');
+        if (ornate) {
+          if (sel) { const c = this.ctx, S = this.s; c.save(); c.shadowColor = o.color || GOLD; c.shadowBlur = 14 * S; this.rect(x + 6, y + 6, cw - 12, ch - 12, o.color || GOLD, 0.5); c.restore(); }
+          this.ornate(x, y, cw, ch, 20, sel ? 1 : 0.86);
+          if (sel) this.rect(x + 22, y + 9, cw - 44, 1.2, o.color || GOLD, 0.9);
+        } else {
+          this.panel(x, y, cw, ch, sel ? (o.color || GOLD) : '#2c3648', sel ? 'rgba(16,21,31,0.97)' : PANEL);
+          if (sel) this.rect(x, y, cw, 3, o.color || GOLD);
+        }
+        const pic = o.icon && art(o.icon);
+        if (pic) { const k = 26 / Math.max(pic.width, pic.height); this.img(pic, x + cw / 2 - pic.width * k / 2, y + 12, pic.width * k, pic.height * k, sel ? 1 : 0.75); }
+        const ly = pic ? 52 : 26;
+        this.text(o.label, x + cw / 2, y + ly, 10, o.color || INK, 'center', 'title');
+        let ty = y + ly + 20;
         for (const dl of o.desc || []) { for (const l of this.wrap(dl, cw - 22, 6.5)) { this.text(l, x + cw / 2, ty, 6.5, sel ? INK : DIM, 'center'); ty += 9.5; } ty += 4; }
       });
       this.text(`${promptFor(g.input, 'left')}/${promptFor(g.input, 'right')} select  ·  ${hint}`, VIEW_W / 2, VIEW_H - 40, 6.5, DIM, 'center');
@@ -316,7 +405,8 @@ export class Hud {
     if (m.newItem) for (const dl of itemLines(m.newItem, g.player)) newLines.push(...this.wrap(dl, w - 60, 6));
     const headH = 30 + (m.sub ? 12 : 0) + (m.newItem ? 26 + newLines.length * 8 : 0);
     const h = headH + rows.reduce((a, r) => a + r.h + 3, 0) + 20, y = Math.max(8, (VIEW_H - h) / 2);
-    this.panel(x, y, w, h, '#3a4a60');
+    if (m.kind === 'pause' && art('ui/logo')) { const lw = 210, lh = lw * art('ui/logo').height / art('ui/logo').width; this.img('ui/logo', (VIEW_W - lw) / 2, Math.max(2, y - lh - 4), lw, lh, clamp(m.t * 6, 0, 1)); }
+    this.framedPanel(x, y, w, h, '#3a4a60', PANEL, 24);
     this.text(m.title, x + w / 2, y + 20, 14, '#f4ecd8', 'center', 'title');
     let ty = y + 30;
     if (m.sub) { this.text(m.sub, x + w / 2, ty + 3, 6.5, DIM, 'center'); ty += 12; }
@@ -331,9 +421,10 @@ export class Hud {
     if (first > 0) this.text('▲', x + w - 14, ty + 4, 6, DIM, 'center');
     rows.forEach((r, i) => {
       const o = r.o, sel = first + i === m.sel, col = o.item ? RARITY[o.item.rarity].color : (o.color || INK);
-      this.rect(x + 8, ty, w - 16, r.h, sel ? '#18202e' : '#0c1018'); if (sel) this.rect(x + 8, ty, 2, r.h, GOLD);
+      this.rect(x + 12, ty, w - 24, r.h, sel ? '#1c2536' : '#0c1018', sel ? 0.95 : 0.7); if (sel) this.rect(x + 12, ty, 2, r.h, GOLD);
       let lx = x + 18;
-      if (o.item) { this.icon(o.item, x + 26, ty + r.h / 2, 1.1); lx = x + 46; }
+      if (o.item) { this.icon(o.item, x + 28, ty + r.h / 2, 1.1); lx = x + 48; }
+      else if (o.icon && art(o.icon)) { const pic = art(o.icon), k = 18 / Math.max(pic.width, pic.height); this.img(pic, x + 28 - pic.width * k / 2, ty + r.h / 2 - pic.height * k / 2, pic.width * k, pic.height * k, o.disabled ? 0.4 : 1); lx = x + 48; }
       this.text(o.item ? `${o.label}   ${itemTitle(o.item)}` : o.label, lx, ty + 12, 7.5, o.disabled ? '#5a6474' : sel ? '#ffffff' : col);
       r.lines.forEach((l, k) => this.text(l, lx, ty + 21 + k * 8, 6, o.disabled ? '#4a5464' : l.startsWith('+') ? '#9fc8e0' : DIM));
       if (o.tag) this.text(o.tag, x + w - 16, ty + 12, 7.5, o.disabled ? '#8a4a4a' : m.kind === 'tuner' ? TEAL : '#f0c860', 'right');
@@ -345,9 +436,23 @@ export class Hud {
 
   title(g) {
     const t = g.realTime, c = this.ctx, S = this.s;
+    const key = art('ui/keyart'), logo = art('ui/logo');
+    if (key) {            // the key art, drifting slowly, darkened where the text sits
+      const z = 1.06 + Math.sin(t * 0.05) * 0.02, kw = VIEW_W * z, kh = kw * key.height / key.width;
+      this.img(key, (VIEW_W - kw) / 2 + Math.sin(t * 0.07) * 10, (VIEW_H - kh) / 2 + Math.cos(t * 0.06) * 5, kw, kh);
+    }
     const gr = c.createLinearGradient(0, 0, 0, VIEW_H * S);
-    gr.addColorStop(0, 'rgba(3,5,9,0.9)'); gr.addColorStop(0.5, 'rgba(3,5,9,0.45)'); gr.addColorStop(1, 'rgba(3,5,9,0.85)');
+    if (key) { gr.addColorStop(0, 'rgba(3,5,9,0.55)'); gr.addColorStop(0.32, 'rgba(3,5,9,0.05)'); gr.addColorStop(0.55, 'rgba(3,5,9,0.35)'); gr.addColorStop(1, 'rgba(3,5,9,0.92)'); }
+    else { gr.addColorStop(0, 'rgba(3,5,9,0.9)'); gr.addColorStop(0.5, 'rgba(3,5,9,0.45)'); gr.addColorStop(1, 'rgba(3,5,9,0.85)'); }
     c.fillStyle = gr; c.fillRect(0, 0, VIEW_W * S, VIEW_H * S);
+    if (logo) {
+      const lw = 290, lh = lw * logo.height / logo.width, ly = 8 + Math.sin(t * 0.8) * 1.2;
+      c.save(); c.shadowColor = 'rgba(88,214,201,0.35)'; c.shadowBlur = (14 + Math.sin(t * 1.3) * 4) * S; this.img(logo, (VIEW_W - lw) / 2, ly, lw, lh); c.restore();
+    } else this.titleText();
+    this.titleBody(g, t);
+  }
+  titleText() {
+    const c = this.ctx, S = this.s;
     this.font(54, 'title'); c.textAlign = 'center';
     const sp = 10 * S, str = GAME_TITLE; let tw = 0; for (const ch of str) tw += c.measureText(ch).width + sp; tw -= sp;
     let x = VIEW_W / 2 * S - tw / 2;
@@ -357,6 +462,8 @@ export class Hud {
       const g2 = c.createLinearGradient(0, 78 * S, 0, 120 * S); g2.addColorStop(0, '#fff6dc'); g2.addColorStop(0.55, '#e0b860'); g2.addColorStop(1, '#8a5a2a');
       c.fillStyle = g2; c.fillText(ch, x, 118 * S); x += cw + sp;
     }
+  }
+  titleBody(g, t) {
     this.rect(VIEW_W / 2 - 110, 128, 220, 0.8, GOLD, 0.7);
     this.text('A drowned citadel. A bell that will not stop. Die, and it all moves.', VIEW_W / 2, 143, 7.5, '#c8d2e0', 'center');
     this.text(g.input.lastDevice === 'touch' ? 'Tap to rise' : g.input.lastDevice === 'pad' ? `Press  ${promptFor(g.input, 'confirm')}  to rise` : 'Press  SPACE  or click to rise', VIEW_W / 2, 196, 10, '#ffffff', 'center', 'ui', 0.55 + Math.sin(t * 3) * 0.45);
@@ -368,7 +475,7 @@ export class Hud {
       ? [['Pad', 'Move / climb / look'], ['JUMP', 'Jump (twice in the air)'], ['ROLL', 'Roll through attacks'], ['ATK  ALT', 'Weapons (hold a shield to block)'], ['S1  S2', 'Skills'], ['HEAL', 'Heal'], ['USE', 'Interact'], ['MAP', 'Map']]
       : [['A D / arrows', 'Move'], ['W S', 'Climb / look / drop'], ['Space', 'Jump (twice in the air)'], ['Shift', 'Roll through attacks'], ['J  K', 'Weapons (hold a shield to block)'], ['Q  R', 'Skills'], ['F', 'Heal'], ['E', 'Interact'], ['Tab', 'Map']];
     const col = Math.ceil(rows.length / 2), bx = VIEW_W / 2 - 190, by = 246;
-    this.panel(bx - 10, by - 14, 400, col * 11 + 22, '#2c3648', 'rgba(6,8,13,0.7)');
+    if (!this.ornate(bx - 14, by - 16, 408, col * 11 + 26, 16, 0.92)) this.panel(bx - 10, by - 14, 400, col * 11 + 22, '#2c3648', 'rgba(6,8,13,0.7)');
     rows.forEach(([k, v], i) => { const cx = bx + (i >= col ? 200 : 0), cy = by + (i % col) * 11; this.text(k, cx, cy, 6.5, GOLD); this.text(v, cx + 62, cy, 6.5, INK); });
     const dj = g.input.lastDevice === 'touch' ? 'Pad down + JUMP' : g.input.lastDevice === 'pad' ? 'Down + A' : 'S + Space';
     this.text(`${dj} drops through platforms  ·  ${dj} in the air plunges`, VIEW_W / 2, by + col * 11 + 2, 6, DIM, 'center');
@@ -378,6 +485,9 @@ export class Hud {
     const s = g.summary; if (!s) return;
     const a = clamp(g.endT * 1.5, 0, 1);
     this.rect(0, 0, VIEW_W, VIEW_H, s.win ? '#06090f' : '#0a0406', 0.8 * a + (g.state === 'dead' ? 0.1 : 0));
+    if (s.win && art('ui/keyart')) { const key = art('ui/keyart'), kh = VIEW_W * key.height / key.width; this.img(key, 0, (VIEW_H - kh) / 2, VIEW_W, kh, a * 0.35); }
+    const ph = 128 + s.lines.length * 15 + 16 + this.wrap(s.tip, 420, 7).length * 10 + 52 - 58;
+    this.ornate(VIEW_W / 2 - 230, 58, 460, ph, 24, a * 0.94);
     this.text(s.title, VIEW_W / 2, 92, 26, s.win ? '#ffe9a8' : '#e0503a', 'center', 'title', a);
     this.rect(VIEW_W / 2 - 90, 102, 180, 0.8, s.win ? GOLD : '#e0503a', a * 0.8);
     s.lines.forEach(([k, v], i) => {

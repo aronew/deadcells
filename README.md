@@ -8,9 +8,10 @@ routes. The name, hero, world, enemies, bosses, items and art are its own.
 
 **Look.** Three depth planes: the terrain is a near-black silhouette drawn with the 16-tile corner-matched set in
 `assets/source_tiles`, in that set's own colours, with only a thin lit rim and grass on surfaces that face up; behind
-the play space stand piers, arches and stretches of saturated wall; behind those, a bright parallax vista per biome
-(blue vaults, sunset ramparts, toxic sump, red foundry, violet reliquary, moonlit crown). Lamps glow behind the
-actors so the silhouette stays clean. Characters, props, backdrops and sound are drawn and synthesised in code.
+the play space stand piers, arches and stretches of saturated wall; behind those, painted parallax layers per biome
+(blue vaults, sunset ramparts, toxic sump, red foundry, violet reliquary, moonlit crown, overgrown cloister). Lamps
+glow behind the actors so the silhouette stays clean. Characters and sound are drawn and synthesised in code for
+now; see **Art** below for everything else.
 
 No dependencies, no build step needed to play: plain ES modules and a 2D canvas.
 
@@ -93,6 +94,25 @@ npm test
 
 runs the template checks and generates levels for every biome through that proof.
 
+## Art
+
+The backdrops, props, pickups, item and rite icons, HUD frames, menu panels, logo and title key art were generated
+for the game with Higgsfield and processed for it by `tools/process_art.py`:
+
+- **Backdrops**: three layers per biome in `assets/art/bg/` (`far` is an opaque vista; `mid` and `near` are cut-out
+  architecture, darkened toward the viewer). The vista spans the whole level and pans by at most 6% of the camera so
+  its edges never show; the two nearer layers repeat as mirrored pairs at 17% and 34%. The Casting Floor has its own
+  vista and borrows the Foundry's nearer layers.
+- **Sprites**: sheets are sliced into single images by finding each object's outline, then scaled to the size the
+  game uses (`icon/` for the HUD and menus, `prop/` and `pick/` at world size).
+- **Interface**: frames are kept at twice their on-screen size so they stay sharp on the full-resolution HUD canvas.
+  The health and boss bars stretch between fixed end caps; menus use the panel nine-sliced.
+
+Run `python3 tools/process_art.py <folder of original PNGs>` to rebuild `assets/art/` and `src/gen/art.js` (needs
+Pillow and NumPy). `npm run build` inlines every image into `dist/tollbound.html`. Every drawing call that uses art
+keeps its drawn fallback, so the game still runs if an image is missing. The hero, enemies and bosses are still drawn
+by the rigs in `src/render/rig.js`.
+
 ## Layout
 
 ```
@@ -101,9 +121,11 @@ src/main.js           boot, fixed 60 Hz loop, scaling, touch controls
 src/core/             input (keyboard, gamepad, touch), audio (synthesised), utilities
 src/world/            tiles, room templates, biomes, level generator, reachability proof
 src/game/             player, combat, enemies, bosses, items, props, physics
-src/render/           terrain bake, lighting, backgrounds, procedural character rigs
+src/render/           terrain bake, lighting, backgrounds, painted art loader, procedural character rigs
+src/gen/art.js        list of the processed images (written by tools/process_art.py)
+assets/art/           processed backdrops, props, pickups, icons and interface art
 src/ui/hud.js         HUD, menus, map, title and end screens
-tools/                dev server, single-file bundler, tile atlas builder
+tools/                dev server, single-file bundler, tile atlas builder, art processor
 tests/                generator validation
 ```
 

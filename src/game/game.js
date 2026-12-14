@@ -12,6 +12,7 @@ import { Prop, hasPropType } from './props.js';
 import { ITEMS, RARITY, STATS, RITES, AFFIXES, makeItem, rollLoot, itemPower } from './items.js';
 import { makeShot, updateProjectiles, updateZones, updateTraps, updatePickups, floorBelow, dropBrass, dropResonance } from './entities.js';
 import { promptFor } from '../core/input.js';
+import { itemArtKey } from '../render/art.js';
 
 export const GAME_TITLE = 'TOLLBOUND';
 const START_POOL = ['sabre', 'bow', 'buckler', 'firepot', 'snare', 'fangs', 'needle', 'knives'];
@@ -289,7 +290,7 @@ export class Game {
     this.openMenu({ kind: 'cards', title: 'A scroll of the drowned', sub: 'Choose what it teaches you.', cancellable: true,
       options: Object.keys(STATS).map((id) => {
         const s = STATS[id], scaled = [...p.weapons, ...p.skills].filter((it) => it && it.def.stats.includes(id)).map((it) => it.def.name);
-        return { label: `${s.name}  ${p.stats[id]} > ${p.stats[id] + 1}`, color: s.color, desc: [s.blurb, `+13% damage for ${s.name} gear`, `+${Math.round(s.hp * Math.pow(0.93, p.scrolls) * 100)}% health`, scaled.length ? 'Empowers: ' + scaled.join(', ') : 'Nothing you carry uses it'],
+        return { label: `${s.name}  ${p.stats[id]} > ${p.stats[id] + 1}`, color: s.color, icon: 'icon/scroll_' + id, desc: [s.blurb, `+13% damage for ${s.name} gear`, `+${Math.round(s.hp * Math.pow(0.93, p.scrolls) * 100)}% health`, scaled.length ? 'Empowers: ' + scaled.join(', ') : 'Nothing you carry uses it'],
           action: () => { p.addScroll(id); pr.used = true; this.audio.play('scroll'); this.fx.ring(p.x, p.y - 18, { r: 70, color: s.color, life: 0.5, width: 3 }); this.fx.burst(p.x, p.y - 20, 20, { color: s.color, speed: 120, life: 0.7, glow: true, gravity: -60 }); this.closeMenu(); } };
       }) });
   }
@@ -297,7 +298,7 @@ export class Game {
     const p = this.player;
     if (!pr.choices) { const ids = Object.keys(RITES).filter((id) => !p.perks.has(id)); const rng = new RNG((this.run.seed + this.run.path.length * 31) >>> 0); pr.choices = rng.shuffle(ids).slice(0, 3); }
     this.openMenu({ kind: 'cards', title: 'The rites of the bell', sub: 'One will stay with you until you die.', cancellable: true,
-      options: pr.choices.map((id) => ({ label: RITES[id].name, color: '#b684f5', desc: [RITES[id].text],
+      options: pr.choices.map((id) => ({ label: RITES[id].name, color: '#b684f5', icon: 'icon/' + id, desc: [RITES[id].text],
         action: () => { p.perks.add(id); p.recalc(); pr.used = true; this.audio.play('scroll'); this.fx.burst(p.x, p.y - 20, 24, { color: '#b684f5', speed: 130, life: 0.7, glow: true, gravity: -60 }); this.closeMenu(); } })) });
   }
   menuTuner() {
@@ -309,6 +310,7 @@ export class Game {
     this.openMenu({ kind: 'tuner', title: 'The Tuner', sub: `"What you bring me, the bell cannot take."   Resonance: ${m.resonance}`, cancellable: true, sel,
       options: [
         ...list.map((u) => ({ label: u.name, desc: [u.desc], tag: String(u.cost), disabled: m.resonance < u.cost, itemId: u.item,
+          icon: u.item ? 'icon/' + itemArtKey({ def: ITEMS[u.item] }) : /flask/.test(u.id) ? 'icon/flask' : null,
           action: () => { m.resonance -= u.cost; if (u.item) m.unlocked.push(u.item); else m.upgrades[u.id] = true; if (u.id === 'flask2' || u.id === 'flask3') { p.flaskMax++; p.flask++; } this.saveMeta(); this.audio.play('scroll'); this.menuTuner(); } })),
         { label: list.length ? 'Leave' : 'There is nothing left to teach you. Leave', action: () => this.closeMenu() },
       ] });

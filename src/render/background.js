@@ -1,8 +1,19 @@
-// Backdrops. Each biome is one saturated hue family: a graded sky, a light source, three layers of
-// architecture in silhouette that darken toward the viewer, shafts of light and low haze. They are
-// painted once per level onto tiling canvases and scrolled at different rates.
+// Backdrops. Each biome is one saturated hue family: a far vista, a middle layer and a near layer of
+// architecture that darken toward the viewer, shafts of light and low haze.
+// The painted layers come from assets/art/bg (see tools/process_art.py). Where a biome has none, the
+// same three layers are drawn in code: a graded sky, a light source and silhouettes built from kits.
 import { mixHex, rgba, hash2, TAU } from '../core/util.js';
 import { makeCanvas } from './terrain.js';
+import { art } from './art.js';
+
+// biomes that borrow another's painted layers when they have none of their own
+const ART_ALIAS = { founder: 'foundry' };
+// a layer and its mirror image side by side, so it repeats without a seam
+function mirrored(img) {
+  const w = img.width, h = img.height, c = makeCanvas(w * 2, h), x = c.getContext('2d');
+  x.drawImage(img, 0, 0); x.translate(w * 2, 0); x.scale(-1, 1); x.drawImage(img, 0, 0);
+  return c;
+}
 
 const LW = 1024;                       // layers repeat every 1024px
 
@@ -253,6 +264,26 @@ export class Background {
   constructor(biome, vw, vh) {
     const p = biome.palette; this.pal = p; this.vw = vw; this.vh = vh;
     const seed = biome.id.length * 131 + biome.tier * 17 + 7;
+    this.fog = layerCanvas(512, 96, (x) => {
+      for (let k = 0; k < 26; k++) {
+        const fx = (hash2(k, 11, seed) * 512) | 0, fy = 22 + hash2(k, 12, seed) * 54, r = 30 + hash2(k, 13, seed) * 60;
+        for (const dx of [-512, 0, 512]) {
+          const g = x.createRadialGradient(fx + dx, fy, 2, fx + dx, fy, r);
+          g.addColorStop(0, rgba(p.haze, 0.2)); g.addColorStop(1, rgba(p.haze, 0));
+          x.fillStyle = g; x.fillRect(fx + dx - r, 0, r * 2, 96);
+        }
+      }
+    });
+    const pick = (l) => art(`bg/${biome.id}_${l}`) || (ART_ALIAS[biome.id] ? art(`bg/${ART_ALIAS[biome.id]}_${l}`) : null);
+    const far = pick('far');
+    if (far) {
+      const mid = pick('mid'), near = pick('near');
+      this.art = { far, layers: [] };
+      if (mid) this.art.layers.push({ c: mirrored(mid), z: 0.17 });
+      if (near) this.art.layers.push({ c: mirrored(near), z: 0.34 });
+      this.shafts = p.kit === 'ruins' ? null : this.makeShafts(p, seed, vh);
+      return;
+    }
     const kit = KITS[p.kit] || KITS.hall;
     const H = this.lh = vh + 160;
     const outdoor = p.kit === 'ruins';
@@ -306,8 +337,12 @@ export class Background {
       }
     });
     this.layers = [{ z: 0.07, zy: 0.05, c: mk(0) }, { z: 0.18, zy: 0.1, c: mk(1) }, { z: 0.36, zy: 0.18, c: mk(2) }];
-    // ---- shafts of light falling through the hall
-    this.shafts = outdoor ? null : layerCanvas(512, vh, (x, w, h) => {
+    this.shafts = outdoor ? null : this.makeShafts(p, seed, vh);
+  }
+
+  // shafts of light falling through the hall
+  makeShafts(p, seed, vh) {
+    return layerCanvas(512, vh, (x, w, h) => {
       for (const dx of [-w, 0, w]) for (let k = 0; k < 4; k++) {
         const x0 = hash2(k, 8, seed) * w + dx, bw = 22 + hash2(k, 9, seed) * 46, slant = 110 + hash2(k, 10, seed) * 50;
         const g = x.createLinearGradient(0, 0, 0, h);
@@ -316,21 +351,12 @@ export class Background {
         x.beginPath(); x.moveTo(x0, 0); x.lineTo(x0 + bw, 0); x.lineTo(x0 + bw * 1.7 - slant, h); x.lineTo(x0 - slant - bw * 0.4, h); x.closePath(); x.fill();
       }
     });
-    this.fog = layerCanvas(512, 96, (x) => {
-      for (let k = 0; k < 26; k++) {
-        const fx = (hash2(k, 11, seed) * 512) | 0, fy = 22 + hash2(k, 12, seed) * 54, r = 30 + hash2(k, 13, seed) * 60;
-        for (const dx of [-512, 0, 512]) {
-          const g = x.createRadialGradient(fx + dx, fy, 2, fx + dx, fy, r);
-          g.addColorStop(0, rgba(p.haze, 0.2)); g.addColorStop(1, rgba(p.haze, 0));
-          x.fillStyle = g; x.fillRect(fx + dx - r, 0, r * 2, 96);
-        }
-      }
-    });
   }
 
-  draw(ctx, camX, camY, t, levelH) {
+  draw(ctx, camX, camY, t, levelH, levelW = 4000) {
     const vw = this.vw, vh = this.vh;
     const depth = Math.max(1, levelH - vh), fy = Math.min(1, Math.max(0, camY / depth));
+    if (this.art) { this.drawArt(ctx, camX, camY, t, fy, levelW, levelH); this.drawFog(ctx, camX, t); return; }
     ctx.drawImage(this.sky, 0, -Math.round((this.sky.height - vh) * fy));
     if (this.stars) { const ox = -((camX * 0.02) % LW); ctx.drawImage(this.stars, ox, 0); ctx.drawImage(this.stars, ox + LW, 0); }
     if (this.orb) ctx.drawImage(this.orb, Math.round(vw * (this.stars ? 0.64 : 0.24) - camX * 0.012), Math.round((this.stars ? 6 : 96) - fy * 50));
@@ -347,9 +373,35 @@ export class Background {
         ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
       }
     }
+    this.drawFog(ctx, camX, t);
+  }
+
+  drawFog(ctx, camX, t) {
     for (let k = 0; k < 2; k++) {
       let ox = -((camX * (0.3 + k * 0.25) + t * (9 + k * 7)) % 512); if (ox > 0) ox -= 512;
-      for (let x = ox; x < vw; x += 512) ctx.drawImage(this.fog, x, vh - 150 + k * 60, 512, 150);
+      for (let x = ox; x < this.vw; x += 512) ctx.drawImage(this.fog, x, this.vh - 150 + k * 60, 512, 150);
+    }
+  }
+
+  // The vista spans the whole level: it pans by at most a few percent of the camera, centred, so its
+  // edges never show. The two nearer layers repeat and keep a steady parallax rate.
+  drawArt(ctx, camX, camY, t, fy, levelW, levelH) {
+    const vw = this.vw, vh = this.vh, f = this.art.far;
+    const spanX = Math.max(1, levelW - vw), spanY = Math.max(1, levelH - vh);
+    const zx = Math.min(0.06, (f.width - vw) / spanX), zy = Math.min(0.06, (f.height - vh) / spanY);
+    const fx0 = (f.width - vw) / 2 + (camX - spanX / 2) * zx, fy0 = (f.height - vh) / 2 + (camY - spanY / 2) * zy;
+    ctx.drawImage(f, -Math.round(fx0), -Math.round(fy0));
+    if (this.shafts) {
+      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.16 + Math.sin(t * 0.5) * 0.04;
+      let sx = -((camX * 0.1) % 512); if (sx > 0) sx -= 512;
+      for (let x = sx; x < vw; x += 512) ctx.drawImage(this.shafts, Math.round(x), 0);
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    }
+    for (const L of this.art.layers) {
+      const c = L.c, w = c.width;
+      let ox = -((camX * L.z) % w); if (ox > 0) ox -= w;
+      const oy = -Math.round((c.height - vh) * fy);
+      for (let x = ox; x < vw; x += w) ctx.drawImage(c, Math.round(x), oy);
     }
   }
 }

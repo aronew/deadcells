@@ -5,10 +5,13 @@ import { BIOMES } from '../world/biomes.js';
 import { RARITY } from './items.js';
 import { LOOKS, poseIdle, drawFigure, drawWeapon, drawShield } from '../render/rig.js';
 import { dropBrass } from './entities.js';
+import { art, sprite, itemArtKey } from '../render/art.js';
 
 // Small picture of an item, centred on (x, y). Used in the world and on the HUD.
 export function drawItemIcon(ctx, item, x, y, s = 1) {
   const d = item.def;
+  const im = art('pick/' + itemArtKey(item));
+  if (im) { const w = im.width * s, h = im.height * s; ctx.drawImage(im, Math.round(x - w / 2), Math.round(y - h / 2), Math.round(w), Math.round(h)); return; }
   ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
   if (d.kind === 'shield') drawShield(ctx, 0, 0, { color: '#7f8a99', trim: '#d8b45a' });
   else if (d.kind === 'skill') {
@@ -87,6 +90,12 @@ const PROP_TYPES = {
     },
     draw: (p, ctx, g) => {
       const x = Math.round(p.x), y = Math.round(p.y), c = p.on ? g.palette.glow : '#3a4250';
+      if (art('prop/waystone')) {
+        if (p.on) glowDisc(ctx, x, y - 18, 15, c, 0.16 + Math.sin(p.t * 3) * 0.05);
+        sprite(ctx, 'prop/waystone', x, y + 1);
+        if (p.on) { for (let i = 0; i < 4; i++) { const k = (p.t * 0.7 + i / 4) % 1; glowDisc(ctx, x + Math.sin(k * 9 + i) * 5, y - 6 - k * 30, 2 - k * 1.4, c, 0.8 * (1 - k)); } }
+        return;
+      }
       ctx.fillStyle = '#07090d'; ctx.fillRect(x - 13, y - 4, 26, 4); ctx.fillRect(x - 12, y - 34, 5, 31); ctx.fillRect(x + 7, y - 34, 5, 31); ctx.fillRect(x - 12, y - 38, 24, 6);
       ctx.fillStyle = '#2a3140'; ctx.fillRect(x - 12, y - 3, 24, 2); ctx.fillRect(x - 11, y - 33, 3, 29); ctx.fillRect(x + 8, y - 33, 3, 29); ctx.fillRect(x - 11, y - 37, 22, 4);
       ctx.fillStyle = c; ctx.fillRect(x - 10, y - 20, 1, 3); ctx.fillRect(x + 9, y - 26, 1, 3); ctx.fillRect(x - 2, y - 36, 4, 2);
@@ -101,6 +110,18 @@ const PROP_TYPES = {
     update: (p, g) => { if (!p.exit.locked && Math.random() < 0.3) { const a = rnd(0, TAU); g.fx.part({ x: p.x + Math.cos(a) * 11, y: p.y - 22 + Math.sin(a) * 18, vx: -Math.cos(a) * 14, vy: -Math.sin(a) * 22, life: 0.6, max: 0.6, size: 1.4, color: p.color, gravity: 0, drag: 0.5, glow: true, shrink: true }); } },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y), open = !p.exit.locked && !p.sealed;
+      if (art('prop/exit')) {
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(x - 11, y); ctx.lineTo(x - 11, y - 32); ctx.quadraticCurveTo(x - 11, y - 48, x, y - 50); ctx.quadraticCurveTo(x + 11, y - 48, x + 11, y - 32); ctx.lineTo(x + 11, y); ctx.closePath();
+        ctx.fillStyle = open ? '#05060a' : '#10131a'; ctx.fill(); ctx.clip();
+        if (open) {
+          for (let i = 0; i < 5; i++) { const k = (p.t * 0.5 + i / 5) % 1; ctx.globalAlpha = 0.55 * (1 - k); ctx.strokeStyle = p.color; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(x, y - 24, 12 * (1 - k), 24 * (1 - k), p.t * 0.6 + i, 0, TAU); ctx.stroke(); }
+          ctx.globalAlpha = 0.3 + Math.sin(p.t * 2.4) * 0.08; ctx.fillStyle = p.color; ctx.fillRect(x - 12, y - 52, 24, 52);
+        } else { ctx.fillStyle = '#2a303c'; for (let i = -8; i <= 8; i += 4) ctx.fillRect(x + i - 1, y - 50, 2, 50); ctx.fillRect(x - 11, y - 28, 22, 2); ctx.fillRect(x - 11, y - 12, 22, 2); }
+        ctx.restore(); ctx.globalAlpha = 1;
+        sprite(ctx, 'prop/exit', x, y + 1);
+        return;
+      }
       ctx.fillStyle = '#07090d'; ctx.beginPath(); ctx.moveTo(x - 18, y); ctx.lineTo(x - 18, y - 30); ctx.quadraticCurveTo(x - 18, y - 52, x, y - 52); ctx.quadraticCurveTo(x + 18, y - 52, x + 18, y - 30); ctx.lineTo(x + 18, y); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#323a4a'; ctx.beginPath(); ctx.moveTo(x - 16, y); ctx.lineTo(x - 16, y - 30); ctx.quadraticCurveTo(x - 16, y - 50, x, y - 50); ctx.quadraticCurveTo(x + 16, y - 50, x + 16, y - 30); ctx.lineTo(x + 16, y); ctx.closePath(); ctx.fill();
       ctx.fillStyle = open ? '#05060a' : '#161a22'; ctx.beginPath(); ctx.moveTo(x - 11, y); ctx.lineTo(x - 11, y - 28); ctx.quadraticCurveTo(x - 11, y - 44, x, y - 44); ctx.quadraticCurveTo(x + 11, y - 44, x + 11, y - 28); ctx.lineTo(x + 11, y); ctx.closePath(); ctx.fill();
@@ -179,6 +200,7 @@ const PROP_TYPES = {
     },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
+      if (sprite(ctx, ['prop/urn', 'prop/urn_b', 'prop/crate'][p.kindV], x, y + 1, p.kindV === 0 ? 0.84 : 1)) return;
       if (p.kindV === 2) {            // crate
         ctx.fillStyle = '#07090d'; ctx.fillRect(x - 8, y - 15, 16, 15); ctx.fillStyle = '#6a4a30'; ctx.fillRect(x - 7, y - 14, 14, 13);
         ctx.fillStyle = '#4a3220'; ctx.fillRect(x - 7, y - 14, 14, 2); ctx.fillRect(x - 7, y - 3, 14, 2); ctx.fillRect(x - 1, y - 14, 2, 13);
@@ -198,6 +220,11 @@ const PROP_TYPES = {
     },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y), c = p.cursed ? ['#3a1a2e', '#5a2444', '#ff5a8a'] : ['#4a3220', '#6a4a30', '#e0a83a'];
+      if (sprite(ctx, 'prop/' + (p.cursed ? 'cursed' : 'chest') + (p.lid > 0.25 ? '_open' : ''), x, y + 1)) {
+        if (p.opened && p.lid < 1) glowDisc(ctx, x, y - 14, 18 * (1 - p.lid), c[2], 0.7);
+        else if (!p.opened) glowDisc(ctx, x, y - 10, 13, c[2], 0.07 + Math.sin(p.t * 2.5) * 0.03);
+        return;
+      }
       ctx.fillStyle = '#07090d'; ctx.fillRect(x - 13, y - 12, 26, 12);
       ctx.fillStyle = c[1]; ctx.fillRect(x - 12, y - 11, 24, 10);
       ctx.fillStyle = c[0]; ctx.fillRect(x - 12, y - 5, 24, 1);
@@ -217,6 +244,14 @@ const PROP_TYPES = {
     update: (p, g) => { if (!p.used && Math.random() < 0.15) g.fx.part({ x: p.x + rnd(-5, 5), y: p.y - 24, vx: 0, vy: -rnd(8, 26), life: 0.9, max: 0.9, size: 1.2, color: '#ffe9a8', gravity: -8, drag: 0.4, glow: true, shrink: true }); },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
+      if (art('prop/pedestal')) {
+        sprite(ctx, 'prop/pedestal', x, y + 1);
+        if (p.used) return;
+        const b = Math.round(Math.sin(p.t * 2.4) * 2), k = ['fervor', 'cunning', 'resolve'][Math.floor(p.t / 1.6) % 3];
+        glowDisc(ctx, x, y - 28 + b, 10, '#ffe9a8', 0.14 + Math.sin(p.t * 3) * 0.04);
+        sprite(ctx, 'pick/scroll_' + k, x, y - 28 + b, 1, 0.5, 0.5);
+        return;
+      }
       ctx.fillStyle = '#07090d'; ctx.fillRect(x - 8, y - 4, 16, 4); ctx.fillRect(x - 5, y - 14, 10, 11); ctx.fillRect(x - 8, y - 17, 16, 4);
       ctx.fillStyle = '#3a4250'; ctx.fillRect(x - 7, y - 3, 14, 2); ctx.fillRect(x - 4, y - 13, 8, 10); ctx.fillRect(x - 7, y - 16, 14, 2);
       if (p.used) return;
@@ -238,21 +273,24 @@ const PROP_TYPES = {
       if (p.item.rarity > 0 && Math.random() < 0.06 * p.item.rarity) g.fx.part({ x: p.x + rnd(-6, 6), y: p.y - rnd(8, 22), vx: 0, vy: -rnd(10, 30), life: 0.7, max: 0.7, size: 1.2, color: col, gravity: -10, drag: 0.5, glow: true, shrink: true });
     },
     draw: (p, ctx) => {
-      const x = Math.round(p.x), b = Math.sin(p.t * 2.6) * 2, y = Math.round(p.y - 15 + b), col = RARITY[p.item.rarity].color;
-      if (p.price) { ctx.fillStyle = '#07090d'; ctx.fillRect(x - 9, Math.round(p.y) - 5, 18, 5); ctx.fillStyle = '#5a4030'; ctx.fillRect(x - 8, Math.round(p.y) - 4, 16, 3); }
+      const stand = p.price && art('prop/pedestal');
+      const x = Math.round(p.x), b = Math.sin(p.t * 2.6) * 2, y = Math.round(p.y - (stand ? 30 : 15) + b), col = RARITY[p.item.rarity].color;
+      if (stand) sprite(ctx, 'prop/pedestal', x, Math.round(p.y) + 1);
+      else if (p.price) { ctx.fillStyle = '#07090d'; ctx.fillRect(x - 9, Math.round(p.y) - 5, 18, 5); ctx.fillStyle = '#5a4030'; ctx.fillRect(x - 8, Math.round(p.y) - 4, 16, 3); }
       glowDisc(ctx, x, y, 11, col, 0.16 + Math.sin(p.t * 3) * 0.04);
-      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x, Math.round(p.y) - (p.price ? 6 : 1), 7, 2, 0, 0, TAU); ctx.fill();
+      if (!stand) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x, Math.round(p.y) - (p.price ? 6 : 1), 7, 2, 0, 0, TAU); ctx.fill(); }
       drawItemIcon(ctx, p.item, x, y, 1);
     },
     prompt: (p, g) => (p.price ? `Buy · ${p.price} brass` : 'Take'),
     interact: (p, g) => g.takeItem(p),
-    light: (p) => ({ x: p.x, y: p.y - 15, r: 40 + p.item.rarity * 8, color: RARITY[p.item.rarity].color, a: 0.5 }),
+    light: (p) => ({ x: p.x, y: p.y - (p.price ? 30 : 15), r: 40 + p.item.rarity * 8, color: RARITY[p.item.rarity].color, a: 0.5 }),
   },
   merchant: {
     init: (p) => { p.facing = 1; p.w = 20; p.h = 36; p.line = 0; },
     update: (p, g) => { p.facing = Math.sign(g.player.x - p.x) || 1; },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
+      if (sprite(ctx, 'prop/stall', x, y + 1)) { npc(ctx, p, 'merchant'); return; }
       ctx.fillStyle = '#07090d'; ctx.fillRect(x - 18, y - 12, 12, 12); ctx.fillStyle = '#5a4030'; ctx.fillRect(x - 17, y - 11, 10, 10); ctx.fillStyle = '#e0a83a'; ctx.fillRect(x - 15, y - 13, 6, 2);
       npc(ctx, p, 'merchant');
     },
@@ -285,6 +323,11 @@ const PROP_TYPES = {
     init: (p) => { p.w = 26; p.h = 30; p.used = false; },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
+      if (sprite(ctx, 'prop/altar', x, y + 1)) {
+        if (p.used) return;
+        for (let i = 0; i < 3; i++) { const a = p.t * 1.2 + i * TAU / 3, cx = x + Math.cos(a) * 11, cy = y - 44 + Math.sin(a) * 3; glowDisc(ctx, cx, cy, 3.4, '#b684f5', 0.35); ctx.fillStyle = '#e6d0ff'; ctx.fillRect(Math.round(cx) - 1, Math.round(cy) - 1, 2, 2); }
+        return;
+      }
       ctx.fillStyle = '#07090d'; ctx.fillRect(x - 13, y - 5, 26, 5); ctx.fillRect(x - 9, y - 16, 18, 12); ctx.fillRect(x - 12, y - 20, 24, 5);
       ctx.fillStyle = '#3a4250'; ctx.fillRect(x - 12, y - 4, 24, 3); ctx.fillRect(x - 8, y - 15, 16, 11); ctx.fillRect(x - 11, y - 19, 22, 3);
       if (p.used) return;
@@ -292,13 +335,14 @@ const PROP_TYPES = {
     },
     prompt: (p) => (p.used ? null : 'Choose a rite'),
     interact: (p, g) => g.menuRites(p),
-    light: (p) => (p.used ? null : { x: p.x, y: p.y - 28, r: 64, color: '#b684f5', a: 0.7 }),
+    light: (p) => (p.used ? null : { x: p.x, y: p.y - 36, r: 64, color: '#b684f5', a: 0.7 }),
   },
   forge: {
     init: (p) => { p.w = 30; p.h = 26; },
     update: (p, g) => { if (Math.random() < 0.2) g.fx.part({ x: p.x - 6 + rnd(-4, 4), y: p.y - 16, vx: rnd(-10, 10), vy: -rnd(30, 70), life: 0.6, max: 0.6, size: 1.4, color: '#ffb060', gravity: -30, drag: 1, glow: true, shrink: true }); },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
+      if (sprite(ctx, 'prop/forge', x, y + 1)) return;
       ctx.fillStyle = '#07090d'; ctx.fillRect(x - 16, y - 18, 20, 18); ctx.fillStyle = '#3a3038'; ctx.fillRect(x - 15, y - 17, 18, 16);
       ctx.fillStyle = '#ff8a3a'; ctx.fillRect(x - 12, y - 12, 12, 7); ctx.fillStyle = '#ffe9a8'; ctx.fillRect(x - 10, y - 10 + Math.round(Math.sin(p.t * 9)), 8, 3);
       ctx.fillStyle = '#07090d'; ctx.fillRect(x + 6, y - 9, 12, 4); ctx.fillRect(x + 9, y - 6, 6, 6); ctx.fillStyle = '#5a6270'; ctx.fillRect(x + 7, y - 8, 10, 2); ctx.fillRect(x + 10, y - 6, 4, 5);
@@ -309,9 +353,10 @@ const PROP_TYPES = {
   },
   fountain: {
     init: (p) => { p.w = 30; p.h = 26; p.used = false; },
-    update: (p, g) => { if (!p.used && Math.random() < 0.3) g.fx.part({ x: p.x + rnd(-2, 2), y: p.y - 22, vx: rnd(-22, 22), vy: -rnd(20, 50), life: 0.5, max: 0.5, size: 1.4, color: '#9ae8ff', gravity: 300, drag: 0.5, glow: true, shrink: true }); },
+    update: (p, g) => { if (!p.used && Math.random() < 0.3) g.fx.part({ x: p.x + rnd(-2, 2), y: p.y - (art('prop/fountain') ? 34 : 22), vx: rnd(-22, 22), vy: -rnd(20, 50), life: 0.5, max: 0.5, size: 1.4, color: '#9ae8ff', gravity: 300, drag: 0.5, glow: true, shrink: true }); },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
+      if (sprite(ctx, 'prop/fountain', x, y + 1)) return;
       ctx.fillStyle = '#07090d'; ctx.fillRect(x - 15, y - 9, 30, 9); ctx.fillRect(x - 3, y - 22, 6, 14);
       ctx.fillStyle = '#3a4250'; ctx.fillRect(x - 14, y - 8, 28, 7); ctx.fillRect(x - 2, y - 21, 4, 13);
       ctx.fillStyle = p.used ? '#1c2430' : '#58d6c9'; ctx.fillRect(x - 12, y - 8, 24, 2);
@@ -330,6 +375,7 @@ const PROP_TYPES = {
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y - 22 + Math.sin(p.t * 2) * 3);
       glowDisc(ctx, x, y, 14, '#58d6c9', 0.2);
+      if (sprite(ctx, 'pick/sigil_' + p.sigil, x, y, 1, 0.5, 0.5)) return;
       ctx.save(); ctx.translate(x, y); ctx.rotate(p.t * 0.8);
       ctx.strokeStyle = '#07090d'; ctx.lineWidth = 4; ctx.strokeRect(-6, -6, 12, 12); ctx.strokeStyle = '#58d6c9'; ctx.lineWidth = 2; ctx.strokeRect(-6, -6, 12, 12);
       ctx.restore();
