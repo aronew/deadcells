@@ -154,7 +154,8 @@ export class Struct {
 //   exit room is its own gate), then combat rooms spread along the spine, reward rooms inline 2/3
 //   of the time and on a dead end 1/3, an optional elite room, and teleporters last.
 // Boss levels and the rest stop are fixed paths with no teleporters.
-export function buildTree(biome, rng) {
+// difficulty: an exit with minDifficulty above it is not built (world.js); exit rooms keep their index
+export function buildTree(biome, rng, difficulty = 0) {
   const s = new Struct(rng);
   if (biome.fixed) {
     s.noTeleport = true;
@@ -169,7 +170,11 @@ export function buildTree(biome, rng) {
   const sc = biome.script;
   const start = s.node('entrance', { id: 'start' });
   const x = start.chain(s.cross('cross'));
-  const ends = biome.exits.map((ex, i) => { x.chain(s.node('exit', { id: 'exit' + i, exit: i, gate: ex.gate || null })); return 'exit' + i; });
+  const live = biome.exits.map((ex, i) => ({ ex, i })).filter((o) => (o.ex.minDifficulty || 0) <= difficulty);
+  // an outdoor biome's spine is the skyline, one room wide: its other exits drop below it later
+  const below = biome.outdoor ? live.filter((o) => o.i > 0) : [];
+  const ends = live.filter((o) => !below.includes(o))
+    .map(({ ex, i }) => { x.chain(s.node('exit', { id: 'exit' + i, exit: i, gate: ex.gate || null })); return 'exit' + i; });
   s.addRooms('combat', rng.int(sc.combat[0], sc.combat[1]), 'start', ends, 1);
   for (const r of sc.rewards) {
     const n = Array.isArray(r.count) ? rng.int(r.count[0], r.count[1]) : (r.count ?? 1);
@@ -178,6 +183,14 @@ export function buildTree(biome, rng) {
       const op = r.op || 'branchOrAddBetween';
       s[op](s.node(r.type), 'start', ends, r.minDist ?? 1);
     }
+  }
+  if (below.length) {
+    // each hangs off its own skyline room, a combat room then the exit, like a dead end that goes on
+    const spine = rng.shuffle([...s.mainPath()].filter((n) => n.type === 'combat' && n.children.length === 1));
+    below.forEach(({ ex, i }, k) => {
+      const at = spine[k % Math.max(1, spine.length)] || x;
+      at.chain(s.node('combat')).chain(s.node('exit', { id: 'exit' + i, exit: i, gate: ex.gate || null }));
+    });
   }
   if (!s.addEliteRoom(sc.eliteRoom ?? 0, biome.outdoor) && biome.guardianSigil) {
     // the guardian carries a sigil the world graph needs: it must exist, so fall back to a dead end

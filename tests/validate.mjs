@@ -5,11 +5,13 @@ import { parseTemplate, applyBlocks, generateLevel, growVine, DOOR_SIZE } from '
 import { BIOMES } from '../src/world/biomes.js';
 import { LOOT as ECON, BIOME_LOOT, priceOf, prettify } from '../src/world/loot.js';
 import { buildReach, gridView } from '../src/world/reach.js';
+import { checkWorld, runLengths, exitsAt, diffStep, MAX_DIFFICULTY } from '../src/world/world.js';
 import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE } from '../src/world/tiles.js';
 
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 const nLevels = args.includes('--levels') ? Number(args[args.indexOf('--levels') + 1]) : 2;
+const DIFF = args.includes('--difficulty') ? Number(args[args.indexOf('--difficulty') + 1]) : 0;
 let errors = 0, warnings = 0;
 const err = (id, msg) => { errors++; console.log(`  ERROR ${id}: ${msg}`); };
 const warn = (id, msg) => { warnings++; console.log(`  warn  ${id}: ${msg}`); };
@@ -115,6 +117,15 @@ function checkVariant(def, t, id) {
   return first.nodes.size;
 }
 
+// the world graph (the kit's world rules): layers, exits, locks, an open way into every biome
+console.log('== world graph');
+for (const p of checkWorld()) err('world', p);
+for (let d = 0; d <= MAX_DIFFICULTY; d++) {
+  const runs = runLengths(d), b = runs.map((r) => r.biomes), bosses = new Set(runs.map((r) => r.bosses));
+  if (bosses.size !== 1 || !bosses.has(3)) err('world', `difficulty ${d}: a run meets ${[...bosses].join('/')} bosses, the kit has 3`);
+  if (d === 0 || d === MAX_DIFFICULTY) console.log(`  difficulty ${d}: ${runs.length} routes, ${Math.min(...b)}-${Math.max(...b)} biomes and 3 bosses each`);
+}
+
 console.log('== templates');
 let t0 = Date.now(), count = 0;
 for (const def of ROOM_DEFS) { if (only && def.id !== only) continue; checkTemplate(def); count++; }
@@ -127,7 +138,7 @@ if (!only && nLevels > 0) {
       const seed = 4242 + s * 977;
       const tag = `${biome.id}#${seed}`;
       let L;
-      try { L = generateLevel(biome, seed, { sigils: { rootcall: true }, altarMisses: 6 }); } catch (e) { err(tag, e.message); continue; }
+      try { L = generateLevel(biome, seed, { sigils: { rootcall: true }, altarMisses: 6, difficulty: DIFF }); } catch (e) { err(tag, e.message); continue; }
       const tiles = Uint8Array.from(L.tiles);
       for (let i = 0; i < tiles.length; i++) if (tiles[i] === BREAKABLE || tiles[i] === CRACKED) tiles[i] = EMPTY;
       const g = gridView(L.w, L.h, tiles, L.flags);
@@ -164,6 +175,10 @@ if (!only && nLevels > 0) {
       }
       checkDecor(L, tag);
       checkLoot(L, biome, seed, tag);
+      // the difficulty step: its exits only, and roster rows that wait for a step stay out below it
+      if (!biome.rest && !biome.fixed && L.exits.length !== exitsAt(biome, DIFF).length) err(tag, `${L.exits.length} exits at difficulty ${DIFF}, the graph has ${exitsAt(biome, DIFF).length}`);
+      const late = new Set((biome.roster || []).filter((r) => (r.minDifficulty || 0) > DIFF).map((r) => r.type));
+      for (const sp of L.spawns) if (sp.type === 'enemy' && late.has(sp.kind || sp.enemy)) err(tag, `${sp.kind || sp.enemy} before its difficulty step`);
       const roles = {};
       for (const room of L.rooms) roles[room.role] = (roles[room.role] || 0) + 1;
       console.log(`  ${tag.padEnd(18)} ${L.rooms.length} rooms (${Object.entries(roles).map(([k, v]) => k + ' ' + v).join(', ')}), ${L.enemyCount} enemies, max repeat ${L.repeats ?? '-'}, ${L.tries ?? '-'} tries, ${Date.now() - t1}ms`);
@@ -219,13 +234,14 @@ function checkLoot(L, biome, seed, tag) {
     const total = mobs.reduce((a, m) => a + m.gold, 0) + ground.reduce((a, s) => a + s.amount, 0);
     if (total !== E.minGold) err(tag, `gold placed ${total} != budget ${E.minGold}`);
     const regular = mobs.filter((m) => !m.elite);
-    if (regular.length && E.gold.enemies / (E.minGold - E.gold.gems - E.gold.elites) > 0.62) err(tag, 'more than ~half the gold went to kills');
+    // a crowded level can hit the kit's 20-a-kill floor [m], which may take more than half
+    if (regular.length && E.gold.perEnemy > ECON.minPerEnemy && E.gold.enemies / (E.minGold - E.gold.gems - E.gold.elites) > 0.62) err(tag, 'more than ~half the gold went to kills');
     for (const m of mobs.filter((q) => q.elite)) {
       if (m.currency !== ECON.eliteCurrency) err(tag, 'an elite without its 7 resonance');
       if (!m.carry.some((c) => c.item && c.level === E.lootLevel + 2)) err(tag, 'an elite without its +2 item');
     }
-    const cur = regular.reduce((a, m) => a + m.currency, 0), want = regular.length * (1 + (BIOME_LOOT[biome.id]?.currencyBonus || 0)) * ECON.currencyRatio;
-    if (Math.abs(cur - want) > want * ECON.currencySpread + 1) err(tag, `${cur} resonance on ${regular.length} enemies (about ${want.toFixed(1)})`);
+    const cur = regular.reduce((a, m) => a + m.currency, 0), passes = diffStep('currencyPasses', DIFF), want = passes * regular.length * (1 + (BIOME_LOOT[biome.id]?.currencyBonus || 0)) * ECON.currencyRatio;
+    if (Math.abs(cur - want) > want * ECON.currencySpread + passes) err(tag, `${cur} resonance on ${regular.length} enemies (about ${want.toFixed(1)})`);
     if (regular.length && !regular.some((m) => m.carry.some((c) => c.food))) err(tag, 'no enemy carries food');
   }
   for (const s of L.spawns) {
@@ -236,7 +252,7 @@ function checkLoot(L, biome, seed, tag) {
   }
   if (E.blueprints.length > (boss ? 1 : 2) || new Set(E.blueprints).size !== E.blueprints.length) err(tag, `blueprints ${E.blueprints.join(',')}`);
   if (E.twoStat > ECON.twoStatMax) err(tag, 'too many two-stat scrolls');
-  const again = generateLevel(biome, seed, { sigils: { rootcall: true }, altarMisses: 6 }).loot;
+  const again = generateLevel(biome, seed, { sigils: { rootcall: true }, altarMisses: 6, difficulty: DIFF }).loot;
   if (JSON.stringify(again) !== JSON.stringify(E)) err(tag, 'the same seed gave different loot');
 }
 // the kit's worked example: a melee weapon with two affixes (0.6) at level 5 costs 3,200

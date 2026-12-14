@@ -685,7 +685,7 @@ export class Enemy {
       const pz = this.pose(L);
       this.lastPose = pz;
       if (this.dead) { pz.rot = -this.deadT * 5 * Math.sign(this.vx || 1) * this.facing; pz.pivotY = -this.h * 0.4; }
-      const f = { x: this.x, y: this.y, facing: this.facing, look: L, pose: pz, flash, flashColor, alpha, weapon: def.weapon, offhand: def.offhand, shield: def.shield, t: this.t, vx: this.vx, vy: this.vy, scale: this.scale, hot: this.enraged,
+      const f = { x: this.x, y: this.y, facing: this.facing, look: L, pose: pz, flash, flashColor, alpha, weapon: def.weapon, offhand: def.offhand, shield: this.shieldGone ? null : def.shield, t: this.t, vx: this.vx, vy: this.vy, scale: this.scale, hot: this.enraged,
         shieldColor: '#6f7986', shieldFlash: this.guardFlash > 0 ? 0.7 : 0 };
       if (def.shield && !this.dead) { pz.shieldUp = this.blocks(null, -this.facing) ? 1 : 0; if (pz.shieldUp) { pz.handB = [8, 2]; pz.off = 0; } }
       if (def.offhand === 'bow' && A && A.a.anim === 'shoot') { pz.off = A.aim ? clamp(Math.atan2(Math.sin(A.aim), Math.abs(Math.cos(A.aim))), -1, 1) : 0; pz.handB = [9, -1 + pz.off * 5]; pz.handF = [9 - (pz.draw || 0) * 8, -1 + pz.off * 2]; }

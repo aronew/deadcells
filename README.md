@@ -11,7 +11,8 @@ corners and edges pushed by noise (floors stay true to the collision, walls and 
 with roots, hooks, cages, banners, graves and grass in the same black; platforms, ladders and that dressing are
 painted silhouette pieces, not shapes drawn in code. Behind it, three painted colour layers per biome, most of them
 interiors (ossuary vaults, a cistern, a foundry, a casting pit, a reliquary nave, a cloister) and two open to the sky
-(the ramparts and the crown), with mist between them and lamps that glow and flicker. The hero, enemies and sound
+(the ramparts and the crown). The six newer levels borrow those paintings, regraded through their own colours, until
+they get their own (`art` in `src/world/biomes.js`), with mist between them and lamps that glow and flicker. The hero, enemies and sound
 are still drawn and synthesised in code; the hero has a prompt book for his drawn sprites (see **The hero** below).
 
 No dependencies, no build step needed to play: plain ES modules and a 2D canvas.
@@ -69,10 +70,13 @@ moves by sub-pixels so nothing shimmers.
 - **Between biomes** you reach the Lull: refill the flask, bank resonance with the Tuner for permanent unlocks
   (the forge's upgrade chances, more flasks, and the gear whose blueprints you have found), take a rite, refine
   or reroll an item at the anvil for brass, then pick the next portal.
-- **Routes branch.** Undercroft, then Rookery Heights or the Sump, then the Bellfounder, then the Foundry or the
-  Reliquary, then the Belfry Crown. The second road of each fork is sealed until you take a sigil from an elite
-  guardian on the road before it, so dying opens new ground. Sigils also grow vines and break cracked floors in
+- **Routes branch.** Nine layers, about six biomes and three bosses a run: the Undercroft; Rookery Heights or the
+  Sump; the Chandlery or the Gallows Walk; the Bellfounder; the Foundry or the Reliquary; the Weir or the
+  Scriptorium; the Gaoler; the Bellframe; the Belfry Crown. Sigils from elite guardians open direct roads, and
+  higher tolls open more (see **How the world is laid out**). Sigils also grow vines and break cracked floors in
   levels you have already seen.
+- **Tolls.** Beating the Belfry Crown opens the next of six difficulty steps, chosen on the title screen with
+  left and right.
 - **Secrets.** Cracked walls hide rooms. Cursed chests pay well and make the next blow fatal until ten kills
   lift the curse.
 
@@ -107,6 +111,48 @@ npm test
 
 runs the template checks (every room with its random blocks all off and all on) and generates levels for every
 biome through that proof. `node tests/gen.mjs all` builds 60 levels per biome and prints room and enemy counts.
+
+## How the world is laid out
+
+The run follows the level kit's world graph (`src/world/world.js`, with each biome's `depth` and `exits` in
+`src/world/biomes.js`). `tests/validate.mjs` checks every rule below.
+
+| Depth | Layer | Levels |
+| --- | --- | --- |
+| 0 | start | Undercroft |
+| 1 | early | Rookery Heights, the Sump |
+| 2 | early | the Chandlery, the Gallows Walk |
+| 3 | boss | the Bellfounder |
+| 4 | mid | the Foundry, the Reliquary |
+| 5 | mid | the Weir, the Scriptorium |
+| 6 | boss | the Iron Gaol (the Gaoler) |
+| 7 | late | the Bellframe |
+| 8 | final boss | the Belfry Crown |
+
+- **Exits.** Each biome has 2-4 exits into the next layer, or 1-2 into a boss. A boss fans out to every biome of
+  the next band. Rookery Heights also links sideways to the Sump, and the Foundry to the Reliquary.
+- **Gates are shortcuts.** The first exit is always open, and every biome keeps an open way in. Of the extra
+  exits about half are locked. The Sigil of Rootcall (from the Rookery's guardian) opens the Undercroft's road to
+  the Sump and the Foundry's to the Scriptorium; the Sigil of the Breaker (from the Sump's guardian) opens the
+  Bellfounder's road to the Reliquary. Before you hold them, the Rookery's side door reaches the Sump and the
+  Foundry's reaches the Reliquary. Two more roads wait for a difficulty step: the Sump to the Chandlery from the
+  Second Toll, the Reliquary to the Weir from the Third.
+- **A rest stop on every edge.** The Lull sits between every two levels.
+- **Per-level numbers.** Enemy density stays at 0.55-1.2 and does not climb with depth. Danger comes from the
+  tier instead (1 at the start up to 5.6 at the crown, the kit's depth curve scaled to this game's combat). Loot
+  level is 1 + 0.75 a depth, and each biome has either an elite room or wandering elites, rarely both.
+- **Difficulty steps** (the tolls), each opened by beating the crown on the one before:
+
+| Toll | Loot level | Resonance passes | Density | Elites | Fountain | Also |
+| --- | --- | --- | --- | --- | --- | --- |
+| First | +0 | 1 | +0 | +0 | flask and half your health | |
+| Second | +0 | 1 | +0.05 | +0 | flask only | a new road; new enemies join some rosters |
+| Third | +0 | 2 | +0.1 | +0 | flask only | another new road and more new enemies; a bonus scroll in early biomes |
+| Fourth | +1 | 2 | +0.1 | +1 | one draught | a bonus scroll in every biome |
+| Fifth | +3 | 3 | +0.1 | +2 | dry | |
+| Last | +3 | 3 | +0.1 | +2 | dry | |
+
+  The Tuner sells a fourth flask (the kit's 0-4 charges).
 
 ## Combat feel
 

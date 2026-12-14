@@ -7,8 +7,9 @@ import { mixHex, rgba, hash2, TAU } from '../core/util.js';
 import { makeCanvas } from './terrain.js';
 import { art } from './art.js';
 
-// biomes that borrow another's painted layers when they have none of their own
-const ART_ALIAS = {};
+// A biome with no painted layers of its own borrows another's (its visuals' `art`), regraded harder
+// through its own ramp (`grade`) so it reads as a different place; paint bg/<id>_far|mid|near to replace.
+const artAlias = (biome) => (biome.visuals || {}).art || null;
 // How far each layer slides with the camera: the kit's scroll factors (far 0.02-0.3, mid 0.4-0.7,
 // near 0.8-0.95). Vertical travel is compressed, as the kit's scrollY is lower than its scrollX.
 const DEPTH = { far: { z: 0.12 }, mid: { z: 0.45 }, near: { z: 0.8 } };
@@ -346,7 +347,7 @@ export class Background {
       x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, 512, 96);
       x.globalCompositeOperation = 'source-over';
     });
-    const pick = (l) => art(`bg/${biome.id}_${l}`) || (ART_ALIAS[biome.id] ? art(`bg/${ART_ALIAS[biome.id]}_${l}`) : null);
+    const pick = (l) => art(`bg/${biome.id}_${l}`) || (artAlias(biome) ? art(`bg/${artAlias(biome)}_${l}`) : null);
     const far = pick('far');
     if (far) { this.buildArt(p, seed, vw, vh, pick); return; }
     const kit = KITS[p.kit] || KITS.hall;

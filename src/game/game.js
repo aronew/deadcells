@@ -1,7 +1,8 @@
 // The run: biome to biome, death to death. Owns the world state and the rules that tie it together.
 import { RNG, clamp } from '../core/util.js';
 import { T, F_VINE } from '../world/tiles.js';
-import { BIOMES, FIRST_BIOME, BIOME_STAGE } from '../world/biomes.js';
+import { BIOMES, FIRST_BIOME } from '../world/biomes.js';
+import { DIFFICULTY, MAX_DIFFICULTY, diffStep, exitsAt } from '../world/world.js';
 import { generateLevel, growVine } from '../world/levelgen.js';
 import { Level } from '../world/level.js';
 import { Fx } from './fx.js';
@@ -22,6 +23,7 @@ const START_POOL = ['sabre', 'bow', 'buckler', 'firepot', 'snare', 'fangs', 'nee
 export const UNLOCKS = [
   { id: 'flask2', name: 'Second Draught', desc: 'Carry one more healing flask.', cost: 20 },
   { id: 'flask3', name: 'Third Draught', desc: 'Carry one more healing flask.', cost: 60, needs: 'flask2' },
+  { id: 'flask4', name: 'Fourth Draught', desc: 'Carry one more healing flask.', cost: 120, needs: 'flask3' },   // [m] 0-4 charges
   { id: 'purse', name: 'Sewn Purse', desc: 'Begin each life with 1,000 brass.', cost: 15 },
   { id: 'heirloom', name: 'Heirloom Edge', desc: 'Begin each life with a Fine sabre.', cost: 40 },
   { id: 'rite', name: 'First Rite', desc: 'Begin each life with one random rite.', cost: 80 },
@@ -80,7 +82,7 @@ export class Game {
 
   // ------------------------------------------------------------ persistence
   loadMeta() {
-    const base = { v: 1, sigils: {}, unlocked: [], found: [], forge: [0, 0, 0], upgrades: {}, resonance: 0, muted: false, stats: { runs: 0, wins: 0, kills: 0, best: 0, bosses: 0 } };
+    const base = { v: 1, sigils: {}, unlocked: [], found: [], forge: [0, 0, 0], difficulty: 0, maxDifficulty: 0, upgrades: {}, resonance: 0, muted: false, stats: { runs: 0, wins: 0, kills: 0, best: 0, bosses: 0 } };
     try {
       const raw = this.storage.get();
       if (raw) {
@@ -99,13 +101,14 @@ export class Game {
   rollItem(level, opts = {}) { return rollLoot(new RNG((Math.random() * 1e9) | 0), this.lootPool(), level, { forge: this.forgeChances(), ...opts }); }
 
   // ------------------------------------------------------------ run flow
-  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0, shopStreak: 0, altarMisses: 0, pairBias: LOOT.pairBias.slice() }; }
+  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0, shopStreak: 0, altarMisses: 0, pairBias: LOOT.pairBias.slice(), difficulty: 0 }; }
   startRun() {
     const up = this.meta.upgrades;
     this.run = this.blankRun();
+    this.run.difficulty = Math.min(this.meta.difficulty || 0, this.meta.maxDifficulty || 0);
     this.state = 'play'; this.summary = null; this.boss = null;
     const p = this.player = new Player(this);
-    p.flaskMax = 1 + (up.flask2 ? 1 : 0) + (up.flask3 ? 1 : 0); p.flask = p.flaskMax;
+    p.flaskMax = 1 + (up.flask2 ? 1 : 0) + (up.flask3 ? 1 : 0) + (up.flask4 ? 1 : 0); p.flask = p.flaskMax;
     p.weapons[0] = makeItem('sabre', 1, up.heirloom ? 1 : 0);
     p.brass = up.purse ? 1000 : 0;
     if (up.rite) { const ids = Object.keys(RITES); p.perks.add(ids[(Math.random() * ids.length) | 0]); }
@@ -123,9 +126,9 @@ export class Game {
   }
   loadBiome(id, title = false) {
     const biome = BIOMES[id], run = this.run, p = this.player;
-    if (!biome.rest) { run.tier = biome.tier; run.stage = BIOME_STAGE[id]; run.path.push(id); this.meta.stats.best = Math.max(this.meta.stats.best, run.stage); }
+    if (!biome.rest) { run.tier = biome.tier; run.stage = biome.depth + 1; run.path.push(id); this.meta.stats.best = Math.max(this.meta.stats.best, run.stage); }
     const seed = (run.seed + run.path.length * 9973 + (biome.rest ? 7 : 0)) >>> 0;
-    const data = generateLevel(biome, seed, { sigils: this.meta.sigils, found: this.meta.found, altarMisses: run.altarMisses });
+    const data = generateLevel(biome, seed, { sigils: this.meta.sigils, found: this.meta.found, altarMisses: run.altarMisses, difficulty: run.difficulty || 0 });
     const L = this.level = new Level(data, biome);
     if (!biome.rest && !biome.boss) run.altarMisses = data.loot.altar ? 0 : run.altarMisses + 1;
     this.palette = biome.palette; this.biome = biome;
@@ -193,7 +196,8 @@ export class Game {
     this.audio.play('portal');
     if (biome.final) { this.fadeTo(() => this.victory(), 1.2); return; }
     if (biome.rest) { const dest = pr.dest; this.fadeTo(() => this.loadBiome(dest)); return; }
-    this.run.pending = biome.boss ? biome.exits : [biome.exits[pr.exit.index] || biome.exits[0]];
+    // a boss fans out to every biome of the next band (world.js); a biome's exit leads to one
+    this.run.pending = biome.boss ? exitsAt(biome, this.run.difficulty || 0) : [biome.exits[pr.exit.index] || biome.exits[0]];
     this.fadeTo(() => this.loadBiome('lull'));
   }
   onPlayerDeath() {
@@ -202,7 +206,7 @@ export class Game {
     this.audio.setMusic(null);
     this.meta.stats.kills += run.kills;
     this.summary = { title: 'THE BELL TOLLS FOR YOU', win: false, lines: [
-      ['Fell in', this.biome.rest ? 'The Lull' : this.biome.name], ['Slain', String(run.kills)], ['Brass gathered', String(run.brass)],
+      ['Fell in', this.biome.rest ? 'The Lull' : this.biome.name], ['Depth', `${Math.max(0, run.stage - 1)} of 8   ·   ${DIFFICULTY.names[run.difficulty || 0]}`], ['Slain', String(run.kills)], ['Brass gathered', String(run.brass)],
       ['Resonance lost', String(p.resonance)], ['Time', fmtTime(run.time)],
     ], tip: TIPS[(Math.random() * TIPS.length) | 0] };
     this.saveMeta();
@@ -211,10 +215,18 @@ export class Game {
     const p = this.player, run = this.run;
     this.state = 'victory'; this.endT = 0;
     this.meta.stats.wins++; this.meta.stats.kills += run.kills; this.meta.resonance += p.resonance;
+    // [m] beating the final boss opens the next difficulty step
+    const d = run.difficulty || 0, opened = d >= (this.meta.maxDifficulty || 0) && d < MAX_DIFFICULTY;
+    if (opened) { this.meta.maxDifficulty = d + 1; this.meta.difficulty = d + 1; }
+    // a full run is nine levels: the route wraps onto as many rows as it needs
+    const route = [];
+    for (const n of run.path.map((id) => BIOMES[id].name.replace('The ', ''))) {
+      if (route.length && (route[route.length - 1] + ' > ' + n).length <= 52) route[route.length - 1] += ' > ' + n; else route.push(n);
+    }
     this.summary = { title: 'THE BELL IS SILENT', win: true, lines: [
-      ['Route', run.path.map((id) => BIOMES[id].name.replace('The ', '')).join(' > ')], ['Slain', String(run.kills)], ['Blows taken', String(run.hitsTaken)],
+      ...route.map((r, i) => [i ? '' : 'Route', r + (i < route.length - 1 ? ' >' : '')]), ['Toll', DIFFICULTY.names[d]], ['Slain', String(run.kills)], ['Blows taken', String(run.hitsTaken)],
       ['Resonance banked', String(p.resonance)], ['Time', fmtTime(run.time)],
-    ], tip: 'The citadel will rise again, reshuffled. Other roads are still sealed.' };
+    ], tip: opened ? `The ${DIFFICULTY.names[d + 1]} is open: more elites, deeper loot, a drier fountain.` : 'The citadel will rise again, reshuffled. Other roads are still sealed.' };
     p.resonance = 0;
     this.audio.setMusic(null); this.audio.play('victory');
     this.saveMeta();
@@ -442,6 +454,10 @@ export class Game {
       this.time += dt; this.player.animT += dt;
       for (const pr of this.props) pr.update(this, dt);
       fx.update(dt, this.level); this.renderer.updateCamera(this, dt);
+      const top = this.meta.maxDifficulty || 0;
+      if (top > 0 && (inp.pressed.left || inp.pressed.right)) {
+        this.meta.difficulty = clamp((this.meta.difficulty || 0) + (inp.pressed.right ? 1 : -1), 0, top); this.saveMeta(); this.audio.play('ui');
+      }
       if (inp.pressed.confirm) { this.audio.unlock(); this.audio.play('uiOk'); this.fadeTo(() => this.startRun(), 0.8); }
       return;
     }

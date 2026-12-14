@@ -14,11 +14,11 @@
 //   blueprints two passes; each type with N enemies drops one with p = 1 - (1 - chance)^N [m]
 // The game reads these when an enemy dies or a chest opens (game.js, enemies.js).
 import { ParkMiller } from '../core/util.js';
-import { BIOME_STAGE } from './biomes.js';
+import { diffStep } from './world.js';
 
 export const LOOT = {
   // gold
-  minGold: [2500, 3000, 3000, 3500, 4000],        // [m] 2,500 early ... 4,000 at the end, by depth 0-4
+  minGold: [2500, 2500, 3000, 2500, 3000, 3500, 3000, 4000, 3000],   // [m] by depth 0-8 (the kit's per-level table)
   gem: { small: 100, medium: 250, big: 500, huge: 1000 },   // ours: the kit gives no gem values
   hiddenMediumChance: 0.3,                         // [m] gems in walls: one small, then 30% medium else small
   eliteGold: 500, eliteSpread: 0.1,                // [m] 500 x U(0.9, 1.1)
@@ -26,8 +26,8 @@ export const LOOT = {
   pile: 350, pileSpread: 0.1,                      // [m]
   pickupsPerEnemy: 6,                              // [m] an enemy's gold drops as up to 6 pickups
   // currency (resonance)
-  currencyRatio: 0.25, currencySpread: 0.2, currencyPasses: 1,     // [m] difficulty 0: one pass
-  eliteCurrency: 7, bossCurrency: { founder: 20, hierophant: 40 }, // [m] bosses 5-40, final bosses 40
+  currencyRatio: 0.25, currencySpread: 0.2,                        // [m] passes by difficulty: world.js
+  eliteCurrency: 7, bossCurrency: { founder: 20, gaoler: 30, hierophant: 40 }, // [m] bosses 5-40, final bosses 40
   chestCurrencyChance: 0.15, chestCurrency: 5, mimicChance: 0.04, mimicCurrency: 8,   // [m]
   // items
   itemsOnEnemies: [{ v: 0, w: 200 }, { v: 1, w: 15 }, { v: 2, w: 3 }],   // [m]
@@ -55,7 +55,9 @@ export const LOOT = {
 // Biome currency bonus, 0-0.8 in the kit [m]; deeper and more hidden biomes pay more.
 export const BIOME_LOOT = {
   undercroft: { currencyBonus: 0 }, rookery: { currencyBonus: 0.2 }, sump: { currencyBonus: 0.4 },
-  founder: { currencyBonus: 0 }, foundry: { currencyBonus: 0.4 }, reliquary: { currencyBonus: 0.8 }, crown: { currencyBonus: 0 },
+  chandlery: { currencyBonus: 0.2 }, gallows: { currencyBonus: 0.5 },
+  founder: { currencyBonus: 0 }, foundry: { currencyBonus: 0.4 }, reliquary: { currencyBonus: 0.8 },
+  weir: { currencyBonus: 0.3 }, scriptorium: { currencyBonus: 0.8 }, gaol: { currencyBonus: 0 }, bellframe: { currencyBonus: 0.3 }, crown: { currencyBonus: 0 },
 };
 
 // Which enemy carries which blueprint, at what rarity. Bosses always drop theirs.
@@ -64,15 +66,15 @@ export const BLUEPRINTS = {
   archer: [['rime', 'uncommon']], warden: [['knell', 'uncommon']], chanter: [['ghoststep', 'uncommon']],
   thrall: [['cannon', 'uncommon']], gloomwing: [['lash', 'uncommon']], skitter: [],
 };
-export const BOSS_BLUEPRINT = { founder: 'maul' };
+export const BOSS_BLUEPRINT = { founder: 'maul', gaoler: 'lash' };
 
 // [m] below 10 round up; below 500 to 10; below 5,000 to 50; otherwise to 100
 export const prettify = (x) => (x < 10 ? Math.ceil(x) : x < 500 ? Math.round(x / 10) * 10 : x < 5000 ? Math.round(x / 50) * 50 : Math.round(x / 100) * 100);
 // [m] price = prettify(base x (1 + sum of affix cost impacts) + 100 x (itemLevel - 1))
 export const priceOf = (base, affixCost, itemLevel) => prettify(Math.round(base * (1 + affixCost) + LOOT.itemLevelPrice * (itemLevel - 1)));
-// [m] about 1 + 0.75 x depth
-export const lootLevelAt = (depth) => Math.round(1 + 0.75 * depth);
-export const depthOf = (biome) => Math.max(0, (BIOME_STAGE[biome.id] || 1) - 1);
+// [m] about 1 + 0.75 x depth, plus the difficulty step's extra loot level
+export const lootLevelAt = (depth, difficulty = 0) => Math.round(1 + 0.75 * depth) + diffStep('extraLootLevel', difficulty);
+export const depthOf = (biome) => Math.max(0, biome.depth || 0);
 export const minGoldAt = (depth) => LOOT.minGold[Math.min(LOOT.minGold.length - 1, depth)];
 // Gold piles in pickups: up to 6 per enemy.
 export const goldPickups = (amount) => Math.max(1, Math.min(LOOT.pickupsPerEnemy, Math.round(amount / 6)));
@@ -86,7 +88,8 @@ const weighted = (rng, list) => { let t = 0; for (const o of list) t += o.w; let
 // ctx: { found: blueprint ids already found, altarMisses, floorSpot(level, room, rng, spawns) }
 export function planLoot(level, biome, seed, ctx = {}) {
   const rng = new ParkMiller(((seed ^ 0x10075) >>> 0) + 1);
-  const depth = depthOf(biome), lootLevel = lootLevelAt(depth), minGold = minGoldAt(depth);
+  const difficulty = ctx.difficulty || 0;
+  const depth = depthOf(biome), lootLevel = lootLevelAt(depth, difficulty), minGold = minGoldAt(depth);
   const out = level.loot = {
     depth, lootLevel, minGold,
     gold: { gems: 0, elites: 0, enemies: 0, perEnemy: 0, piles: 0, pileCount: 0, boss: 0 },
@@ -128,7 +131,9 @@ export function planLoot(level, biome, seed, ctx = {}) {
     // 3. about half of what is left goes to kills
     if (regular.length) {
       const share = LOOT.killShare[0] + (LOOT.killShare[1] - LOOT.killShare[0]) * rng.next();
-      const per = Math.max(LOOT.minPerEnemy, Math.round(budget * share / (regular.length + elites.length)));
+      // the kit's 20-a-kill floor, but never past the budget (a crowded high-difficulty level)
+      const per = Math.min(Math.max(LOOT.minPerEnemy, Math.round(budget * share / (regular.length + elites.length))),
+        Math.floor(Math.max(0, budget) / (regular.length * (1 + LOOT.perEnemySpread))));
       out.gold.perEnemy = per;
       for (const m of regular) { m.gold = Math.round(per * U(rng, LOOT.perEnemySpread)); budget -= m.gold; out.gold.enemies += m.gold; }
     }
@@ -158,7 +163,7 @@ export function planLoot(level, biome, seed, ctx = {}) {
 
   // currency: one unit to each of round(N x ...) different enemies, per pass
   const bonus = (BIOME_LOOT[biome.id] || {}).currencyBonus || 0;
-  for (let p = 0; p < LOOT.currencyPasses && regular.length; p++) {
+  for (let p = 0; p < diffStep('currencyPasses', difficulty) && regular.length; p++) {
     const k = Math.round(regular.length * (1 + (rng.chance(0.5) ? 1 : -1) * LOOT.currencySpread * rng.next()) * (1 + bonus) * LOOT.currencyRatio);
     const order = rng.shuffle(regular.slice());
     for (let i = 0; i < k; i++) { order[i % order.length].currency++; out.currency.enemies++; }
@@ -194,6 +199,15 @@ export function planLoot(level, biome, seed, ctx = {}) {
     } else if (s.type === 'shopItem') s.level = lootLevel + LOOT.bonus.shop;
   }
 
+  // [m] a difficulty step adds one more stat scroll to a biome, on a floor in a random room
+  out.bonusScroll = false;
+  if (biome.bonusScrollFrom && difficulty >= biome.bonusScrollFrom && ctx.floorSpot) {
+    const rooms = rng.shuffle(level.rooms.filter((r) => r.role === 'combat' || r.role === 'treasure' || r.role === 'vault'));
+    for (const room of rooms) {
+      const c = ctx.floorSpot(level, room, rng, spawns);
+      if (c) { spawns.push({ type: 'scroll', x: (c.x + 0.5) * 24, y: (c.y + 1) * 24, room: room.id, bonus: true }); out.bonusScroll = true; break; }
+    }
+  }
   // scrolls: up to two of the spots hold a two-stat scroll
   for (const s of rng.shuffle(spawns.filter((q) => q.type === 'scroll'))) {
     if (out.twoStat < LOOT.twoStatMax && rng.chance(LOOT.twoStatChance)) { s.two = true; out.twoStat++; }

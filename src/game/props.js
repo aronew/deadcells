@@ -3,6 +3,7 @@ import { clamp, rnd, TAU, lerp, rgba, mixHex } from '../core/util.js';
 import { KIT, lightAlpha, flicker } from '../world/decor.js';
 import { T } from '../world/tiles.js';
 import { BIOMES } from '../world/biomes.js';
+import { diffStep } from '../world/world.js';
 import { RARITY } from './items.js';
 import { LOOKS, poseIdle, drawFigure, drawWeapon, drawShield } from '../render/rig.js';
 import { dropBrass } from './entities.js';
@@ -531,9 +532,16 @@ const PROP_TYPES = {
       if (!p.used) { ctx.fillStyle = '#bff5ee'; ctx.fillRect(x - 12 + ((p.t * 14) % 20 | 0), y - 8, 3, 1); }
     },
     prompt: (p) => (p.used ? null : 'Drink'),
+    // [m] the difficulty step breaks it: 0 intact (flask and half your health), 1-2 the flask only,
+    // 3 one draught, 4+ dry
     interact: (p, g) => {
-      const pl = g.player; p.used = true; pl.flask = pl.flaskMax; pl.heal(Math.round(pl.maxHp * 0.5)); pl.rally = 0;
-      g.fx.burst(pl.x, pl.y - 20, 18, { color: '#58d6c9', speed: 80, life: 0.7, gravity: -120, glow: true }); g.audio.play('heal'); g.toast('Your flask is full again.');
+      const pl = g.player, lock = diffStep('fountain', g.run.difficulty || 0);
+      p.used = true;
+      if (lock >= 4) { g.toast('The fountain is dry.'); g.audio.play('deny'); return; }
+      if (lock >= 3) pl.flask = Math.min(pl.flaskMax, pl.flask + 1); else pl.flask = pl.flaskMax;
+      if (lock === 0) { pl.heal(Math.round(pl.maxHp * 0.5)); pl.rally = 0; }
+      g.fx.burst(pl.x, pl.y - 20, 18, { color: '#58d6c9', speed: 80, life: 0.7, gravity: -120, glow: true }); g.audio.play('heal');
+      g.toast(lock >= 3 ? 'A trickle: one draught.' : lock ? 'The basin is cracked, but your flask is full again.' : 'Your flask is full again.');
     },
     // full: 250 px, 2; drunk dry: 200 px, 0.5
     light: (p) => (p.used ? { x: p.x, y: p.y - 12, r: KIT.light.fountainEmpty.r, color: '#58d6c9', a: lightAlpha(KIT.light.fountainEmpty.i) } : { x: p.x, y: p.y - 12, r: KIT.light.fountain.r, color: '#58d6c9', a: lightAlpha(KIT.light.fountain.i) * 0.85 }),

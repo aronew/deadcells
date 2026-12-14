@@ -7,12 +7,15 @@
 //   script.rewards      reward rooms; op defaults to branchOrAddBetween (inline 2/3, dead end 1/3)
 //   script.eliteRoom    chance of an elite room; eliteWander the chance of a wandering elite instead
 //   script.density      enemy density (0.55-1.2 in the kit); extraTiers the tier gained by the far end
-//   roster              rows in order, signature enemy first; qf is the quantity factor Levels inside a biome are different every
-// run; the route between biomes is fixed, and some exits need a permanent sigil.
+//   roster              rows in order, signature enemy first; qf is the quantity factor; minDifficulty
+//                       keeps a row out below that difficulty step
+//   depth               the biome's layer in the world graph (world.js); exits lead to the next layer,
+//                       or sideways (side), and may need a sigil (gate) or a difficulty step (minDifficulty)
+// Levels inside a biome are different every run; the world graph between them is fixed (world.js).
 
 export const BIOMES = {
   undercroft: {
-    id: 'undercroft', name: 'The Undercroft', blurb: 'Where the drowned are shelved.', tier: 1,
+    id: 'undercroft', name: 'The Undercroft', blurb: 'Where the drowned are shelved.', depth: 0,
     // first biome: ~6 combat rooms, a shop, a chest and two scroll vaults, inline 2/3 of the time
     script: {
       combat: [6, 7], kinds: { hall: 6, shaft: 1.4, arena: 1 }, branchKinds: { hall: 3, shaft: 2 },
@@ -21,7 +24,7 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'treasure', chance: 0.05 },
         { type: 'shop' }, { type: 'vault', count: 2 }, { type: 'cursed', chance: 0.1, minDist: 2 },
       ],
-      eliteRoom: 0.05, eliteWander: 0.25, density: 0.8, extraTiers: 0.5,
+      eliteRoom: 0.05, density: 0.8, extraTiers: 0.5,
     },
     exits: [{ to: 'rookery' }, { to: 'sump', gate: 'rootcall' }],
     secrets: [1, 2], doorChance: 0.5,
@@ -43,7 +46,7 @@ export const BIOMES = {
   },
 
   rookery: {
-    id: 'rookery', name: 'Rookery Heights', blurb: 'The wall-walks, and what nests on them.', tier: 2, outdoor: true,
+    id: 'rookery', name: 'Rookery Heights', blurb: 'The wall-walks, and what nests on them.', depth: 1, outdoor: true,
     // outdoor: the spine runs right along the skyline; every reward hangs on a dead end below it
     script: {
       combat: [7, 8], branchKinds: { hall: 2, shaft: 3 },
@@ -54,7 +57,8 @@ export const BIOMES = {
       ],
       eliteRoom: 1, density: 0.9, extraTiers: 0.75,
     },
-    exits: [{ to: 'founder' }],
+    // the kit's one sideways link: the Rookery also opens onto the Sump, its neighbour in the same layer
+    exits: [{ to: 'chandlery' }, { to: 'gallows' }, { to: 'sump', side: true }],
     secrets: [1, 2], doorChance: 0.4,
     roster: [
       { type: 'archer', qf: 7, maxPerRoom: 2 },
@@ -76,7 +80,7 @@ export const BIOMES = {
   },
 
   sump: {
-    id: 'sump', name: 'The Sump', blurb: 'Everything the city forgot drains here.', tier: 2,
+    id: 'sump', name: 'The Sump', blurb: 'Everything the city forgot drains here.', depth: 1,
     // it drains downward: the spine never climbs
     script: {
       combat: [8, 10], kinds: { hall: 5, shaft: 3, arena: 0.6 }, branchKinds: { hall: 3, shaft: 2 },
@@ -87,7 +91,7 @@ export const BIOMES = {
       ],
       eliteRoom: 1, density: 1, extraTiers: 0.75,
     },
-    exits: [{ to: 'founder' }],
+    exits: [{ to: 'gallows' }, { to: 'chandlery', minDifficulty: 1 }],
     secrets: [2, 3], doorChance: 0.35,
     roster: [
       { type: 'spitter', qf: 6 },
@@ -109,7 +113,7 @@ export const BIOMES = {
   },
 
   founder: {
-    id: 'founder', name: 'The Casting Floor', blurb: 'The Bellfounder is still at work.', tier: 3, boss: 'founder',
+    id: 'founder', name: 'The Casting Floor', blurb: 'The Bellfounder is still at work.', depth: 3, boss: 'founder',
     fixed: [
       { role: 'entrance', kinds: ['entrance'] },
       { role: 'boss', kinds: ['boss'], link: { R: 1 } },
@@ -125,7 +129,7 @@ export const BIOMES = {
   },
 
   foundry: {
-    id: 'foundry', name: 'The Foundry', blurb: 'Brass does not rest. Neither do its makers.', tier: 4,
+    id: 'foundry', name: 'The Foundry', blurb: 'Brass does not rest. Neither do its makers.', depth: 4,
     // it climbs: the spine never drops
     script: {
       combat: [8, 9], kinds: { shaft: 5, hall: 3, arena: 0.8 }, branchKinds: { hall: 4, shaft: 1 },
@@ -134,9 +138,9 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
         { type: 'cursed', chance: 0.5, minDist: 2 },
       ],
-      eliteRoom: 0.7, eliteWander: 0.6, density: 1.05, extraTiers: 0.75,
+      eliteRoom: 0, eliteWander: 0.75, density: 0.95, extraTiers: 0.75,
     },
-    exits: [{ to: 'crown' }],
+    exits: [{ to: 'weir' }, { to: 'reliquary', side: true }, { to: 'scriptorium', gate: 'rootcall' }],
     secrets: [1, 2], doorChance: 0.4,
     roster: [
       { type: 'lunger', qf: 5 },
@@ -159,16 +163,16 @@ export const BIOMES = {
   },
 
   reliquary: {
-    id: 'reliquary', name: 'The Reliquary', blurb: 'Saints under glass, and their keepers.', tier: 4,
+    id: 'reliquary', name: 'The Reliquary', blurb: 'Saints under glass, and their keepers.', depth: 4,
     script: {
       combat: [9, 11], kinds: { hall: 6, shaft: 2, arena: 1.2 }, branchKinds: { hall: 3, shaft: 2 },
       rewards: [
         { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop', count: 2 },
         { type: 'cursed', chance: 0.8, minDist: 2 },
       ],
-      eliteRoom: 0.7, eliteWander: 0.6, density: 1.1, extraTiers: 0.75,
+      eliteRoom: 0.8, eliteWander: 0.2, density: 1.05, extraTiers: 0.75,
     },
-    exits: [{ to: 'crown' }],
+    exits: [{ to: 'scriptorium' }, { to: 'weir', minDifficulty: 2 }],
     secrets: [3, 4], doorChance: 0.6,
     roster: [
       { type: 'chanter', qf: 5, maxPerRoom: 1 },
@@ -190,8 +194,190 @@ export const BIOMES = {
     music: { root: 49, scale: 'aeolian', bpm: 88 },
   },
 
+  // ---------------------------------------------------------------- depth 2: early-mid
+  chandlery: {
+    id: 'chandlery', name: 'The Chandlery', blurb: 'Wax for ten thousand candles, and the hands that pour it.', depth: 2,
+    // warrens of vats and drying racks; the spine never climbs
+    script: {
+      combat: [8, 9], kinds: { hall: 5, shaft: 2, arena: 1 }, branchKinds: { hall: 3, shaft: 2 },
+      mainConstraint: 'NeverUp',
+      rewards: [
+        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop' },
+        { type: 'cursed', chance: 0.3, minDist: 2 },
+      ],
+      eliteRoom: 0, eliteWander: 0.7, density: 1.1, extraTiers: 0.75,
+    },
+    exits: [{ to: 'founder' }],
+    secrets: [1, 3], doorChance: 0.5,
+    roster: [
+      { type: 'tallow', qf: 6, maxPerRoom: 2 },
+      { type: 'husk', qf: 4 },
+      { type: 'skitter', qf: 3.5 },
+      { type: 'archer', qf: 3, maxPerRoom: 2 },
+      { type: 'spitter', qf: 2 },
+      { type: 'chanter', qf: 2, maxPerRoom: 1, late: true },
+      { type: 'warden', qf: 1.5, maxPerRoom: 1 },
+      { type: 'thrall', qf: 1.5, maxPerRoom: 1, minDifficulty: 2 },
+    ],
+    elite: 'tallow',
+    palette: {
+      sky: ['#2e1606', '#a2581a', '#ffc35a'], layers: ['#e09a3a', '#a85e1e', '#6a3612'], shaft: '#ffe2a0', haze: '#ffc070', kit: 'hall',
+      wall: '#4a2a10', wallHi: '#663a16', wallLo: '#341d0b', deep: '#160b04',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#ffcf6a', torch: '#ffe08a', glow: '#ffc05a', accent: '#ffc05a', motes: 'embers',
+    },
+    music: { root: 46, scale: 'dorian', bpm: 92 },
+  },
+
+  gallows: {
+    id: 'gallows', name: 'The Gallows Walk', blurb: 'The city hangs its debts out to dry.', depth: 2, outdoor: true,
+    // a long wall-walk under the moon; every reward hangs below it
+    script: {
+      combat: [7, 8], branchKinds: { hall: 2, shaft: 3 },
+      mainConstraint: 'HorizontalLevelDirOnly',
+      rewards: [
+        { type: 'treasure', op: 'branchBetween' }, { type: 'vault', count: 3, op: 'branchBetween' },
+        { type: 'shop', op: 'branchBetween' }, { type: 'cursed', chance: 0.4, op: 'branchBetween', minDist: 2 },
+      ],
+      eliteRoom: 0.9, density: 0.7, extraTiers: 0.75,
+    },
+    exits: [{ to: 'founder' }],
+    secrets: [1, 2], doorChance: 0.4,
+    roster: [
+      { type: 'archer', qf: 6, maxPerRoom: 2 },
+      { type: 'gloomwing', qf: 5 },
+      { type: 'lunger', qf: 4 },
+      { type: 'husk', qf: 3 },
+      { type: 'warden', qf: 2, maxPerRoom: 1 },
+      { type: 'skitter', qf: 2 },
+      { type: 'chanter', qf: 1.5, maxPerRoom: 1, minDifficulty: 1 },
+    ],
+    elite: 'lunger',
+    palette: {
+      sky: ['#0c0a26', '#3c2a6a', '#9a86c8'], layers: ['#6a5a9a', '#3e3270', '#231c48'], shaft: '#d8d0ff', haze: '#a898d8', kit: 'ruins', orb: '#f0ecff', stars: true,
+      wall: '#262046', wallHi: '#332a5c', wallLo: '#1a1634', deep: '#0a0818',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#c8baff', torch: '#ffc070', glow: '#b8a8ff', accent: '#c8b0ff', motes: 'feathers',
+    },
+    music: { root: 50, scale: 'aeolian', bpm: 100 },
+  },
+
+  // ---------------------------------------------------------------- depth 5: mid-late
+  weir: {
+    id: 'weir', name: 'The Weir', blurb: 'Where the river is taught to wait.', depth: 5,
+    // sluices and gates stepping down to the floodwater
+    script: {
+      combat: [8, 10], kinds: { hall: 4, shaft: 3, arena: 1 }, branchKinds: { hall: 3, shaft: 2 },
+      mainConstraint: 'NeverUp',
+      rewards: [
+        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
+        { type: 'cursed', chance: 0.5, minDist: 2 },
+      ],
+      eliteRoom: 0, eliteWander: 0.8, density: 0.75, extraTiers: 0.75,
+    },
+    exits: [{ to: 'gaol' }],
+    secrets: [2, 3], doorChance: 0.4,
+    roster: [
+      { type: 'spitter', qf: 5 },
+      { type: 'lunger', qf: 4 },
+      { type: 'thrall', qf: 3, maxPerRoom: 1 },
+      { type: 'gloomwing', qf: 3 },
+      { type: 'archer', qf: 3, maxPerRoom: 2 },
+      { type: 'skitter', qf: 3 },
+      { type: 'tallow', qf: 2, maxPerRoom: 1 },
+      { type: 'warden', qf: 2, maxPerRoom: 1, minDifficulty: 1 },
+    ],
+    elite: 'thrall',
+    palette: {
+      sky: ['#04202a', '#0e6a7a', '#6ad8d0'], layers: ['#2a9ea4', '#126470', '#0a3e4a'], shaft: '#c4fff4', haze: '#7ae0d6', kit: 'works',
+      wall: '#0c3440', wallHi: '#134858', wallLo: '#08242e', deep: '#031015',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#8cf2e2', torch: '#ffc070', glow: '#6ae8e0', accent: '#6ae8e0', motes: 'spores', liquid: '#3ac8d0',
+    },
+    music: { root: 45, scale: 'aeolian', bpm: 84 },
+  },
+
+  scriptorium: {
+    id: 'scriptorium', name: 'The Scriptorium', blurb: 'Every hymn the bell has rung, copied out by hand.', depth: 5,
+    script: {
+      combat: [9, 11], kinds: { hall: 6, shaft: 2, arena: 1 }, branchKinds: { hall: 3, shaft: 2 },
+      rewards: [
+        { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
+        { type: 'cursed', chance: 0.6, minDist: 2 },
+      ],
+      eliteRoom: 1, eliteWander: 0.1, density: 1.15, extraTiers: 0.75,
+    },
+    exits: [{ to: 'gaol' }],
+    secrets: [3, 4], doorChance: 0.6,
+    roster: [
+      { type: 'chanter', qf: 5, maxPerRoom: 1 },
+      { type: 'archer', qf: 4, maxPerRoom: 2 },
+      { type: 'warden', qf: 4, maxPerRoom: 2 },
+      { type: 'husk', qf: 3 },
+      { type: 'skitter', qf: 3 },
+      { type: 'gloomwing', qf: 2 },
+      { type: 'thrall', qf: 2, maxPerRoom: 1 },
+      { type: 'tallow', qf: 1.5, maxPerRoom: 1, minDifficulty: 2 },
+    ],
+    elite: 'warden',
+    palette: {
+      sky: ['#26140a', '#8a4a24', '#f0c27a'], layers: ['#c88a4a', '#8a5226', '#542e14'], shaft: '#ffe8b8', haze: '#f0c890', kit: 'nave',
+      wall: '#3a2412', wallHi: '#52331a', wallLo: '#28180c', deep: '#120a04',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#ff9a6a', torch: '#ffd88a', glow: '#ffb070', accent: '#e85a4a', motes: 'dust',
+    },
+    music: { root: 48, scale: 'dorian', bpm: 90 },
+  },
+
+  // ---------------------------------------------------------------- depth 6: boss
+  gaol: {
+    id: 'gaol', name: 'The Iron Gaol', blurb: 'It keeps the city\'s debtors. It means to keep you.', depth: 6, boss: 'gaoler',
+    fixed: [
+      { role: 'entrance', kinds: ['entrance'] },
+      { role: 'boss', kinds: ['boss'], link: { R: 1 } },
+    ],
+    exits: [{ to: 'bellframe' }],
+    roster: [],
+    palette: {
+      sky: ['#0a1018', '#2e4a5e', '#8aa8b8'], layers: ['#5a7a8a', '#34505e', '#1e3240'], shaft: '#d0e4f0', haze: '#90b0c0', kit: 'works',
+      wall: '#1a2630', wallHi: '#243440', wallLo: '#121a22', deep: '#06090c',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#c0d8e8', torch: '#ffb860', glow: '#9ec0d8', accent: '#d8b45a', motes: 'dust',
+    },
+    music: { root: 43, scale: 'phrygian', bpm: 128, boss: true },
+  },
+
+  // ---------------------------------------------------------------- depth 7: late
+  bellframe: {
+    id: 'bellframe', name: 'The Bellframe', blurb: 'Timber and rope, all the way up to the Great Bell.', depth: 7,
+    // scaffolding inside the tower: the spine only climbs
+    script: {
+      combat: [9, 10], kinds: { shaft: 5, hall: 3, arena: 1 }, branchKinds: { hall: 3, shaft: 2 },
+      mainConstraint: 'NeverDown',
+      rewards: [
+        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop' },
+        { type: 'cursed', chance: 0.5, minDist: 2 },
+      ],
+      eliteRoom: 0, eliteWander: 0.9, density: 0.85, extraTiers: 0.75,
+    },
+    exits: [{ to: 'crown' }],
+    secrets: [1, 2], doorChance: 0.45,
+    roster: [
+      { type: 'gloomwing', qf: 5 },
+      { type: 'archer', qf: 5, maxPerRoom: 2 },
+      { type: 'lunger', qf: 4 },
+      { type: 'warden', qf: 3, maxPerRoom: 1 },
+      { type: 'chanter', qf: 3, maxPerRoom: 1 },
+      { type: 'thrall', qf: 2, maxPerRoom: 1 },
+      { type: 'skitter', qf: 2 },
+      { type: 'tallow', qf: 1.5, maxPerRoom: 1, minDifficulty: 1 },
+    ],
+    elite: 'warden',
+    palette: {
+      sky: ['#060c1e', '#1e3a6e', '#7aa0d8'], layers: ['#4a6eaa', '#2a4478', '#18284a'], shaft: '#d4e4ff', haze: '#98b4e8', kit: 'hall',
+      wall: '#16223c', wallHi: '#1f3050', wallLo: '#0f182a', deep: '#050810',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#ffd27a', torch: '#ffd070', glow: '#ffcf70', accent: '#ffd76a', motes: 'dust',
+    },
+    music: { root: 47, scale: 'harmonic', bpm: 108 },
+  },
+
   crown: {
-    id: 'crown', name: 'The Belfry Crown', blurb: 'The Great Bell, and the one who rings it.', tier: 5, boss: 'hierophant', final: true,
+    id: 'crown', name: 'The Belfry Crown', blurb: 'The Great Bell, and the one who rings it.', depth: 8, boss: 'hierophant', final: true,
     fixed: [
       { role: 'entrance', kinds: ['entrance'] },
       { role: 'boss', kinds: ['boss'], link: { R: 1 } },
@@ -207,7 +393,7 @@ export const BIOMES = {
   },
 
   lull: {
-    id: 'lull', name: 'The Lull', blurb: 'Between tolls, the bell is quiet.', tier: 0, rest: true,
+    id: 'lull', name: 'The Lull', blurb: 'Between tolls, the bell is quiet.', depth: -1, rest: true,
     fixed: [{ role: 'lull', kinds: ['lull'] }],
     exits: [{ to: null }, { to: null }],
     roster: [],
@@ -223,8 +409,15 @@ export const BIOMES = {
 export const FIRST_BIOME = 'undercroft';
 
 // Depth of each biome on the route, for the run summary.
-export const BIOME_ORDER = ['undercroft', 'rookery', 'sump', 'founder', 'foundry', 'reliquary', 'crown'];
-export const BIOME_STAGE = { undercroft: 1, rookery: 2, sump: 2, founder: 3, foundry: 4, reliquary: 4, crown: 5 };
+export const BIOME_ORDER = Object.keys(BIOMES).filter((id) => !BIOMES[id].rest).sort((a, b) => BIOMES[a].depth - BIOMES[b].depth);
+// Enemy tier by depth. The kit's tiers climb about 3 a depth with a jump at each boss (1, 3-4, 6-7,
+// 11-13, 12-14, 19-20, 21-22, 24, 26-27); here the same shape is scaled onto this game's own curves
+// (enemies.js hpScale/dmgScale), 0.177 of our tier per kit tier, so the Crown sits at 5.6.
+export const TIER_BY_DEPTH = [1, 1.44, 1.97, 2.95, 3.12, 4.27, 4.63, 5.07, 5.6];
+for (const b of Object.values(BIOMES)) b.tier = b.rest ? 0 : TIER_BY_DEPTH[b.depth];
+// The stat scroll a difficulty step adds to a biome [m]: from step 2 ('hard') at depths 1-2, from step
+// 3 ('very hard') deeper; the start biome and the bosses get none.
+for (const b of Object.values(BIOMES)) if (!b.rest && !b.boss && b.depth > 0) b.bonusScrollFrom = b.depth <= 2 ? 2 : 3;
 
 // Level dressing per biome (src/world/decor.js), inside the kit's measured ranges: floor junk density
 // (p25-p75 0.45-0.8), wall junk density (0.25-0.5), vegetation (0-0.45, up to 0.9), floor stamps (0.7-1),
@@ -236,6 +429,12 @@ const VISUALS = {
   founder: { floorJunk: 0.45, wallJunk: 0.25, vegetation: 0, floorStamps: 0.7, wallStamp: 0.34 },
   foundry: { floorJunk: 0.8, wallJunk: 0.5, vegetation: 0.05, floorStamps: 0.7, wallStamp: 0.34 },
   reliquary: { floorJunk: 0.6, wallJunk: 0.5, vegetation: 0.15, floorStamps: 0.85, wallStamp: 0.34 },
+  chandlery: { art: 'undercroft', grade: 0.8, floorJunk: 0.75, wallJunk: 0.45, vegetation: 0.05, floorStamps: 0.8, wallStamp: 0.34 },
+  gallows: { art: 'rookery', grade: 0.8, floorJunk: 0.45, wallJunk: 0.25, vegetation: 0.35, floorStamps: 1, wallStamp: 0.34, junkMode: 'insideOutside' },
+  weir: { art: 'sump', grade: 0.8, floorJunk: 0.5, wallJunk: 0.4, vegetation: 0.5, floorStamps: 1, wallStamp: 0.34 },
+  scriptorium: { art: 'reliquary', grade: 0.8, floorJunk: 0.7, wallJunk: 0.5, vegetation: 0.1, floorStamps: 0.85, wallStamp: 0.34 },
+  gaol: { art: 'founder', grade: 0.8, floorJunk: 0.45, wallJunk: 0.3, vegetation: 0, floorStamps: 0.7, wallStamp: 0.34 },
+  bellframe: { art: 'foundry', grade: 0.8, floorJunk: 0.55, wallJunk: 0.35, vegetation: 0.1, floorStamps: 0.8, wallStamp: 0.34 },
   crown: { floorJunk: 0.45, wallJunk: 0.25, vegetation: 0.2, floorStamps: 1, wallStamp: 0.34, junkMode: 'insideOutside', weather: 'storm' },
   lull: { floorJunk: 0.45, wallJunk: 0.25, vegetation: 0.45, floorStamps: 1, wallStamp: 0.34 },
 };

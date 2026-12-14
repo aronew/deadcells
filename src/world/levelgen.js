@@ -18,6 +18,7 @@ import { ParkMiller } from '../core/util.js';
 import { buildTree } from './struct.js';
 import { dressLevel } from './decor.js';
 import { planLoot } from './loot.js';
+import { diffStep, exitsAt } from './world.js';
 import { placeEnemies } from './mobs.js';
 import {
   T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, SPIKE, BREAKABLE, CRACKED,
@@ -206,7 +207,7 @@ function flattenTree(biome, s) {
     const parent = n.parent ? ix.get(n.parent) : -1;
     const onMain = main.has(n), out = outside.has(n);
     let kinds;
-    if (n.type === 'combat' || n.type === 'cross' || n.type === 'teleport') kinds = out ? { span: 1 } : (onMain ? sc.kinds : sc.branchKinds || sc.kinds);
+    if (n.type === 'combat' || n.type === 'cross' || n.type === 'teleport') kinds = out ? { span: 1 } : (onMain ? sc.kinds || sc.branchKinds : sc.branchKinds || sc.kinds);   // an outdoor biome's other exits run indoors
     else kinds = { [n.type]: 1 };
     let constraint = 'All';
     if (parent >= 0) {
@@ -556,7 +557,9 @@ function populate(biome, level, rng, ctx) {
   for (const m of level.markers) { if (!byRoom.has(m.room)) byRoom.set(m.room, []); byRoom.get(m.room).push(m); }
   const world = (m) => ({ x: (m.x + 0.5) * T, y: (m.y + 1) * T });
   const tier = biome.tier;
-  const roster = biome.roster || [];
+  // [m] difficulty steps add roster rows, enemy density and elites (world.js)
+  const difficulty = ctx.difficulty || 0;
+  const roster = (biome.roster || []).filter((r) => (r.minDifficulty || 0) <= difficulty);
   let enemyCount = 0;
 
   for (const room of level.rooms) {
@@ -604,8 +607,8 @@ function populate(biome, level, rng, ctx) {
     const combat = level.rooms.filter((r) => r.role === 'combat');
     const sc = biome.script || {};
     const placed = placeEnemies(level, combat, rng, {
-      roster, density: sc.density ?? 1, tier, extraTiers: sc.extraTiers ?? 0, // an elite room or a wandering elite, rarely both
-      eliteWander: level.rooms.some((r) => r.role === 'elite') ? 0 : (sc.eliteWander ?? 0),
+      roster, density: (sc.density ?? 1) + diffStep('extraDensity', difficulty), tier, extraTiers: sc.extraTiers ?? 0, // an elite room or a wandering elite, rarely both
+      eliteWander: level.rooms.some((r) => r.role === 'elite') ? 0 : (sc.eliteWander ?? 0), extraElites: diffStep('extraElites', difficulty),
     });
     for (const m of placed.mobs) {
       spawns.push({ type: 'enemy', x: m.x, y: m.y, room: m.room, enemy: m.enemy, elite: m.elite, tier: m.tier, air: !!m.air, ceiling: !!m.ceiling });
@@ -662,7 +665,8 @@ export function generateLevel(biome, seed, ctx = {}) {
   // here, because a game must always get its level
   for (let attempt = 0; attempt < 6; attempt++) {
     const rng = new ParkMiller((seed + attempt * 7919) >>> 0);
-    const tree = buildTree(biome, rng);
+    const difficulty = ctx.difficulty || 0;
+    const tree = buildTree(biome, rng, difficulty);
     const nodes = flattenTree(biome, tree);
     const map = stitch(biome, nodes, rng);
     if (!map) { lastErr = `no map after ${MAX_TRIES} tries`; continue; }
@@ -672,8 +676,9 @@ export function generateLevel(biome, seed, ctx = {}) {
       populate(biome, level, rng, ctx);
     } catch (e) { lastErr = e.message; continue; }
     if (!level.playerStart) { lastErr = 'no player start'; continue; }
-    if (level.exits.length < biome.exits.length && !biome.boss && !biome.rest) { lastErr = 'missing exit'; continue; }
-    planLoot(level, biome, seed + attempt * 7919, { found: ctx.found, altarMisses: ctx.altarMisses, floorSpot: findFloorSpot });
+    if (level.exits.length < exitsAt(biome, difficulty).length && !biome.boss && !biome.rest) { lastErr = 'missing exit'; continue; }
+    planLoot(level, biome, seed + attempt * 7919, { found: ctx.found, altarMisses: ctx.altarMisses, difficulty, floorSpot: findFloorSpot });
+    level.difficulty = difficulty;
     applySigils(level, ctx.sigils || {});
     dressLevel(level, biome, seed + attempt * 7919);
     level.attempts = attempt + 1;

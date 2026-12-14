@@ -6,6 +6,7 @@ import { RARITY, STATS, RITES } from '../game/items.js';
 import { drawItemIcon } from '../game/props.js';
 import { itemLines, itemTitle, GAME_TITLE } from '../game/game.js';
 import { promptFor } from '../core/input.js';
+import { DIFFICULTY } from '../world/world.js';
 import { VIEW_W, VIEW_H } from '../render/renderer.js';
 import { makeCanvas } from '../render/terrain.js';
 import { art, itemArtKey } from '../render/art.js';
@@ -468,7 +469,13 @@ export class Hud {
     this.rect(VIEW_W / 2 - 110, 128, 220, 0.8, GOLD, 0.7);
     this.text('A drowned citadel. A bell that will not stop. Die, and it all moves.', VIEW_W / 2, 143, 7.5, '#c8d2e0', 'center');
     this.text(g.input.lastDevice === 'touch' ? 'Tap to rise' : g.input.lastDevice === 'pad' ? `Press  ${promptFor(g.input, 'confirm')}  to rise` : 'Press  SPACE  or click to rise', VIEW_W / 2, 196, 10, '#ffffff', 'center', 'ui', 0.55 + Math.sin(t * 3) * 0.45);
-    const st = g.meta.stats;
+    const st = g.meta.stats, top = g.meta.maxDifficulty || 0;
+    if (top > 0) {
+      // [m] difficulty steps open one at a time, by beating the final boss on the step before
+      const d = Math.min(g.meta.difficulty || 0, top);
+      this.text(`${d > 0 ? '\u2039  ' : '    '}${DIFFICULTY.names[d]}${d < top ? '  \u203a' : '    '}`, VIEW_W / 2, 166, 9, d ? '#e0a860' : GOLD, 'center', 'ui');
+      this.text(d ? 'More elites and loot, a drier fountain, new roads' : 'Left / right to choose a toll', VIEW_W / 2, 178, 6, DIM, 'center');
+    }
     if (st.runs > 0) this.text(`Lives spent ${st.runs}   ·   Bells silenced ${st.wins}   ·   Resonance banked ${g.meta.resonance}   ·   Sigils ${(g.meta.sigils.rootcall ? 1 : 0) + (g.meta.sigils.breaker ? 1 : 0)}/2`, VIEW_W / 2, 214, 6.5, DIM, 'center');
     const rows = g.input.lastDevice === 'pad'
       ? [['Stick', 'Move / climb'], ['A', 'Jump'], ['B', 'Roll'], ['X / Y', 'Weapons'], ['LT / RT', 'Skills'], ['LB', 'Heal'], ['RB', 'Interact'], ['Back', 'Map']]

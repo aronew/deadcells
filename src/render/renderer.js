@@ -164,7 +164,7 @@ export class Renderer {
       else e.draw(ctx, g);
       // the kit: elites carry a red light, 240 px, 1.8
       if (e.elite && !e.dead) this.light(e.x, e.y - e.h / 2, KIT.light.elite.r, e.guardian ? '#58d6c9' : '#ff3a2a', lightAlpha(KIT.light.elite.i) * 0.6);
-      else if (e.def.boss && !e.dead) this.light(e.x, e.y - e.h / 2, 150, e.type === 'founder' ? '#ff8a3a' : '#9ec0ff', e.enraged ? 0.9 : 0.6);
+      else if (e.def.boss && !e.dead) this.light(e.x, e.y - e.h / 2, 150, e.type === 'founder' ? '#ff8a3a' : e.type === 'gaoler' ? '#ffd27a' : '#9ec0ff', e.enraged ? 0.9 : 0.6);
       else if ((e.type === 'thrall' || e.type === 'tallow') && !e.dead) this.light(e.x, e.y - e.h * 0.8, 54, '#ffb060', 0.6);
     }
     if (!g.hidePlayer) {

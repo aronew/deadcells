@@ -20,6 +20,7 @@ export const SHOT_LOOK = {
   arrow: { color: '#e8e0c8', len: 13 },
   bolt: { color: '#ffd0a0', len: 13, glow: 26, breakable: true, reflect: true },
   knife: { color: '#dfe8f4', len: 7, spin: 0 },
+  key: { color: '#d8b45a', len: 8, glow: 16, breakable: true },
   dart: { color: '#ffe9a8', len: 6, glow: 18 },
   slag: { color: '#ffb060', r: 2.2, glow: 30, trail: '#ff7a2a' },
   rime: { color: '#bfefff', r: 3.2, glow: 44, trail: '#bfefff' },
