@@ -158,10 +158,15 @@ data in `tools/hero/motion.mjs`; `node tools/hero/build-book.mjs` rebuilds the p
   shrinks each cell 8 times, snaps it to his palette, and writes `assets/art/hero/<animation>.webp` and
   `src/gen/hero.js` (with his colours, `HERO_LOOK`, which the stand-in figure and the scarf tails use). Previews go to
   `assets/hero/preview/`. Only the sheets you name are re-imported, e.g. `python3 -I tools/hero/prep.py hero_cuts`.
+- The game's frames come from the finished pack of his sheets (19 sheets of 512-px cells drawn to one pivot, with
+  `Sexton.json`: each frame's scarf knot, hands and weapon marker, and every clip's timing). Put the pack in
+  `assets/hero/sol_pack/` (git ignores it, like the other source sheets) and run
+  `python3 -I tools/hero/import_pack.py`. Nothing is guessed: each cell is shrunk 8 times about its pivot and snapped
+  to his palette, the scarf knot is where the game ties on the tails, the marker's grip and direction are where it
+  draws the weapon (read off the clean sheets, so no cyan is left), and the roll and somersault use the pack's
+  in-between versions. All 32 animations come from it, the skid and the brake included.
 - `src/render/hero.js` plays a drawn animation wherever one exists and falls back to the stand-in figure for the
-  rest, so sheets can arrive in any order. The game still shows the earlier figure's drawings; the first sheet of the
-  new hero that is imported drops them (the palette in `motion.json` tells the two apart), so two figures are never
-  mixed. The death plays by physics: the first three drawings while he is thrown, the last two once he lands.
+  rest. The death plays by physics: the first three drawings while he is thrown, the last two once he lands.
 
 ## Layout
 
@@ -173,7 +178,7 @@ src/world/            tiles, room templates, biomes, level generator, reachabili
 src/game/             player, combat, enemies, bosses, items, props, physics
 src/render/           terrain bake, lighting, backgrounds, art loader, character rigs, the drawn hero
 src/gen/art.js        list of the processed images (written by tools/process_art.py)
-src/gen/hero.js       the hero's drawn animations: timing and anchors (written by tools/hero/prep.py)
+src/gen/hero.js       the hero's drawn animations: timing and anchors (written by tools/hero/import_pack.py)
 assets/art/           processed backdrops, doors, props, pickups, icons, interface art, hero frames
 assets/hero/          the hero's references, motion timing, and the Sol sheets (sol/)
 docs/hero-book.html   the hero's motion book (written by tools/hero/build-book.mjs)
