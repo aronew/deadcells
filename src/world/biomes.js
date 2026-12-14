@@ -30,7 +30,7 @@ export const BIOMES = {
     elite: 'husk',
     palette: {
       skyTop: '#0b1020', skyBot: '#1c2a44', fog: '#2a4160', wall: '#1d2536', wallHi: '#2a3550', wallLo: '#121826',
-      stone: '#0b0d12', brick: '#1c212b', rim: '#5f86b8', ambient: '#6f7fa8', torch: '#ffb45e', glow: '#58d6c9',
+      face: '#565c74', stone: '#0b0d12', brick: '#1c212b', rim: '#5f86b8', ambient: '#93a0c6', torch: '#ffb45e', glow: '#58d6c9',
       accent: '#58d6c9', motes: 'dust',
     },
     music: { root: 50, scale: 'aeolian', bpm: 84 },
@@ -64,7 +64,7 @@ export const BIOMES = {
     elite: 'warden', guardianSigil: 'rootcall',
     palette: {
       skyTop: '#161a3a', skyBot: '#b0566a', fog: '#e09a7a', wall: '#2a2238', wallHi: '#3c3050', wallLo: '#1a1526',
-      stone: '#0d0c14', brick: '#221f30', rim: '#f0a078', ambient: '#a98aa8', torch: '#ffc070', glow: '#ffd28a',
+      face: '#6a5266', stone: '#0d0c14', brick: '#221f30', rim: '#f0a078', ambient: '#c8a6b4', torch: '#ffc070', glow: '#ffd28a',
       accent: '#ffb070', motes: 'feathers',
     },
     music: { root: 52, scale: 'dorian', bpm: 96 },
@@ -97,7 +97,7 @@ export const BIOMES = {
     elite: 'tallow', guardianSigil: 'breaker',
     palette: {
       skyTop: '#07140f', skyBot: '#173326', fog: '#2f6a4a', wall: '#16261f', wallHi: '#22392d', wallLo: '#0d1813',
-      stone: '#090e0c', brick: '#18241e', rim: '#6fc48a', ambient: '#6c9c7c', torch: '#c8ff7a', glow: '#9dff6a',
+      face: '#4f5f50', stone: '#090e0c', brick: '#18241e', rim: '#6fc48a', ambient: '#86b494', torch: '#c8ff7a', glow: '#9dff6a',
       accent: '#9dff6a', motes: 'spores', liquid: '#3fae5a',
     },
     music: { root: 47, scale: 'phrygian', bpm: 78 },
@@ -113,7 +113,7 @@ export const BIOMES = {
     rewards: [], roster: [], tilesPerEnemy: 99,
     palette: {
       skyTop: '#1a0c08', skyBot: '#4a1c0c', fog: '#a04818', wall: '#2a1a14', wallHi: '#402820', wallLo: '#180e0a',
-      stone: '#0e0a09', brick: '#2a1c16', rim: '#ff9848', ambient: '#b88868', torch: '#ffa040', glow: '#ff7a2a',
+      face: '#6a4a3a', stone: '#0e0a09', brick: '#2a1c16', rim: '#ff9848', ambient: '#cc9a78', torch: '#ffa040', glow: '#ff7a2a',
       accent: '#ff8a3a', motes: 'embers',
     },
     music: { root: 45, scale: 'phrygian', bpm: 132, boss: true },
@@ -146,7 +146,7 @@ export const BIOMES = {
     elite: 'thrall',
     palette: {
       skyTop: '#170a06', skyBot: '#3c1608', fog: '#8a3a12', wall: '#291a15', wallHi: '#3e2920', wallLo: '#170e0b',
-      stone: '#0d0908', brick: '#281a14', rim: '#ff8a3a', ambient: '#b0806a', torch: '#ff9a3a', glow: '#ff6a1a',
+      face: '#684838', stone: '#0d0908', brick: '#281a14', rim: '#ff8a3a', ambient: '#c4927a', torch: '#ff9a3a', glow: '#ff6a1a',
       accent: '#ff8a3a', motes: 'embers',
     },
     music: { root: 48, scale: 'harmonic', bpm: 104 },
@@ -179,7 +179,7 @@ export const BIOMES = {
     elite: 'chanter',
     palette: {
       skyTop: '#120a1e', skyBot: '#2a1848', fog: '#5a3a8a', wall: '#211a33', wallHi: '#32284c', wallLo: '#130e20',
-      stone: '#0b0911', brick: '#201a2e', rim: '#b08af0', ambient: '#8a7ab8', torch: '#e0b0ff', glow: '#c08aff',
+      face: '#585072', stone: '#0b0911', brick: '#201a2e', rim: '#b08af0', ambient: '#a494cc', torch: '#e0b0ff', glow: '#c08aff',
       accent: '#c08aff', motes: 'dust',
     },
     music: { root: 49, scale: 'aeolian', bpm: 88 },
@@ -195,7 +195,7 @@ export const BIOMES = {
     rewards: [], roster: [], tilesPerEnemy: 99,
     palette: {
       skyTop: '#05060f', skyBot: '#1a2a52', fog: '#4a6ab0', wall: '#161c30', wallHi: '#222a46', wallLo: '#0c101e',
-      stone: '#08090f', brick: '#1a1f30', rim: '#9ec0ff', ambient: '#8090c0', torch: '#a0d0ff', glow: '#7ab0ff',
+      face: '#46527a', stone: '#08090f', brick: '#1a1f30', rim: '#9ec0ff', ambient: '#98a8d4', torch: '#a0d0ff', glow: '#7ab0ff',
       accent: '#ffd76a', motes: 'dust',
     },
     music: { root: 44, scale: 'harmonic', bpm: 140, boss: true },
@@ -208,7 +208,7 @@ export const BIOMES = {
     rewards: [], roster: [], tilesPerEnemy: 99,
     palette: {
       skyTop: '#0a1018', skyBot: '#16283a', fog: '#2a5068', wall: '#182430', wallHi: '#243646', wallLo: '#0e161e',
-      stone: '#0a0d11', brick: '#1a222b', rim: '#7ac0d0', ambient: '#88a8b8', torch: '#9ae8ff', glow: '#58d6c9',
+      face: '#4a6270', stone: '#0a0d11', brick: '#1a222b', rim: '#7ac0d0', ambient: '#9cbccc', torch: '#9ae8ff', glow: '#58d6c9',
       accent: '#58d6c9', motes: 'dust',
     },
     music: { root: 50, scale: 'lydian', bpm: 60, calm: true },

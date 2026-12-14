@@ -43,7 +43,7 @@ function seg(ctx, pts, w, color, outline) {
 const BASE_BODY = { thigh: 8, shin: 8, torso: 11, upper: 6, fore: 6.5, headR: 4, limbW: 3, torsoW: 7, neck: 1.5 };
 
 export const LOOKS = {
-  sexton: { body: BASE_BODY, cloth: '#3a4a5c', dark: '#232c3a', skin: '#c9b8a0', trim: '#58d6c9', hat: 'brim', hatColor: '#1c2430', eye: '#bff5ee', coat: '#2b3646', coatLen: 11, scarf: '#d8603a', outline: '#07090d', lantern: '#58d6c9' },
+  sexton: { body: BASE_BODY, cloth: '#6a7f9c', dark: '#3d4c62', skin: '#e0cdb0', trim: '#6ff0e0', hat: 'brim', hatColor: '#34425a', eye: '#d8fffa', coat: '#4f6482', coatLen: 11, scarf: '#ff7a3c', outline: '#07090d', lantern: '#6ff0e0' },
   husk: { body: { ...BASE_BODY, upper: 7.5, fore: 8, torso: 10, headR: 4.2 }, cloth: '#5d6b62', dark: '#3a443e', skin: '#8fa398', trim: '#3a443e', hat: 'bare', eye: '#e8ffd0', outline: '#090c0a', hunch: 0.32, rags: true },
   lunger: { body: { ...BASE_BODY, thigh: 9, shin: 9, torso: 9.5, limbW: 2.6 }, cloth: '#6b2f35', dark: '#40191e', skin: '#c7a48f', trim: '#ff6a5a', hat: 'spike', hatColor: '#8a8f99', eye: '#ffb0a0', outline: '#0c0606', hunch: 0.25 },
   archer: { body: { ...BASE_BODY, limbW: 2.7 }, cloth: '#4d4468', dark: '#2e2842', skin: '#bfae9a', trim: '#c9a0ff', hat: 'hood', hatColor: '#3a3352', eye: '#e6d0ff', outline: '#08060d', coat: '#3a3352', coatLen: 8 },

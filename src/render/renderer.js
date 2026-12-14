@@ -34,7 +34,7 @@ export class Renderer {
     this.terrain = null; this.bg = null; this.motes = null;
     this.vignette = makeCanvas(VIEW_W, VIEW_H);
     const v = this.vignette.getContext('2d'), g = v.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.42, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.68);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.62)');
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.46)');
     v.fillStyle = g; v.fillRect(0, 0, VIEW_W, VIEW_H);
     this.lights = [];
   }
@@ -43,7 +43,7 @@ export class Renderer {
     this.terrain = new Terrain(g.level, pal);
     this.bg = new Background(g.level.biomeDef, VIEW_W, VIEW_H);
     this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc');
-    this.ambient = mixHex('#000000', pal.ambient, g.level.outdoor ? 0.86 : 0.6);
+    this.ambient = mixHex('#000000', pal.ambient, g.level.outdoor ? 0.96 : 0.86);
     this.snap(g);
   }
   target(g) {
@@ -95,6 +95,7 @@ export class Renderer {
     for (const e of g.enemies) {
       if (!vis(e)) continue;
       e.draw(ctx, g);
+      if (!e.dead) this.light(e.x, e.y - e.h * 0.5, 30 + e.h * 0.6, '#c8d4e8', 0.42);
       if (e.elite && !e.dead) this.light(e.x, e.y - e.h / 2, 80, e.guardian ? '#58d6c9' : '#ff5a8a', 0.55);
       else if (e.def.boss && !e.dead) this.light(e.x, e.y - e.h / 2, 150, e.type === 'founder' ? '#ff8a3a' : '#9ec0ff', e.enraged ? 0.9 : 0.6);
       else if ((e.type === 'thrall' || e.type === 'tallow') && !e.dead) this.light(e.x, e.y - e.h * 0.8, 54, '#ffb060', 0.6);
@@ -105,7 +106,7 @@ export class Renderer {
       if (p.critNext > 0 || p.riposte > 0) { ctx.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ctx.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ctx.globalAlpha = 1; }
       if (p.barrier > 0) { ctx.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ctx.strokeStyle = '#c8d2e0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(p.x, p.y - 18, 13, 22, 0, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; }
       if (p.curse > 0 && Math.random() < 0.3) fx.part({ x: p.x + (Math.random() - 0.5) * 12, y: p.y - Math.random() * 34, vx: 0, vy: -24, life: 0.6, max: 0.6, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
-      this.light(p.x, p.y - 20, 138, '#d8f2ee', 0.95);
+      this.light(p.x, p.y - 20, 150, '#d8f2ee', 0.8);
     }
     for (const s of g.projectiles) { if (!vis(s)) continue; drawProjectile(ctx, s); if (s.glow) this.light(s.x, s.y, s.glow, s.color, 0.8); }
     ctx.restore();

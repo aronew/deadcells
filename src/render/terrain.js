@@ -40,7 +40,7 @@ function colourAtlas(mask, stone, brick) {
   return c;
 }
 
-const PAD = 2, CPX = CHUNK * T;
+const PAD = 2 * T, CPX = CHUNK * T;     // margin so every chunk sees the stone around it
 
 export class Terrain {
   constructor(level, palette) {
@@ -52,6 +52,12 @@ export class Terrain {
     this.brickPattern = this.makeBrickPattern();
     this.windows = this.planWindows();
     this.rim = hexToRgb(palette.rim); this.stone = hexToRgb(palette.stone);
+    // masonry tones for the lit skin of the stone; deep inside it falls away to `stone`
+    const face = palette.face || mixHex(palette.brick, palette.rim, 0.3);
+    this.tones = [palette.faceLo || mixHex(face, palette.stone, 0.4), face, palette.faceHi || mixHex(face, palette.rim, 0.22)].map(hexToRgb);
+    this.accent = hexToRgb(palette.faceAccent || mixHex(face, palette.rim, 0.42));
+    this.brickRgb = hexToRgb(palette.brick);
+    this.dist = new Uint8Array((CPX + PAD * 2) * (CPX + PAD * 2));
     this.outdoor = level.outdoor;
   }
 
@@ -139,6 +145,19 @@ export class Terrain {
       const n = (hash2(x >> 2, y >> 2, 3) + hash2(x >> 3, y >> 3, 4)) * 0.5;
       b.fillStyle = `rgba(0,0,0,${0.08 + n * 0.3})`; b.fillRect(px, py, T, T);
     }
+    // engaged pillars give the back wall a rhythm and a sense of depth
+    const pilLo = mixHex(p.wall, p.wallLo, 0.75), pilHi = mixHex(p.wall, p.wallHi, 0.8);
+    for (let y = y0; y < y0 + CHUNK; y++) for (let x = x0; x < x0 + CHUNK; x++) {
+      if (x >= L.w || y >= L.h || (x % 9) !== 4) continue;
+      const i = y * L.w + x, f = L.flags[i];
+      if (!(f & F_BACK) || (f & F_SECRET) || this.windows.mask[i] || this.windows.mask[i - 1] || this.windows.mask[i + 1] || isLadderTile(L.tiles[i])) continue;
+      const px = x * T - ox, py = y * T - oy;
+      b.fillStyle = pilLo; b.fillRect(px + 6, py, 12, T);
+      b.fillStyle = pilHi; b.fillRect(px + 6, py, 2, T);
+      b.fillStyle = 'rgba(0,0,0,0.35)'; b.fillRect(px + 16, py, 2, T); b.fillRect(px + 4, py, 2, T); b.fillRect(px + 18, py, 2, T);
+      if (this.solid(x, y - 1)) { b.fillStyle = pilLo; b.fillRect(px + 2, py, 20, 7); b.fillStyle = pilHi; b.fillRect(px + 2, py + 6, 20, 1); b.fillStyle = 'rgba(0,0,0,0.4)'; b.fillRect(px + 2, py + 7, 20, 2); }
+      if (this.solid(x, y + 1)) { b.fillStyle = pilLo; b.fillRect(px + 2, py + T - 6, 20, 6); b.fillStyle = pilHi; b.fillRect(px + 2, py + T - 6, 20, 1); }
+    }
     // soft occlusion where the wall meets stone, a lit lip where it meets open sky
     for (let y = y0; y < y0 + CHUNK; y++) for (let x = x0; x < x0 + CHUNK; x++) {
       if (x >= L.w || y >= L.h) continue;
@@ -210,64 +229,90 @@ export class Terrain {
     b.restore();
 
     // ------------------------------------------------ front layer
-    const t = this.tctx, S = TILE_ATLAS_SIZE;
+    const t = this.tctx, S = TILE_ATLAS_SIZE, MT = PAD / T;
+    const W = CPX + PAD * 2;
     t.globalCompositeOperation = 'source-over';
-    t.clearRect(0, 0, CPX + PAD * 2, CPX + PAD * 2);
-    for (let vy = y0; vy <= y0 + CHUNK; vy++) for (let vx = x0; vx <= x0 + CHUNK; vx++) {
+    t.clearRect(0, 0, W, W);
+    for (let vy = y0 - MT; vy <= y0 + CHUNK + MT; vy++) for (let vx = x0 - MT; vx <= x0 + CHUNK + MT; vx++) {
       const m = (this.solid(vx - 1, vy - 1) ? 1 : 0) | (this.solid(vx, vy - 1) ? 2 : 0) | (this.solid(vx - 1, vy) ? 4 : 0) | (this.solid(vx, vy) ? 8 : 0);
       if (m === 0) continue;
       t.drawImage(this.atlas, (m % 4) * S, (m >> 2) * S, S, S, vx * T - T / 2 - ox + PAD, vy * T - T / 2 - oy + PAD, T, T);
     }
-    // extra masonry near surfaces, in the accent tone of the source tiles
-    t.globalCompositeOperation = 'source-atop';
+    // cracked walls and floors keep a tell: marked in the mask, painted in the pixel pass
+    const weak = [];
     for (let y = y0 - 1; y <= y0 + CHUNK; y++) for (let x = x0 - 1; x <= x0 + CHUNK; x++) {
-      if (!this.solid(x, y)) continue;
-      const px = x * T - ox + PAD, py = y * T - oy + PAD;
       const tile = L.tile(x, y);
-      const near = !this.solid(x, y - 1) || !this.solid(x, y + 1) || !this.solid(x - 1, y) || !this.solid(x + 1, y);
-      const near2 = near || !this.solid(x - 1, y - 1) || !this.solid(x + 1, y - 1) || !this.solid(x - 1, y + 1) || !this.solid(x + 1, y + 1) || !this.solid(x, y - 2) || !this.solid(x, y + 2);
-      const h = hash2(x, y, 21);
-      if (near2 && h < 0.42) {
-        t.fillStyle = p.brick;
-        const bw = 7 + ((h * 97) % 6 | 0), bx = (hash2(x, y, 22) * (T - bw)) | 0, by = (hash2(x, y, 23) * (T - 5)) | 0;
-        t.fillRect(px + bx, py + by, bw, 4);
-        if (h < 0.16) t.fillRect(px + ((bx + 9) % 14), py + ((by + 8) % 18), 6, 4);
-      }
-      if (tile === BREAKABLE || tile === CRACKED) {
-        // hairline cracks and a paler face: noticeable if you look, easy to walk past
-        t.fillStyle = rgba(p.brick, 0.8); t.fillRect(px, py, T, T);
-        t.strokeStyle = mixHex(p.brick, p.rim, 0.42); t.lineWidth = 1;
-        t.beginPath();
-        let lx = px + 3 + hash2(x, y, 31) * 6, ly = py;
-        t.moveTo(lx, ly);
-        for (let k = 1; k <= 4; k++) { lx += (hash2(x, y, 32 + k) - 0.5) * 12; ly = py + k * 6; t.lineTo(lx, ly); }
-        t.moveTo(px + 14, py + 5); t.lineTo(px + 20, py + 11); t.lineTo(px + 17, py + 19);
-        t.stroke();
-      }
+      if ((tile === BREAKABLE || tile === CRACKED) && !(L.flag(x, y) & F_SECRET)) weak.push([x, y]);
     }
-    t.globalCompositeOperation = 'source-over';
-    // rim light in pixel space
-    const W = CPX + PAD * 2;
-    const img = t.getImageData(0, 0, W, W), d = img.data;
-    const a = new Uint8Array(W * W);
-    for (let i = 0; i < W * W; i++) a[i] = d[i * 4 + 3] > 127 ? 1 : 0;
-    const rim = this.rim;
-    const litTop = this.outdoor ? 1 : 0.8;
+    // ---- pixel pass: distance into the stone, masonry courses, rim light
+    const img = t.getImageData(0, 0, W, W), d = img.data, D = this.dist;
+    const br = this.brickRgb;
+    // 1 = stone, 2 = the tile set's accent stones
+    const kind = new Uint8Array(W * W);
+    for (let i = 0; i < W * W; i++) {
+      const o = i * 4;
+      if (d[o + 3] > 127) { kind[i] = (d[o] === br[0] && d[o + 1] === br[1] && d[o + 2] === br[2]) ? 2 : 1; D[i] = 255; } else D[i] = 0;
+    }
+    // chamfer distance to the nearest open pixel (everything beyond the canvas counts as stone)
+    for (let y = 1; y < W - 1; y++) for (let x = 1, i = y * W + 1; x < W - 1; x++, i++) {
+      if (!D[i]) continue;
+      let v = D[i];
+      const a1 = D[i - 1] + 3, a2 = D[i - W] + 3, a3 = D[i - W - 1] + 4, a4 = D[i - W + 1] + 4;
+      if (a1 < v) v = a1; if (a2 < v) v = a2; if (a3 < v) v = a3; if (a4 < v) v = a4;
+      D[i] = v > 255 ? 255 : v;
+    }
+    for (let y = W - 2; y > 0; y--) for (let x = W - 2, i = y * W + W - 2; x > 0; x--, i--) {
+      if (!D[i]) continue;
+      let v = D[i];
+      const a1 = D[i + 1] + 3, a2 = D[i + W] + 3, a3 = D[i + W + 1] + 4, a4 = D[i + W - 1] + 4;
+      if (a1 < v) v = a1; if (a2 < v) v = a2; if (a3 < v) v = a3; if (a4 < v) v = a4;
+      D[i] = v > 255 ? 255 : v;
+    }
+    const rim = this.rim, deep = this.stone, tones = this.tones, acc = this.accent;
+    const litTop = this.outdoor ? 1 : 0.85;
+    const FADE = 34 * 3;                       // chamfer units: about 34px of lit stone
     for (let y = PAD; y < W - PAD; y++) for (let x = PAD; x < W - PAD; x++) {
-      const i = y * W + x;
-      if (!a[i]) { d[i * 4 + 3] = 0; continue; }
-      d[i * 4 + 3] = 255;
-      let k = 0;
-      if (!a[i - W]) k = litTop;
-      else if (!a[i - 2 * W]) k = litTop * 0.45;
-      else if (!a[i - 1] || !a[i + 1]) k = 0.2;
-      else if (!a[i + W]) k = 0.08;
-      if (k > 0) {
-        const o = i * 4;
-        d[o] += (rim[0] - d[o]) * k; d[o + 1] += (rim[1] - d[o + 1]) * k; d[o + 2] += (rim[2] - d[o + 2]) * k;
-      }
+      const i = y * W + x, o = i * 4;
+      if (!kind[i]) { d[o + 3] = 0; continue; }
+      d[o + 3] = 255;
+      const wx = x - PAD + ox, wy = y - PAD + oy;
+      // running-bond courses, 8px tall
+      const row = Math.floor(wy / 8), off = (row & 1) * 8, col = Math.floor((wx + off) / 16);
+      const mortar = (wy % 8 + 8) % 8 === 0 || ((wx + off) % 16 + 16) % 16 === 0;
+      const h = hash2(col, row, 77);
+      let c = kind[i] === 2 ? acc : h < 0.2 ? tones[0] : h > 0.8 ? tones[2] : tones[1];
+      let r = c[0], g = c[1], b2 = c[2];
+      if (mortar) { r *= 0.66; g *= 0.66; b2 *= 0.68; }
+      else if ((wy % 8 + 8) % 8 === 1) { r = r * 1.1 + 4; g = g * 1.1 + 4; b2 = b2 * 1.1 + 4; }      // a lit top to each course
+      // fall away into the dark mass
+      const dv = D[i];
+      let k = (dv - 6) / FADE; k = k < 0 ? 0 : k > 1 ? 1 : k; k = k * k * (3 - 2 * k) * 0.8;   // the mass keeps a ghost of its courses
+      r += (deep[0] - r) * k; g += (deep[1] - g) * k; b2 += (deep[2] - b2) * k;
+      // rim light: strongest on surfaces that face up
+      let e = 0;
+      if (!kind[i - W]) e = litTop;
+      else if (!kind[i - 2 * W]) e = litTop * 0.5;
+      else if (!kind[i - 1] || !kind[i + 1]) e = 0.3;
+      else if (!kind[i + W]) e = 0.12;
+      else if (!kind[i - 3 * W]) { r *= 0.7; g *= 0.7; b2 *= 0.72; }                                  // shadow line under the lip
+      if (e > 0) { r += (rim[0] - r) * e; g += (rim[1] - g) * e; b2 += (rim[2] - b2) * e; }
+      d[o] = r > 255 ? 255 : r; d[o + 1] = g > 255 ? 255 : g; d[o + 2] = b2 > 255 ? 255 : b2;
     }
     t.putImageData(img, 0, 0);
+    // weak masonry: a paler face and hairline cracks - noticeable if you look, easy to walk past
+    t.globalCompositeOperation = 'source-atop';
+    for (const [x, y] of weak) {
+      const px = x * T - ox + PAD, py = y * T - oy + PAD;
+      t.fillStyle = rgba(p.rim, 0.1); t.fillRect(px, py, T, T);
+      t.strokeStyle = rgba(p.stone, 0.85); t.lineWidth = 1;
+      t.beginPath();
+      let lx = px + 3 + hash2(x, y, 31) * 6, ly = py;
+      t.moveTo(lx, ly);
+      for (let k = 1; k <= 4; k++) { lx += (hash2(x, y, 32 + k) - 0.5) * 12; ly = py + k * 6; t.lineTo(lx, ly); }
+      t.moveTo(px + 14, py + 5); t.lineTo(px + 20, py + 11); t.lineTo(px + 17, py + 19);
+      t.stroke();
+    }
+    t.globalCompositeOperation = 'source-over';
     const f = ch.front.getContext('2d');
     f.clearRect(0, 0, CPX, CPX);
     f.drawImage(this.tmp, -PAD, -PAD);

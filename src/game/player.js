@@ -612,7 +612,7 @@ export class Player {
     if (anim !== this.lastAnim) { this.prevPose = this.pose; this.blendT = (anim === 'roll' || anim.startsWith('atk') || anim === 'hurt') ? 0.04 : 0.09; this.blendMax = this.blendT; this.lastAnim = anim; }
     if (this.blendT > 0 && this.prevPose && !pose.rot && !this.prevPose.rot) { pose = blendPose(this.prevPose, pose, 1 - this.blendT / this.blendMax); this.blendT -= 1 / 60; }
     this.pose = pose;
-    if (sh && !shield && this.state !== 'roll') shield = null;
+    if (sh && !shield && (anim === 'idle' || anim === 'run' || anim === 'air' || anim === 'cast')) shield = 'buckler';   // slung at the hip when not raised
     const blink = this.invuln > 0 && this.state !== 'roll' && this.state !== 'slam' && this.state !== 'ledge' && !this.dead && (Math.floor(this.animT * 22) & 1);
     return {
       x: this.x, y: this.y + (this.state === 'roll' ? 1 : 0), facing: this.facing, look: L, pose, weapon, offhand, shield, t: this.animT, vx: this.vx, vy: this.vy,
