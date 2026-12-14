@@ -1,4 +1,5 @@
-// Transient effects: particles, slash arcs, rings, floating numbers, camera shake, hit-stop.
+// Transient effects: particles, slash arcs, blade trails, impact flashes, rings, floating numbers,
+// camera shake, hit-stop.
 import { TAU, rnd, rndSign, clamp } from '../core/util.js';
 import { T, isSolidTile } from '../world/tiles.js';
 
@@ -7,12 +8,13 @@ const MAX_PARTICLES = 900;
 export class Fx {
   constructor() {
     this.parts = []; this.slashes = []; this.rings = []; this.texts = []; this.flashes = []; this.lights = []; this.beams = [];
+    this.trails = []; this.impacts = []; this.time = 0;
     this.shake = 0; this.shakeX = 0; this.shakeY = 0; this.kickX = 0; this.kickY = 0;
     this.hitstop = 0; this.slowmo = 0; this.slowScale = 1;
     this.screenFlash = 0; this.screenFlashColor = '#ffffff';
     this.zoom = 0;
   }
-  clear() { this.parts.length = 0; this.slashes.length = 0; this.rings.length = 0; this.texts.length = 0; this.lights.length = 0; this.beams.length = 0; }
+  clear() { this.parts.length = 0; this.slashes.length = 0; this.rings.length = 0; this.texts.length = 0; this.lights.length = 0; this.beams.length = 0; this.trails.length = 0; this.impacts.length = 0; }
 
   // ---- camera feel
   addShake(amount) { this.shake = Math.min(14, Math.max(this.shake, amount)); }
@@ -38,6 +40,13 @@ export class Fx {
   embers(x, y, n = 6, color = '#ffb060') { this.burst(x, y, n, { color, speed: 70, spread: TAU, life: 0.7, size: 1.6, gravity: -160, drag: 1.5, glow: true }); }
   debris(x, y, n = 10, color = '#2a3142') { this.burst(x, y, n, { color, speed: 200, spread: TAU, life: 0.8, size: 3.2, gravity: 1100, drag: 0.6, collide: true, shrink: false }); }
   slash(o) { this.slashes.push({ life: o.life ?? 0.14, max: o.life ?? 0.14, ...o }); }
+  // A ribbon along the edge of a blade: the swing adds the blade's angle every tick (sample), the
+  // ribbon is drawn between the samples and each one fades `fade` seconds after it was laid down.
+  // Angles are relative to `follow` (plus `oy`), so the trail travels with the one swinging.
+  trail(o) { const t = { samples: [], open: true, fade: 0.12, w: 12, ...o }; this.trails.push(t); return t; }
+  sample(t, a) { if (t && t.open) { t.samples.push({ a, t: this.time }); if (t.samples.length > 40) t.samples.shift(); } }
+  // The flash where a blow lands: a bright cut along `ang` (the way the blade was moving) and a star.
+  impact(x, y, o = {}) { this.impacts.push({ x, y, ang: o.ang ?? 0, life: o.life ?? 0.13, max: o.life ?? 0.13, size: o.size ?? 1, color: o.color ?? '#9fd8ff', crit: !!o.crit, spin: rnd(-0.25, 0.25) }); }
   ring(x, y, o = {}) { this.rings.push({ x, y, r: o.r0 ?? 4, r1: o.r ?? 40, life: o.life ?? 0.3, max: o.life ?? 0.3, color: o.color ?? '#ffffff', width: o.width ?? 2, fill: !!o.fill }); }
   text(x, y, str, o = {}) {
     this.texts.push({ x: x + rnd(-6, 6), y, vx: rnd(-14, 14), vy: o.vy ?? -64, str: String(str), life: o.life ?? 0.75, max: o.life ?? 0.75, color: o.color ?? '#ffffff', size: o.size ?? 9, crit: !!o.crit, hold: o.hold ?? 0 });
@@ -46,6 +55,7 @@ export class Fx {
   beam(o) { this.beams.push({ life: o.life ?? 0.2, max: o.life ?? 0.2, width: 2, color: '#ffffff', ...o }); }
 
   update(dt, level) {
+    this.time += dt;
     if (this.shake > 0) {
       this.shakeX = rndSign() * Math.random() * this.shake; this.shakeY = rndSign() * Math.random() * this.shake;
       this.shake = Math.max(0, this.shake - dt * 26 - this.shake * dt * 5);
@@ -68,7 +78,13 @@ export class Fx {
       } else { p.x = nx; p.y = ny; }
     }
     const age = (arr) => { for (let i = arr.length - 1; i >= 0; i--) { arr[i].life -= dt; if (arr[i].life <= 0) arr.splice(i, 1); } };
-    age(this.slashes); age(this.rings); age(this.lights); age(this.beams);
+    age(this.slashes); age(this.rings); age(this.lights); age(this.beams); age(this.impacts);
+    for (let i = this.trails.length - 1; i >= 0; i--) {
+      const t = this.trails[i], S = t.samples;
+      while (S.length && this.time - S[0].t > t.fade) S.shift();
+      if (!t.open && !S.length) this.trails.splice(i, 1);
+      else if (t.open && this.time - (t.born ??= this.time) > 2) t.open = false;      // never left hanging
+    }
     for (let i = this.texts.length - 1; i >= 0; i--) {
       const t = this.texts[i];
       t.life -= dt;

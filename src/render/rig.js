@@ -390,22 +390,7 @@ export function drawFigure(ctx, f) {
     seg(ctx, [legF[2], legF[3], legF[2] + 2.8, legF[3]], b.limbW - 0.6, col(shade(L.dark, 1.18)), out);
   }
   // --- scarf: two tails that stream behind and lift when falling
-  if (L.scarf && !p.rot) {
-    const t = f.t || 0, flow = 0.45 + Math.abs(drift);
-    for (const [len, ph, wd] of [[15, 0, 2.6], [10, 1.7, 2]]) {
-      const pts = [];
-      for (let i = 0; i <= 5; i++) {
-        const u = i / 5, reach = len + Math.max(0, -drift) * 10;
-        pts.push(sx - 2 - u * reach, sy + 2 + u * (3 - rise * 9) + Math.sin(t * 11 - u * 4.5 + ph) * u * 2.4 * flow);
-      }
-      for (const [c, w] of [[out, wd + 2], [col(L.scarf), wd]]) {
-        ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-        ctx.beginPath(); ctx.moveTo(sx + 1.5, sy + 1.5);
-        for (let i = 0; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
-        ctx.stroke();
-      }
-    }
-  }
+  if (L.scarf && !p.rot) drawScarfTails(ctx, sx, sy, f.t || 0, drift, rise, col(L.scarf), out);
   // --- head
   drawHead(ctx, L, hx, hy, lean + (p.head || 0), col, out, f);
   // --- weapon (behind the front arm so the hand grips it)
@@ -432,6 +417,25 @@ export function drawFigure(ctx, f) {
   }
   ctx.restore();
   return { headX: f.x + hx * f.facing * sc, headY: f.y + hy * sc, handX: f.x + wx * f.facing * sc, handY: f.y + wy * sc };
+}
+
+// The scarf's two tails, tied on at (sx, sy) in the figure's own space (facing right). drift: how fast the wearer
+// moves backward (-1..1, so a run streams the tails out behind), rise: falling (+) or rising (-).
+export function drawScarfTails(ctx, sx, sy, t, drift, rise, colour, out, k = 1) {
+  const flow = 0.45 + Math.abs(drift);
+  for (const [len, ph, wd] of [[15 * k, 0, 2.6], [10 * k, 1.7, 2]]) {
+    const pts = [];
+    for (let i = 0; i <= 5; i++) {
+      const u = i / 5, reach = len + Math.max(0, -drift) * 10 * k;
+      pts.push(sx - 2 - u * reach, sy + 2 + u * (3 - rise * 9) + Math.sin(t * 11 - u * 4.5 + ph) * u * 2.4 * flow);
+    }
+    for (const [c, w] of [[out, wd + 2], [colour, wd]]) {
+      ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(sx + 1.5, sy + 1.5);
+      for (let i = 0; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+      ctx.stroke();
+    }
+  }
 }
 
 function drawHead(ctx, L, hx, hy, ang, col, out, f) {

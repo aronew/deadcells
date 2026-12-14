@@ -8,10 +8,11 @@ routes. The name, hero, world, enemies, bosses, items and art are its own.
 
 **Look.** Three depth planes: the terrain is a near-black silhouette drawn with the 16-tile corner-matched set in
 `assets/source_tiles`, in that set's own colours, with only a thin lit rim and grass on surfaces that face up; behind
-the play space stand piers, arches and stretches of saturated wall; behind those, painted parallax layers per biome
-(blue vaults, sunset ramparts, toxic sump, red foundry, violet reliquary, moonlit crown, overgrown cloister). Lamps
-glow behind the actors so the silhouette stays clean. Characters and sound are drawn and synthesised in code for
-now; see **Art** below for everything else.
+the play space stand piers, arches and stretches of saturated wall; behind those, three flat cut-paper layers per
+biome, most of them interiors (ossuary vaults, a cistern, a foundry, a casting pit, a reliquary nave, a cloister) and
+two open to the sky (the ramparts and the crown). The game colours them itself, with mist between them and lamps
+that glow and flicker, so the silhouette in front stays clean. The hero, enemies and sound are still drawn and
+synthesised in code; the hero has a prompt book for his drawn sprites (see **The hero** below).
 
 No dependencies, no build step needed to play: plain ES modules and a 2D canvas.
 
@@ -94,15 +95,34 @@ npm test
 
 runs the template checks and generates levels for every biome through that proof.
 
+## Combat feel
+
+Every melee hit is sold in layers:
+
+- **The blade trail** is sampled from the real swing angle every tick and drawn as a tapering ribbon (glow, body,
+  white core) in the weapon's colour: steel blue, burning orange, frost, bleed red, or gold for a legendary.
+- **The cut lands when the blade is in front.** An arc's hit waits until the swing has come round past the shoulder,
+  so the freeze frame always shows the blade crossing the enemy, never the wind-up.
+- **The impact** is a flash along the line of the cut, crossed by a short spike (gold for a crit), while the victim
+  jitters through the hit-stop.
+- **Finishers** (the last cut of a string, heavy swings) bump the camera and slow time for a moment; **kills** freeze
+  a little longer, ring out, and burst.
+- **Sound** layers a pitched whoosh per cut (rising through the string, lower for heavy weapons) with a thump and a
+  knock on contact, a ringing crit, and a low slam on a kill.
+
 ## Art
 
-The backdrops, props, pickups, item and rite icons, HUD frames, menu panels, logo and title key art were generated
-for the game with Higgsfield and processed for it by `tools/process_art.py`:
+The backdrops, doors, props, pickups, item and rite icons, HUD frames, menu panels, logo and title key art were
+generated for the game with Higgsfield and processed for it by `tools/process_art.py`:
 
-- **Backdrops**: three layers per biome in `assets/art/bg/` (`far` is an opaque vista; `mid` and `near` are cut-out
-  architecture, darkened toward the viewer). The vista spans the whole level and pans by at most 6% of the camera so
-  its edges never show; the two nearer layers repeat as mirrored pairs at 17% and 34%. The Casting Floor has its own
-  vista and borrows the Foundry's nearer layers.
+- **Backdrops**: three layers per biome in `assets/art/bg/`, painted as flat grey cut-paper shapes (`far` 180,
+  `mid` 128, `near` 76, faces 18 lighter, shade 18 darker, lamps white) from the prompts in
+  `tools/backdrop/places.mjs` (`node tools/backdrop/places.mjs far` prints them). The importer snaps each layer to
+  those four values. The game colours them with the biome's palette as a gradient map, deepens the nearer layers
+  indoors, lays mist between them, finds the white lamps and gives each a flickering halo, and repeats each layer as a
+  mirrored pair at 8%, 20% and 38% of the camera's speed.
+- **Doors**: the wooden door is drawn on edge when shut, turning and open as it swings, and splintered when smashed;
+  boss doors drop a portcullis.
 - **Sprites**: sheets are sliced into single images by finding each object's outline, then scaled to the size the
   game uses (`icon/` for the HUD and menus, `prop/` and `pick/` at world size).
 - **Interface**: frames are kept at twice their on-screen size so they stay sharp on the full-resolution HUD canvas.
@@ -110,8 +130,26 @@ for the game with Higgsfield and processed for it by `tools/process_art.py`:
 
 Run `python3 tools/process_art.py <folder of original PNGs>` to rebuild `assets/art/` and `src/gen/art.js` (needs
 Pillow and NumPy). `npm run build` inlines every image into `dist/tollbound.html`. Every drawing call that uses art
-keeps its drawn fallback, so the game still runs if an image is missing. The hero, enemies and bosses are still drawn
-by the rigs in `src/render/rig.js`.
+keeps its drawn fallback, so the game still runs if an image is missing.
+
+## The hero
+
+`docs/hero-book.html` is the Sexton's motion book: 18 prompt cards for GPT Sol (a key-pose sheet, then 17 animation
+sheets, 140 drawings), each with a copy button, the images to attach (`assets/hero/reference.png`, and
+`assets/hero/turnaround.png` for the sabre cards), a checklist and ready-made follow-ups for when a sheet falls
+short. Every animation is timed to the game at 60 ticks a second. The cards are data in `tools/hero/motion.mjs`;
+`node tools/hero/build-book.mjs` rebuilds the page and `assets/hero/motion.json`.
+
+- The sheets draw only the scarf's wrap: the game draws its two tails, so they follow his real movement.
+- The sabre sheets draw his own sword. Every other weapon sheet puts a flat cyan bar in his fist instead; the importer
+  records where it is and which way it points and removes it, and the game draws the maul, the pike, the bow or the
+  buckler there. Attack sheets name the drawing where the blow lands, so one sheet is retimed to each weapon's hit.
+- Drop a finished sheet in `assets/hero/sol/` under the name on its card and run `python3 -I tools/hero/prep.py`. It
+  squares the grid, removes a flat background, scales him to the idle sheet, sets his soles on the ground line,
+  shrinks each cell 8 times, snaps it to his palette, and writes `assets/art/hero/<animation>.webp` and
+  `src/gen/hero.js`. Previews go to `assets/hero/preview/`.
+- `src/render/hero.js` plays a drawn animation wherever one exists and falls back to the rig figure for the rest, so
+  sheets can arrive in any order.
 
 ## Layout
 
@@ -121,11 +159,14 @@ src/main.js           boot, fixed 60 Hz loop, scaling, touch controls
 src/core/             input (keyboard, gamepad, touch), audio (synthesised), utilities
 src/world/            tiles, room templates, biomes, level generator, reachability proof
 src/game/             player, combat, enemies, bosses, items, props, physics
-src/render/           terrain bake, lighting, backgrounds, painted art loader, procedural character rigs
+src/render/           terrain bake, lighting, backgrounds, art loader, character rigs, the drawn hero
 src/gen/art.js        list of the processed images (written by tools/process_art.py)
-assets/art/           processed backdrops, props, pickups, icons and interface art
+src/gen/hero.js       the hero's drawn animations: timing and anchors (written by tools/hero/prep.py)
+assets/art/           processed backdrops, doors, props, pickups, icons, interface art, hero frames
+assets/hero/          the hero's references, motion timing, and the Sol sheets (sol/)
+docs/hero-book.html   the hero's motion book (written by tools/hero/build-book.mjs)
 src/ui/hud.js         HUD, menus, map, title and end screens
-tools/                dev server, single-file bundler, tile atlas builder, art processor
+tools/                dev server, single-file bundler, tile atlas builder, art processor, backdrop and hero books
 tests/                generator validation
 ```
 

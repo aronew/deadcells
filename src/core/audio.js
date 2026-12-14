@@ -80,11 +80,15 @@ export class Sound {
     const N = (dur, o) => this.noise(t + (o.at || 0), dur, { ...o, vol: (o.vol ?? 0.3) * v, f0: (o.f0 || 1000) * p, f1: o.f1 ? o.f1 * p : 0 });
     const O = (f0, f1, dur, o = {}) => this.tone(t + (o.at || 0), f0 * p, f1 * p, dur, { ...o, vol: (o.vol ?? 0.3) * v });
     switch (name) {
-      case 'swing': N(0.11, { f0: 2400, f1: 700, q: 1.2, vol: 0.22 }); break;
-      case 'swingHeavy': N(0.2, { f0: 1400, f1: 260, q: 1, vol: 0.34 }); O(140, 70, 0.16, { type: 'triangle', vol: 0.12 }); break;
-      case 'hit': N(0.07, { f0: 1800, f1: 500, q: 0.8, vol: 0.4 }); O(210, 90, 0.09, { type: 'square', vol: 0.16 }); break;
-      case 'hitHeavy': N(0.12, { f0: 1200, f1: 260, q: 0.7, vol: 0.5 }); O(150, 50, 0.16, { type: 'square', vol: 0.24 }); break;
-      case 'crit': N(0.1, { f0: 2600, f1: 600, q: 0.8, vol: 0.5 }); O(190, 60, 0.18, { type: 'square', vol: 0.24 }); O(1320, 1980, 0.14, { type: 'triangle', vol: 0.2, echo: true }); break;
+      // a whoosh that rises then falls, with a thin air-cut on top
+      case 'swing': N(0.12, { f0: 1500, f1: 3200, q: 1.4, vol: 0.12, attack: 0.03 }); N(0.1, { f0: 3400, f1: 900, q: 1.6, vol: 0.18, at: 0.03 }); break;
+      case 'swingHeavy': N(0.24, { f0: 900, f1: 1800, q: 1, vol: 0.2, attack: 0.06 }); N(0.18, { f0: 1600, f1: 240, q: 1, vol: 0.3, at: 0.06 }); O(140, 70, 0.16, { type: 'triangle', vol: 0.12, at: 0.05 }); break;
+      // a blow: a sharp cut, a thump in the body and a short low knock
+      case 'hit': N(0.06, { f0: 2600, f1: 700, q: 0.9, vol: 0.38 }); O(160, 55, 0.1, { type: 'sine', vol: 0.42 }); O(220, 90, 0.07, { type: 'square', vol: 0.1 }); break;
+      case 'hitHeavy': N(0.1, { f0: 1800, f1: 300, q: 0.7, vol: 0.5 }); O(120, 38, 0.2, { type: 'sine', vol: 0.55 }); O(150, 50, 0.16, { type: 'square', vol: 0.18 }); break;
+      case 'crit': N(0.08, { f0: 3200, f1: 800, q: 0.8, vol: 0.5 }); O(130, 40, 0.22, { type: 'sine', vol: 0.55 }); O(190, 60, 0.16, { type: 'square', vol: 0.18 }); O(1560, 2340, 0.16, { type: 'triangle', vol: 0.16, echo: true }); O(2340, 3120, 0.1, { type: 'sine', vol: 0.08, echo: true, at: 0.02 }); break;
+      // the blow that kills: a deep thud and a falling ring
+      case 'slay': O(90, 32, 0.32, { type: 'sine', vol: 0.6 }); N(0.22, { f0: 900, f1: 120, q: 0.6, vol: 0.32 }); O(880, 440, 0.4, { type: 'triangle', vol: 0.08, echo: true, at: 0.03 }); break;
       case 'kill': N(0.16, { f0: 900, f1: 180, q: 0.7, vol: 0.4 }); O(300, 60, 0.2, { type: 'sawtooth', vol: 0.14 }); break;
       case 'killBig': N(0.4, { f0: 700, f1: 90, q: 0.6, vol: 0.6, echo: true }); O(200, 36, 0.45, { type: 'sawtooth', vol: 0.26 }); break;
       case 'clang': O(880, 820, 0.16, { type: 'square', vol: 0.16 }); O(2210, 2100, 0.12, { type: 'triangle', vol: 0.18, echo: true }); N(0.04, { f0: 4000, q: 1, vol: 0.3 }); break;

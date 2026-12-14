@@ -156,12 +156,16 @@ const PROP_TYPES = {
     },
     hit: (p, g, dir) => PROP_TYPES.door.openDoor(p, g, dir, true),
     update: (p, g, dt) => { if (p.blocker.open && p.swing < 1) p.swing = Math.min(1, p.swing + dt * (p.hard ? 9 : 4)); },
-    draw: (p, ctx) => {
+    draw: (p, ctx, g) => {
       const x = Math.round(p.x), y = Math.round(p.y), h = T * 4;
-      if (p.hard && p.blocker.open) {            // smashed: only the hinges are left
+      const flip = p.dir < 0;
+      if (p.hard && p.blocker.open) {            // smashed: the hinges and a few splinters are left
+        if (sprite(ctx, 'prop/door_broken', x - (flip ? -1 : 1) * 3, y, 0.8, 0, 1, flip)) return;
         ctx.fillStyle = '#07090d'; ctx.fillRect(x - 3, y - h, 6, 5); ctx.fillStyle = '#5a4030'; ctx.fillRect(x - 2, y - h, 4, 4);
         return;
       }
+      // closed it is seen on edge; it turns toward us as it swings open on its hinge at x
+      if (p.swing === 0 ? sprite(ctx, 'prop/door_edge', x, y) : sprite(ctx, p.swing < 0.45 ? 'prop/door_turn' : 'prop/door_face', x - (flip ? -1 : 1) * 3, y, 1, 0, 1, flip)) return;
       const wv = Math.round(lerp(8, 30, p.swing)), ox = p.swing > 0 ? (p.dir > 0 ? 0 : -wv) : -4;
       ctx.fillStyle = '#07090d'; ctx.fillRect(x + ox - 1, y - h, wv + 2, h);
       ctx.fillStyle = p.swing > 0 ? '#4a3626' : '#6a4a30'; ctx.fillRect(x + ox, y - h + 1, wv, h - 1);
@@ -182,12 +186,14 @@ const PROP_TYPES = {
       const want = p.blocker.open ? 0 : 1;
       if (p.drop !== want) { p.drop = clamp(p.drop + (want ? 5 : -1.5) * dt, 0, 1); if (p.drop === 1 && want) { g.fx.addShake(6); g.fx.dust(p.x, p.y, 10); g.audio.play('slam'); } }
     },
-    draw: (p, ctx) => {
+    draw: (p, ctx, g) => {
       const x = Math.round(p.x), y = Math.round(p.y), h = T * 4, d = Math.round(h * (1 - p.drop * p.drop));
-      ctx.save(); ctx.beginPath(); ctx.rect(x - 8, y - h, 16, h); ctx.clip();
-      ctx.fillStyle = '#07090d'; ctx.fillRect(x - 6, y - h - d, 12, h);
-      ctx.fillStyle = '#4a5464'; for (let i = -4; i <= 4; i += 4) ctx.fillRect(x + i - 1, y - h - d, 2, h); for (let k = 0; k < 5; k++) ctx.fillRect(x - 5, y - h - d + 6 + k * 19, 10, 2);
-      ctx.fillStyle = '#8a93a0'; for (let i = -4; i <= 4; i += 4) ctx.fillRect(x + i - 1, y - d - 4, 2, 4);
+      ctx.save(); ctx.beginPath(); ctx.rect(x - 20, y - h, 40, h); ctx.clip();
+      if (!sprite(ctx, 'prop/portcullis', x, y - d, 0.8)) {
+        ctx.fillStyle = '#07090d'; ctx.fillRect(x - 6, y - h - d, 12, h);
+        ctx.fillStyle = '#4a5464'; for (let i = -4; i <= 4; i += 4) ctx.fillRect(x + i - 1, y - h - d, 2, h); for (let k = 0; k < 5; k++) ctx.fillRect(x - 5, y - h - d + 6 + k * 19, 10, 2);
+        ctx.fillStyle = '#8a93a0'; for (let i = -4; i <= 4; i += 4) ctx.fillRect(x + i - 1, y - d - 4, 2, 4);
+      }
       ctx.restore();
     },
   },

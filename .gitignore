@@ -2,3 +2,6 @@ node_modules/
 dist/
 .DS_Store
 *.log
+__pycache__/
+assets/hero/sol/
+assets/hero/preview/

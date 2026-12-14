@@ -16,11 +16,11 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'assets', 'art')
 
-# Backdrop layer heights in game pixels (the view is 640x360).
-LAYER_H = {'far': 488, 'mid': 400, 'near': 520}
-# Tone curve per layer (gamma, gain): the near layer is pushed toward a silhouette so it never
-# competes with the terrain and the fighters; the far layer is left as painted.
-LAYER_TONE = {'far': (1.0, 1.0), 'mid': (1.12, 0.96), 'near': (1.75, 0.78)}
+# Backdrop layers are painted in four flat greys (tools/backdrop/places.mjs) and coloured in the game by
+# a gradient map (src/render/background.js). Height of each layer in game pixels (the view is 640x360),
+# and the grey of its body; the face is 18 lighter, the shade 18 darker, lights are white.
+LAYER_H = {'far': 400, 'mid': 440, 'near': 480}
+LAYER_BODY = {'far': 180, 'mid': 128, 'near': 76}
 BIOMES = ['undercroft', 'rookery', 'sump', 'foundry', 'reliquary', 'crown', 'lull', 'founder']
 
 
@@ -56,18 +56,10 @@ def downscale(im, h):
     return im.convert('RGB').resize((w, h), Image.LANCZOS)
 
 
-def tone(im, gamma, gain):
-    if gamma == 1.0 and gain == 1.0:
-        return im
-    lut = [min(255, round(255 * ((v / 255) ** gamma) * gain)) for v in range(256)]
-    if im.mode == 'RGBA':
-        r, g, b, a = im.split()
-        return Image.merge('RGBA', (r.point(lut), g.point(lut), b.point(lut), a))
-    return im.point(lut * 3)
-
-
 # Sheets laid out as a grid: (columns, rows, names in reading order). Each object is found as the
 # connected shapes whose centre falls in its cell, so a blade that pokes into the next cell is kept.
+# A sheet whose objects are not evenly spaced lists where its columns divide (fractions of the width)
+# in CUTS.
 SHEETS = {
     'sheet_melee': (4, 2, ['sabre', 'fangs', 'maul', 'pike', 'lash', 'needle', 'cleaver', 'buckler']),
     'sheet_ranged': (5, 2, ['bow', 'knives', 'cannon', 'rime', 'firepot', 'rimeflask', 'snare', 'totem', 'ghoststep', 'knell']),
@@ -79,9 +71,12 @@ SHEETS = {
                            'bloodletter', 'kindling', 'counterweight', 'glassbell', 'scavenger', 'momentum', 'ironhide',
                            'rite_extra1', 'rite_extra2']),
     'sheet_extra': (4, 1, ['sigil_breaker', 'exit', 'crate', 'urn_b']),
+    'sheet_doors': (5, 1, ['door_edge', 'door_turn', 'door_face', 'door_broken', 'portcullis']),
 }
+CUTS = {'sheet_doors': [0.1, 0.24, 0.525, 0.755]}
 # Where each sliced object goes and how big it is there: ('icon', 96) is a HUD/menu icon of at most
-# 96 px; ('prop', w) is a world sprite w game pixels wide; ('pick', h) a world pickup h pixels tall.
+# 96 px; ('prop', w) is a world sprite w game pixels wide; ('tall', h) one h pixels tall; ('pick', h) a world
+# pickup h pixels tall.
 PLACE = {
     **{n: [('icon', 96), ('pick', 18)] for n in SHEETS['sheet_melee'][2] + SHEETS['sheet_ranged'][2]},
     **{n: [('icon', 64)] for n in SHEETS['sheet_rites'][2]},
@@ -94,10 +89,12 @@ PLACE = {
     'urn': [('prop', 15)], 'altar': [('prop', 36)], 'forge': [('prop', 42)], 'fountain': [('prop', 36)],
     'waystone': [('prop', 22)], 'pedestal': [('prop', 18)], 'stall': [('prop', 58)], 'signpost': [('prop', 22)],
     'exit': [('prop', 44)], 'crate': [('prop', 16)], 'urn_b': [('prop', 15)],
+    # every state of the door is the height of the doorway, four tiles
+    **{n: [('tall', 96)] for n in ['door_edge', 'door_turn', 'door_face', 'door_broken', 'portcullis']},
 }
 
 
-def components(alpha, cols, rows, thresh=24, k=4):
+def components(alpha, cols, rows, thresh=24, k=4, cuts=None):
     """Label the opaque shapes of a sheet (on a 1/k grid) and give each cell the labels centred in it."""
     small = alpha[::k, ::k] > thresh
     h, w = small.shape
@@ -119,15 +116,16 @@ def components(alpha, cols, rows, thresh=24, k=4):
             if len(pts) < 6:
                 continue
             cy = sum(p[0] for p in pts) / len(pts); cx = sum(p[1] for p in pts) / len(pts)
-            cell = min(rows - 1, int(cy / h * rows)) * cols + min(cols - 1, int(cx / w * cols))
+            col = sum(cx / w > c for c in cuts) if cuts else min(cols - 1, int(cx / w * cols))
+            cell = min(rows - 1, int(cy / h * rows)) * cols + col
             cells.setdefault(cell, []).append(n)
     return lab, cells
 
 
-def slice_sheet(path, cols, rows, names):
+def slice_sheet(path, cols, rows, names, cuts=None):
     im = Image.open(path).convert('RGBA')
     arr = np.array(im)
-    lab, cells = components(arr[:, :, 3], cols, rows)
+    lab, cells = components(arr[:, :, 3], cols, rows, cuts=cuts)
     k = 4
     out = {}
     for i, name in enumerate(names):
@@ -153,12 +151,13 @@ def sprites(src):
         f = os.path.join(src, sheet + '.png')
         if not os.path.exists(f):
             continue
-        for name, crop in slice_sheet(f, cols, rows, names).items():
+        for name, crop in slice_sheet(f, cols, rows, names, CUTS.get(sheet)).items():
             for kind, size in PLACE.get(name, []):
                 if kind == 'icon':
                     sc = size / max(crop.width, crop.height)
                 else:
                     sc = (size / crop.width) if kind == 'prop' else (size / crop.height)
+                    kind = 'prop' if kind == 'tall' else kind
                 w, h = max(1, round(crop.width * sc)), max(1, round(crop.height * sc))
                 small = downscale(crop, h) if h < crop.height else crop
                 small = small.resize((w, h), Image.LANCZOS) if small.size != (w, h) else small
@@ -203,17 +202,41 @@ def write_manifest():
     print(f'src/gen/art.js: {len(keys)} images')
 
 
+def grey_layer(path, layer):
+    """Key out the empty background (alpha, or a flat magenta), shrink by box averaging and snap what is
+    left to the layer's three greys and white, judged against the most common grey of the painting."""
+    a = np.asarray(Image.open(path).convert('RGBA')).astype(np.float32)
+    rgb, al = a[..., :3], a[..., 3]
+    magenta = (rgb[..., 0] > 190) & (rgb[..., 1] < 90) & (rgb[..., 2] > 190)
+    shape = (al > 128) & ~magenta
+    v = rgb.mean(axis=2)
+    lit = shape & (v > 236)
+    hist = np.bincount(v[shape & ~lit].astype(np.int32), minlength=256)
+    mode = int(np.argmax(hist))
+    h = LAYER_H[layer]; w = round(shape.shape[1] * h / shape.shape[0])
+    box = lambda m: np.asarray(Image.fromarray(m.astype(np.float32), 'F').resize((w, h), Image.BOX))
+    cov = box(shape)
+    val = box(np.where(shape & ~lit, v, 0)) / np.maximum(box(shape & ~lit), 1e-6)
+    body = LAYER_BODY[layer]
+    snap = np.select([val > mode + 8, val < mode - 8], [body + 18, body - 18], body).astype(np.uint8)
+    snap[box(lit) >= 0.3] = 255
+    keep = cov >= 0.5
+    out = np.zeros((h, w, 4), np.uint8)
+    out[..., 0] = out[..., 1] = out[..., 2] = snap
+    out[..., 3] = keep * 255
+    out[~keep] = 0
+    return Image.fromarray(out, 'RGBA'), mode, keep.mean()
+
+
 def backdrops(src):
     for b in BIOMES:
-        for layer, h in LAYER_H.items():
+        for layer in LAYER_H:
             f = os.path.join(src, f'{b}_{layer}.png')
             if not os.path.exists(f):
                 continue
-            im = Image.open(f)
-            im = im.convert('RGB') if layer == 'far' else im.convert('RGBA')
-            out = tone(downscale(im, h), *LAYER_TONE[layer])
-            p = save(out, f'bg/{b}_{layer}', q=90 if layer == 'far' else 92)
-            print(f'{p}  {out.size}  {os.path.getsize(p) // 1024} KB')
+            im, mode, cover = grey_layer(f, layer)
+            p = save(im, f'bg/{b}_{layer}', lossless=True)
+            print(f'{p}  {im.size}  painted body {mode}  cover {cover:.0%}  {os.path.getsize(p) // 1024} KB')
 
 
 if __name__ == '__main__':

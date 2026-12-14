@@ -100,9 +100,12 @@ export function hitEnemy(g, e, h) {
     fx.blood(cx, cy, dir > 0 ? -0.5 : Math.PI + 0.5, crit ? 12 : 6, e.def.blood || BLOOD.default);
     fx.sparks(cx, cy, dir > 0 ? 0 : Math.PI, crit ? 10 : 4, crit ? '#ffe066' : '#ffffff');
     fx.light(cx, cy, { r: crit ? 70 : 40, color: crit ? '#ffe066' : '#ffffff', life: 0.1 });
+    if (h.src === 'melee' || h.cut !== undefined) fx.impact(cx, cy, { ang: h.cut ?? (dir > 0 ? 0 : Math.PI), crit, size: crit ? 1.25 : h.big ? 1.1 : 0.9, color: crit ? '#ffd76a' : h.tint || '#a6dcff' });
     if (!h.noStop) fx.stop(crit ? 0.075 : h.big ? 0.06 : 0.035);
     fx.addShake(crit ? 4 : h.big ? 3 : 1.4);
     fx.kick(dir * (crit ? 3 : 1.5), 0);
+    // the last blow of a chain lands harder: the view punches in and time drags for a moment
+    if (h.finisher && h.src === 'melee') { fx.bump(crit ? 0.03 : 0.02); fx.slow(0.09, 0.45); }
     g.audio.play(crit ? 'crit' : h.big ? 'hitHeavy' : 'hit');
     fx.text(e.x, e.y - e.h - 2, dmg, { color: crit ? '#ffe066' : '#ffffff', size: crit ? 12 : 9, crit });
   } else if (g.time - (e.dotTextT || 0) > 0.45) {
@@ -116,7 +119,15 @@ export function hitEnemy(g, e, h) {
     for (const s of p.skills) if (s && s.cd > 0) s.cd = Math.max(0, s.cd - 0.3);
   }
   let killed = false;
-  if (e.hp <= 0) { killed = true; e.die(h, item); }
+  if (e.hp <= 0) {
+    killed = true; e.die(h, item);
+    // a killing blow holds a little longer and rings out
+    if (h.src !== 'dot') {
+      fx.stop(e.def.boss ? 0.2 : 0.085); fx.bump(e.def.boss ? 0.05 : 0.018); g.audio.play('slay');
+      fx.ring(cx, cy, { r: e.def.boss ? 90 : 34, color: '#ffffff', life: 0.22, width: 2 });
+      fx.burst(cx, cy, 10, { colors: ['#ffffff', e.def.blood || BLOOD.default], speed: 260, life: 0.35, size: 1.8, gravity: 200, drag: 3, glow: true });
+    }
+  }
   return { blocked: false, dmg, killed, crit };
 }
 
