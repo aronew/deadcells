@@ -171,10 +171,10 @@ ${M.SHEETS.map((s) => `<tr><td><a href="#${s.id}">${s.id}</a></td><td>${esc(s.ti
 
 <h2 id="pack">Images to attach</h2>
 <div class="ref">${ref ? `<img src="${ref}" alt="The character reference: the hero in side view">` : ''}
-<div><p><strong>A: the character reference.</strong> Attach it to every card. It is in the repository as <code>assets/hero/reference.png</code>.${ref ? ` <a href="${ref}" download="hero_reference.png">Download A</a>` : ''}</p>
+<div><p><strong>A: the character reference.</strong> Attach it to every card. It is in the repository as <code>assets/hero/reference.png</code>.</p>
 <p>It is drawn from your saffron-and-charcoal design, redrawn in the clean cel style the sheets use. The scarf has no long tails: the game draws those.</p></div></div>
 <div class="ref">${turn ? `<img src="${turn}" alt="The turnaround: side, front, and side with the sabre" style="width:390px">` : ''}
-<div><p><strong>B: the turnaround.</strong> Side, front, and side with the sabre in hand. Attach it to the four sabre cards (H9–H12). It is in the repository as <code>assets/hero/turnaround.png</code>.${turn ? ` <a href="${turn}" download="hero_turnaround.png">Download B</a>` : ''}</p></div></div>
+<div><p><strong>B: the turnaround.</strong> Side, front, and side with the sabre in hand. Attach it to the four sabre cards (H9–H12). It is in the repository as <code>assets/hero/turnaround.png</code>.</p></div></div>
 
 ${M.GROUPS.map((g) => `<h2 id="g-${g[0]}"><span class="eyebrow">${g[1]}</span><br>${g[2]}</h2><p class="lead">${g[3]}</p>${M.SHEETS.filter((s) => s.group === g[0]).map(card).join('\n')}`).join('\n')}
 
