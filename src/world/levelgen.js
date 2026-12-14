@@ -265,7 +265,7 @@ function tryLayout(biome, nodes, rng) {
           const seen = useCount.get(t.base) || 0;
           // dead ends want few spare doors; junctions want exactly enough
           const spare = t.doors.length - 1 - node.children.length;
-          const w = t.weight * wDir / (1 + 2.5 * seen) / (1 + 0.35 * spare);
+          const w = t.weight * (t.biomes ? 2.4 : 1) * wDir / (1 + 2.5 * seen) / (1 + 0.35 * spare);
           out.push({ t, x, y, entry: ci, pdoor: pi, w });
         });
       }
@@ -550,15 +550,24 @@ function populate(biome, level, rng, ctx) {
     let placedHere = 0;
     for (const m of spots) {
       if (budget < 0.5) break;
-      let opts = rosterFor(m.g).filter((e) => (caps[e.type] || 0) < (e.maxPerRoom ?? 3) && (room.depth > 1 || !e.late));
+      // what else could live here? The marker is the designer's wish; the geometry around it
+      // says which other kinds of enemy would also work on this spot.
+      const extra = spotClasses(level, m);
+      const opts = [];
+      for (const e of roster) {
+        if ((caps[e.type] || 0) >= (e.maxPerRoom ?? 3) || (room.depth <= 1 && e.late)) continue;
+        if (e.spots.includes(m.g)) opts.push({ e, w: e.w, cls: m.g });
+        else { const c = [...e.spots].find((q) => extra.includes(q)); if (c) opts.push({ e, w: e.w * (c === 'g' ? 0.2 : 0.45), cls: c }); }
+      }
       if (!opts.length) continue;
-      const e = rng.weighted(opts);
+      const pick = rng.weighted(opts), e = pick.e, cls = pick.cls;
       caps[e.type] = (caps[e.type] || 0) + 1;
       budget -= e.cost ?? 1;
       const p = world(m);
-      const n = m.g === 'g' ? rng.int(2, 3) : 1;
+      const n = cls === 'g' ? rng.int(2, 3) : 1;
+      const lift = cls === 'f' && m.g !== 'f' ? T * 2.6 : 0;
       for (let k = 0; k < n; k++) {
-        spawns.push({ type: 'enemy', x: p.x + (k - (n - 1) / 2) * 16, y: p.y, room: room.id, enemy: e.type, elite: false, tier, perch: m.g === 'a', air: m.g === 'f', ceiling: m.g === 'i' });
+        spawns.push({ type: 'enemy', x: p.x + (k - (n - 1) / 2) * 16, y: p.y - lift, room: room.id, enemy: e.type, elite: false, tier, perch: m.g === 'a', air: cls === 'f', ceiling: cls === 'i' });
         enemyCount++;
       }
       placedHere++;
@@ -568,11 +577,25 @@ function populate(biome, level, rng, ctx) {
 
   // teleporters at junctions and deep dead ends, so no room is far from one
   const hasTele = new Set(spawns.filter((s) => s.type === 'teleporter').map((s) => s.room));
-  for (const room of level.rooms) {
+  const near = new Map();
+  for (const l of level.links) { for (const [u, v] of [[l.a, l.b], [l.b, l.a]]) { if (!near.has(u)) near.set(u, []); near.get(u).push(v); } }
+  // rooms away from the nearest waystone (capped)
+  const teleDist = (from) => {
+    const seen = new Set([from]); let ring = [from];
+    for (let d = 0; d < 4; d++) {
+      if (ring.some((r) => hasTele.has(r))) return d;
+      const next = [];
+      for (const r of ring) for (const q of near.get(r) || []) if (!seen.has(q)) { seen.add(q); next.push(q); }
+      ring = next;
+    }
+    return 4;
+  };
+  for (const room of [...level.rooms].sort((p, q) => p.depth - q.depth)) {
     if (hasTele.has(room.id) || room.secret || room.open && room.doors.length < 3) continue;
     const junction = room.doors.filter((d) => !d.secret).length >= 3;
     const deadEnd = ['treasure', 'vault', 'cursed', 'shop', 'elite'].includes(room.kind) && room.depth >= 4;
     if (!junction && !deadEnd) continue;
+    if (teleDist(room.id) < (deadEnd ? 3 : 4)) continue;
     const spot = findFloorSpot(level, room, rng, spawns);
     if (spot) { spawns.push({ type: 'teleporter', x: (spot.x + 0.5) * T, y: (spot.y + 1) * T, room: room.id }); hasTele.add(room.id); }
   }
@@ -589,6 +612,24 @@ function populate(biome, level, rng, ctx) {
   }
   level.spawns = spawns;
   level.enemyCount = enemyCount;
+}
+
+// Other enemy classes a marked spot could host, read off the geometry: open headroom suits a
+// flyer, a broad flat floor suits a heavy or a swarm, a ceiling a few tiles up suits a spitter.
+function spotClasses(level, m) {
+  if (m.g !== 'e' && m.g !== 'a') return '';
+  const W = level.w, at = (x, y) => (x < 0 || y < 0 || x >= W || y >= level.h ? SOLID : level.tiles[y * W + x]);
+  const clear = (x, y) => at(x, y) === EMPTY && !(level.flags[y * W + x] & (F_LIQUID | F_SECRET));
+  let head = 0;
+  while (head < 12 && clear(m.x, m.y - 1 - head)) head++;
+  let out = '';
+  if (head >= 4 && clear(m.x - 1, m.y - 3) && clear(m.x + 1, m.y - 3)) out += 'f';
+  if (m.g === 'e') {
+    const flat = (dx) => clear(m.x + dx, m.y) && isSolidTile(at(m.x + dx, m.y + 1));
+    if (flat(-1) && flat(1)) { out += 'g'; if (flat(-2) && flat(2) && head >= 3) out += 'h'; }
+    if (head >= 4 && head <= 9 && isSolidTile(at(m.x, m.y - 1 - head))) out += 'i';
+  }
+  return out;
 }
 
 // A flat, clear stretch of floor away from other fixtures.

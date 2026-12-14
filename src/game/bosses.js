@@ -16,7 +16,7 @@ function slagRain(e, g, n, spread = 230) {
 const FOUNDER_ATTACKS = [
   { id: 'sweep', range: 118, vrange: 100, windup: 0.56, active: 0.16, recover: 0.3, cd: 2.4, w: 3, tele: 'y', dmg: 19, reach: 76, a0: -2.6, a1: 1.1, heavy: true, twoHand: true, lunge: 180, next: 'sweep2', gcd: 0 },
   { id: 'sweep2', chainOnly: true, windup: 0.44, active: 0.16, recover: 1.05, tele: 'y', dmg: 21, reach: 80, a0: 1.3, a1: -2.4, heavy: true, twoHand: true, lunge: 210, gcd: 0.5 },
-  { id: 'slam', range: 126, vrange: 100, windup: 0.86, active: 0.14, recover: 1.15, cd: 3.4, w: 2, tele: 'r', dmg: 28, reach: 72, a0: -3.1, a1: 1.5, heavy: true, twoHand: true, gcd: 0.5,
+  { id: 'slam', range: 126, vrange: 100, windup: 0.86, active: 0.14, recover: 1.15, cd: 3.4, w: 3, tele: 'r', dmg: 28, reach: 72, a0: -3.1, a1: 1.5, heavy: true, twoHand: true, gcd: 0.5,
     release: (e, g) => { spawnShock(e, g, 15 * e.dmgMul, 265); g.fx.addShake(10); g.fx.debris(e.x + e.facing * 60, e.y - 2, 14, g.palette.brick); if (e.phase2) slagRain(e, g, 3); } },
   { id: 'leap', range: 470, min: 160, vrange: 220, windup: 0.62, active: 0.1, recover: 0.95, cd: 5.5, w: 2, tele: 'r', dmg: 0, sound: 'swingHeavy', anim: 'thrust', gcd: 0.5,
     release: (e, g, A) => { const p = g.player, tf = 0.84; e.vx = clamp((p.x - e.x) / tf, -540, 540); e.vy = -0.5 * 1700 * tf; e.onGround = false; A.hold = true; },

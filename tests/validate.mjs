@@ -93,8 +93,8 @@ function checkTemplate(def) {
     const R0 = buildReach(openGrid(t), starts[0]);
     for (const m of t.markers) if (m.g === 'X' && R0.touches(m.x, m.y)) err(id, `gated exit is reachable without the ${gate} sigil`);
   }
-  // loot, including pockets behind breakable walls
-  const R2 = buildReach(openGrid(t, { ...abil, broken: true }), starts.flat());
+  // loot, including pockets behind breakable walls and under cracked floors (a Breaker bonus)
+  const R2 = buildReach(openGrid(t, { ...abil, broken: true, cracked: true }), starts.flat());
   for (const m of t.markers) if (LOOT.includes(m.g) && !R2.touches(m.x, m.y)) err(id, `loot ${m.g} at ${m.x},${m.y} unreachable`);
   const stuck2 = R2.canReturn(doors.length ? doors.flat() : [{ x: P.x, y: P.y }]).filter((n) => !n.hang);
   if (stuck2.length) err(id, `secret pocket traps the player at ${stuck2.slice(0, 3).map((n) => n.x + ',' + n.y).join(' ')}`);

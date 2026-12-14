@@ -51,7 +51,8 @@ export const BIOMES = {
     secrets: [1, 2], tilesPerEnemy: 11, doorChance: 0.4,
     roster: [
       { type: 'archer', w: 5, spots: 'a', maxPerRoom: 2 },
-      { type: 'lunger', w: 5, spots: 'eh' },
+      { type: 'archer', w: 2, spots: 'e', maxPerRoom: 2 },
+      { type: 'lunger', w: 4, spots: 'eh' },
       { type: 'husk', w: 2, spots: 'e' },
       { type: 'gloomwing', w: 5, spots: 'f' },
       { type: 'gloomwing', w: 1.5, spots: 'a' },

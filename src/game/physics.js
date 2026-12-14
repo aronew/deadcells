@@ -23,10 +23,11 @@ export function moveBody(grid, b, dt, blockers) {
   let dx = b.vx * dt;
   if (dx !== 0) {
     let nx = b.x + dx;
-    const y0 = b.y - b.h, y1 = b.y;
-    if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1, blockers)) {
-      // slide up to the obstacle
-      const dir = dx > 0 ? 1 : -1;
+    const y0 = b.y - b.h, y1 = b.y, dir = dx > 0 ? 1 : -1;
+    let hit = false;
+    if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1)) {
+      // slide up to the tile edge
+      hit = true;
       if (dir > 0) {
         const edge = Math.floor((nx + hw) / T) * T;
         nx = Math.min(nx, edge - hw - 0.001);
@@ -34,7 +35,15 @@ export function moveBody(grid, b, dt, blockers) {
         const edge = (Math.floor((nx - hw) / T) + 1) * T;
         nx = Math.max(nx, edge + hw + 0.001);
       }
-      // dynamic blockers or multi-cell overlap: fall back to a few shrinking steps
+    }
+    // doors are not on the grid: stop against their own faces
+    if (blockers) for (const k of blockers) {
+      if (k.open || !(nx - hw < k.x1 && nx + hw > k.x0 && y0 < k.y1 && y1 > k.y0)) continue;
+      hit = true;
+      nx = dir > 0 ? Math.min(nx, k.x0 - hw - 0.001) : Math.max(nx, k.x1 + hw + 0.001);
+    }
+    if (hit) {
+      // multi-cell overlap: fall back to a few shrinking steps
       if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1, blockers)) {
         nx = b.x;
         let step = dx;

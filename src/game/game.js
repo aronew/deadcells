@@ -97,9 +97,12 @@ export class Game {
     this.meta.stats.runs++; this.saveMeta();
     this.loadBiome(FIRST_BIOME);
     // a first choice: reach, or a guard
-    const s = this.level.playerStart;
-    this.props.push(new Prop(this, { type: 'item', x: s.x + 52, y: s.y, item: makeItem('bow', 1, 0) }));
-    this.props.push(new Prop(this, { type: 'item', x: s.x + 88, y: s.y, item: makeItem('buckler', 1, 0) }));
+    const s = this.level.playerStart, L = this.level;
+    const clear = (x) => !L.solidAtPx(x, s.y - 8) && !L.solidAtPx(x, s.y - 30) && L.solidAtPx(x, s.y + 6);
+    const side = clear(s.x + 52) && clear(s.x + 92) ? 1 : -1;
+    this.props.push(new Prop(this, { type: 'item', x: s.x + side * 52, y: s.y, item: makeItem('bow', 1, 0) }));
+    this.props.push(new Prop(this, { type: 'item', x: s.x + side * 92, y: s.y, item: makeItem('buckler', 1, 0) }));
+    p.facing = side;
     if (this.meta.stats.runs <= 2) this.toast(`${promptFor(this.input, 'left')}/${promptFor(this.input, 'right')} move · ${promptFor(this.input, 'jump')} jump · ${promptFor(this.input, 'roll')} roll · ${promptFor(this.input, 'attack')} strike · ${promptFor(this.input, 'interact')} take`, 9);
   }
   loadBiome(id, title = false) {
@@ -110,7 +113,7 @@ export class Game {
     const L = this.level = new Level(data, biome);
     this.palette = biome.palette; this.biome = biome;
     this.enemies = []; this.props = []; this.projectiles = []; this.zones = []; this.traps = []; this.pickups = [];
-    this.fx.clear(); this.boss = null; this.nearProp = null; this.mapOpen = false; this.teleport = null;
+    this.fx.clear(); this.boss = null; this.nearProp = null; this.nearLabel = null; this.mapOpen = false; this.teleport = null;
     p.x = L.playerStart.x; p.y = L.playerStart.y; p.reset(); p.facing = 1;
     const shopRng = new RNG(seed ^ 0x5bd1);
     const pool = this.lootPool();
@@ -275,7 +278,7 @@ export class Game {
     };
     const free = slots.indexOf(null);
     if (free >= 0) { equip(free); return; }
-    this.openMenu({ kind: 'item', title: pr.price ? `Buy for ${pr.price} brass?` : 'Take it?', newItem: item, cancellable: true,
+    this.openMenu({ kind: 'item', title: pr.price ? `Buy for ${pr.price} brass?` : 'Take it?', newItem: item, cancellable: true, sel: !skill && item.def.kind !== 'melee' ? 1 : 0,
       options: [
         ...slots.map((old, i) => ({ label: `Replace  [${promptFor(this.input, names[i])}]`, item: old, action: () => equip(i) })),
         { label: 'Leave it', action: () => this.closeMenu() },
