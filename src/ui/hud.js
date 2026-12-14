@@ -115,15 +115,17 @@ export class Hud {
   }
 
   slots(g) {
-    const p = g.player, y = VIEW_H - 38, sz = 28;
+    // with thumbs on the glass the bottom corners are taken: the bar moves to the top centre
+    const touch = g.input.touchActive && g.input.lastDevice === 'touch';
+    const p = g.player, sz = touch ? 24 : 28, y = touch ? 6 : VIEW_H - 38, x0 = touch ? VIEW_W / 2 - (sz * 4 + 23) / 2 : 10;
     const defs = [[p.weapons[0], 'attack'], [p.weapons[1], 'alt'], [p.skills[0], 'skill1'], [p.skills[1], 'skill2']];
     defs.forEach(([it, act], i) => {
-      const x = 10 + i * (sz + 5) + (i >= 2 ? 8 : 0);
+      const x = x0 + i * (sz + 5) + (i >= 2 ? 8 : 0);
       const col = it ? RARITY[it.rarity].color : '#2c3648';
       const active = p.atk && p.atk.item === it;
       this.panel(x, y, sz, sz, active ? '#ffffff' : col, 'rgba(8,11,17,0.82)');
       if (it) {
-        this.icon(it, x + sz / 2, y + sz / 2 - 1, 1.15);
+        this.icon(it, x + sz / 2, y + sz / 2 - 1, touch ? 1 : 1.15);
         if (it.ammoMax) {
           const pw = (sz - 4) / it.ammoMax;
           for (let k = 0; k < it.ammoMax; k++) this.rect(x + 2 + k * pw, y + sz - 4, Math.max(1, pw - 1), 2, k < it.ammo ? '#ffe9a8' : '#2c3648');
@@ -357,16 +359,19 @@ export class Hud {
     }
     this.rect(VIEW_W / 2 - 110, 128, 220, 0.8, GOLD, 0.7);
     this.text('A drowned citadel. A bell that will not stop. Die, and it all moves.', VIEW_W / 2, 143, 7.5, '#c8d2e0', 'center');
-    this.text(`Press  ${promptFor(g.input, 'confirm')}  to rise`, VIEW_W / 2, 196, 10, '#ffffff', 'center', 'ui', 0.55 + Math.sin(t * 3) * 0.45);
+    this.text(g.input.lastDevice === 'touch' ? 'Tap to rise' : `Press  ${promptFor(g.input, 'confirm')}  to rise`, VIEW_W / 2, 196, 10, '#ffffff', 'center', 'ui', 0.55 + Math.sin(t * 3) * 0.45);
     const st = g.meta.stats;
     if (st.runs > 0) this.text(`Lives spent ${st.runs}   ·   Bells silenced ${st.wins}   ·   Resonance banked ${g.meta.resonance}   ·   Sigils ${(g.meta.sigils.rootcall ? 1 : 0) + (g.meta.sigils.breaker ? 1 : 0)}/2`, VIEW_W / 2, 214, 6.5, DIM, 'center');
     const rows = g.input.lastDevice === 'pad'
       ? [['Stick', 'Move / climb'], ['A', 'Jump'], ['B', 'Roll'], ['X / Y', 'Weapons'], ['LT / RT', 'Skills'], ['LB', 'Heal'], ['RB', 'Interact'], ['Back', 'Map']]
+      : g.input.lastDevice === 'touch'
+      ? [['Pad', 'Move / climb / look'], ['JUMP', 'Jump (twice in the air)'], ['ROLL', 'Roll through attacks'], ['ATK  ALT', 'Weapons (hold a shield to block)'], ['S1  S2', 'Skills'], ['HEAL', 'Heal'], ['USE', 'Interact'], ['MAP', 'Map']]
       : [['A D / arrows', 'Move'], ['W S', 'Climb / look / drop'], ['Space', 'Jump (twice in the air)'], ['Shift', 'Roll through attacks'], ['J  K', 'Weapons (hold a shield to block)'], ['Q  R', 'Skills'], ['F', 'Heal'], ['E', 'Interact'], ['Tab', 'Map']];
     const col = Math.ceil(rows.length / 2), bx = VIEW_W / 2 - 190, by = 246;
     this.panel(bx - 10, by - 14, 400, col * 11 + 22, '#2c3648', 'rgba(6,8,13,0.7)');
     rows.forEach(([k, v], i) => { const cx = bx + (i >= col ? 200 : 0), cy = by + (i % col) * 11; this.text(k, cx, cy, 6.5, GOLD); this.text(v, cx + 62, cy, 6.5, INK); });
-    this.text('S + Space drops through platforms  ·  S + Space in the air plunges', VIEW_W / 2, by + col * 11 + 2, 6, DIM, 'center');
+    const dj = g.input.lastDevice === 'touch' ? 'Pad down + JUMP' : g.input.lastDevice === 'pad' ? 'Down + A' : 'S + Space';
+    this.text(`${dj} drops through platforms  ·  ${dj} in the air plunges`, VIEW_W / 2, by + col * 11 + 2, 6, DIM, 'center');
   }
 
   summary(g) {
@@ -381,7 +386,7 @@ export class Hud {
     });
     const y = 128 + s.lines.length * 15 + 16;
     this.wrap(s.tip, 420, 7).forEach((l, i) => this.text(l, VIEW_W / 2, y + i * 10, 7, s.win ? '#c8d2e0' : '#c8a8a0', 'center', 'ui', a));
-    if (g.endT > 0.8) this.text(`${promptFor(g.input, 'confirm')}  ${s.win ? 'begin again' : 'rise again'}`, VIEW_W / 2, y + 44, 9, '#ffffff', 'center', 'ui', 0.55 + Math.sin(g.realTime * 3) * 0.45);
+    if (g.endT > 0.8) this.text(`${g.input.lastDevice === 'touch' ? 'Tap to' : promptFor(g.input, 'confirm') + ' '} ${s.win ? 'begin again' : 'rise again'}`, VIEW_W / 2, y + 44, 9, '#ffffff', 'center', 'ui', 0.55 + Math.sin(g.realTime * 3) * 0.45);
   }
 }
 

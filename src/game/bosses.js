@@ -92,8 +92,8 @@ const HIERO_ATTACKS = [
 ];
 
 export const BOSS_DEFS = {
-  founder: { id: 'founder', name: 'The Bellfounder', title: 'Maker of the Great Bell', look: 'founder', boss: true, w: 40, h: 82, hp: 1150, speed: 50, poise: 330, superArmor: true, kbResist: 0, brass: 160, weapon: 'hammer', turn: 0.3, keep: 78, blood: '#ffb060', noBack: true, attacks: FOUNDER_ATTACKS },
-  hierophant: { id: 'hierophant', name: 'The Hierophant', title: 'He Who Rings', look: 'hierophant', boss: true, w: 26, h: 72, hp: 1250, speed: 58, poise: 300, superArmor: true, kbResist: 0, brass: 300, weapon: 'staff', turn: 0.22, keep: 70, blood: '#ffd76a', noBack: true, attacks: HIERO_ATTACKS },
+  founder: { id: 'founder', name: 'The Bellfounder', title: 'Maker of the Great Bell', look: 'founder', boss: true, w: 40, h: 82, hp: 1500, speed: 50, poise: 330, superArmor: true, kbResist: 0, brass: 160, weapon: 'hammer', turn: 0.3, keep: 78, blood: '#ffb060', noBack: true, attacks: FOUNDER_ATTACKS },
+  hierophant: { id: 'hierophant', name: 'The Hierophant', title: 'He Who Rings', look: 'hierophant', boss: true, w: 26, h: 72, hp: 1450, speed: 58, poise: 300, superArmor: true, kbResist: 0, brass: 300, weapon: 'staff', turn: 0.22, keep: 70, blood: '#ffd76a', noBack: true, attacks: HIERO_ATTACKS },
 };
 
 export class Boss extends Enemy {

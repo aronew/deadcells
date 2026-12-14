@@ -127,6 +127,18 @@ export class Terrain {
     }
   }
 
+  // Bake one stale chunk in the ring just outside the view, so walking never pays for a bake mid-stride.
+  prewarm(camX, camY, vw, vh) {
+    const L = this.level;
+    const c0 = Math.max(0, Math.floor(camX / CPX) - 1), c1 = Math.min(Math.ceil(L.w / CHUNK) - 1, Math.floor((camX + vw) / CPX) + 1);
+    const r0 = Math.max(0, Math.floor(camY / CPX) - 1), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((camY + vh) / CPX) + 1);
+    for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+      const k = cx + ',' + cy, ch = this.chunks.get(k);
+      if (!ch || ch.ver !== (L.chunkVersion.get(k) || 0)) { this.chunk(cx, cy); return true; }
+    }
+    return false;
+  }
+
   bake(cx, cy, ch) {
     const L = this.level, p = this.pal;
     const x0 = cx * CHUNK, y0 = cy * CHUNK, ox = x0 * T, oy = y0 * T;

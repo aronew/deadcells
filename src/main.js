@@ -21,9 +21,14 @@ function makeStorage() {
   };
 }
 
-function buildTouch(root, input) {
+function buildTouch(root, input, tapConfirms) {
   root.style.display = 'block';
-  input.touchActive = true;
+  input.touchActive = true; input.lastDevice = 'touch';
+  // on the title and end screens a tap anywhere is "continue"
+  window.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' || !tapConfirms() || (e.target && e.target.closest && e.target.closest('.tb'))) return;
+    input.setTouch('jump', true); setTimeout(() => input.setTouch('jump', false), 90);
+  });
   const mk = (cls, label, style) => { const b = document.createElement('div'); b.className = 'tb ' + cls; b.textContent = label; Object.assign(b.style, style); root.appendChild(b); return b; };
   const hold = (el, action) => {
     const down = (e) => { e.preventDefault(); el.classList.add('on'); input.setTouch(action, true); try { el.setPointerCapture(e.pointerId); } catch (err) { /* fine */ } };
@@ -52,8 +57,8 @@ function buildTouch(root, input) {
   hold(mk('', 'S2', R(34, 17)), 'skill2');
   hold(mk('', 'HEAL', R(19, 34)), 'heal');
   hold(mk('', 'USE', R(3, 36)), 'interact');
-  hold(mk('sm', 'MAP', { right: '32vmin', top: '2vmin' }), 'map');
-  hold(mk('sm', 'II', { right: '45vmin', top: '2vmin' }), 'pause');
+  hold(mk('sm', 'II', { left: '2.5vmin', top: '17vmin' }), 'pause');
+  hold(mk('sm', 'MAP', { left: '15vmin', top: '17vmin' }), 'map');
 }
 
 async function boot() {
@@ -70,7 +75,7 @@ async function boot() {
   const unlock = () => audio.unlock();
   window.addEventListener('keydown', unlock); window.addEventListener('pointerdown', unlock);
   const coarse = (globalThis.matchMedia && matchMedia('(pointer: coarse)').matches) || 'ontouchstart' in window;
-  if (coarse) buildTouch(document.getElementById('touch'), input);
+  if (coarse) buildTouch(document.getElementById('touch'), input, () => game.state !== 'play' && game.state !== 'dying');
 
   let cssW = 0, cssH = 0, intScale = 1;
   function layout() {

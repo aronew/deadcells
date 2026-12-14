@@ -112,6 +112,7 @@ export class Renderer {
     ctx.restore();
 
     this.terrain.draw(ctx, 'front', ox, oy, VIEW_W, VIEW_H);
+    this.terrain.prewarm(ox, oy, VIEW_W, VIEW_H);
     this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
 
     // ---- effects
