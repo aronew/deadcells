@@ -53,7 +53,12 @@ export function heroAnim(p) {
   if (!heroDrawn()) return null;
   const a = p.atk;
   let name, tick = 0, i = -1;
-  if (p.dead) { name = 'death'; tick = p.deadT * 60; }
+  if (p.dead) {
+    // thrown while he is in the air, down once he lands, whatever the slow motion does to the clock
+    name = 'death';
+    const d = HERO.death;
+    if (d) { const air = d.ticks[0] + d.ticks[1] + d.ticks[2]; tick = (p.downT || 0) > 0 ? air + p.downT * 60 : Math.min(p.deadT * 60, air - 1); }
+  }
   else if (p.state === 'roll') { name = 'roll'; tick = (p.stateT / MOVE.rollTime) * (HERO.roll ? total(HERO.roll) : 1); }
   else if (p.state === 'climb') { name = 'climb'; if (HERO.climb) i = Math.floor((((p.runPhase % TAU) + TAU) % TAU) / TAU * HERO.climb.n) % HERO.climb.n; }
   else if (p.state === 'ledge') { name = 'mantle'; tick = (p.stateT / MOVE.mantleTime) * (HERO.mantle ? total(HERO.mantle) : 1); }
@@ -121,7 +126,11 @@ export function drawHero(ctx, p, f) {
       const a = p.atk;
       let kind = a ? a.item.def.hold : f.weapon;
       if (!a && p.castT > 0) kind = p.castKind === 'firepot' ? 'pot' : p.castKind === 'rimeflask' ? 'flask' : null;
-      if (kind === 'bow') drawWeapon(ctx, 'bow', gx, gy, ang + Math.PI / 2, { outline: out, draw: A.i === 1 ? 1 : 0 });
+      if (kind === 'bow') {
+        // the bar is the stave: whichever way it was found, aim across it, forward
+        const up = Math.sin(ang) > 0 ? ang - Math.PI : ang;
+        drawWeapon(ctx, 'bow', gx, gy, up + Math.PI / 2, { outline: out, draw: A.i === 1 ? 1 : 0 });
+      }
       else if (kind) drawWeapon(ctx, kind, gx, gy, ang, { outline: out, hot: f.hot });
     }
   }

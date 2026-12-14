@@ -151,6 +151,12 @@ short. Every animation is timed to the game at 60 ticks a second. The cards are 
 - `src/render/hero.js` plays a drawn animation wherever one exists and falls back to the rig figure for the rest, so
   sheets can arrive in any order.
 
+A first full set is already in the game: every card was run once through the image model with the book's exact
+prompt and attachments, and all 18 sheets were imported (30 animations in `assets/art/hero/`). Swap in any sheet you
+redraw with Sol under the same file name and run the importer again. Only the sheets you name are re-imported, e.g.
+`python3 -I tools/hero/prep.py hero_cuts hero_finisher`. The death plays by physics: the first three drawings while he
+is thrown, the last two once he lands.
+
 ## Layout
 
 ```

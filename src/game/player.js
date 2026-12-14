@@ -109,7 +109,7 @@ export class Player {
     this.animT += dt; this.stateT += dt; this.jumpT += dt; this.djT += dt; this.plungeT += dt;
     for (const k of ['rollCd', 'invuln', 'hurtT', 'afterRoll', 'riposte', 'critNext', 'rage', 'haste', 'landT', 'castT', 'parryFlash', 'blockFlash', 'mercyT', 'dropT', 'barrierCd', 'comboT']) if (this[k] > 0) this[k] -= dt;
     if (this.barrierT > 0) { this.barrierT -= dt; if (this.barrierT <= 0) this.barrier = 0; }
-    if (this.dead) { this.deadT += dt; stepGravity(this, dt); this.vx = approach(this.vx, 0, 600 * dt); moveBody(L, this, dt, L.blockers); return; }
+    if (this.dead) { this.deadT += dt; if (this.onGround && this.vy >= 0) this.downT += dt; stepGravity(this, dt); this.vx = approach(this.vx, 0, 600 * dt); moveBody(L, this, dt, L.blockers); return; }
     this.unhit += dt;
     if (this.comboT <= 0) { this.combo = 0; this.comboHits = 0; }
     // rally: lost health that can still be won back
@@ -610,7 +610,7 @@ export class Player {
   die(h) {
     if (this.dead) return;
     const g = this.g;
-    this.dead = true; this.deadT = 0; this.atk = null; this.state = 'dead'; this.h = MOVE.bodyH;
+    this.dead = true; this.deadT = 0; this.downT = 0; this.atk = null; this.state = 'dead'; this.h = MOVE.bodyH;
     this.vx = (h && h.dir ? h.dir : -this.facing) * 160; this.vy = -260;
     g.fx.stop(0.25); g.fx.slow(1.6, 0.25); g.fx.addShake(10); g.fx.flash('#ffffff', 0.6);
     g.fx.burst(this.x, this.y - 20, 40, { colors: ['#58d6c9', '#bff5ee', '#ffffff'], speed: 220, life: 1.2, gravity: -40, glow: true });

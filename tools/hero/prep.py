@@ -106,8 +106,9 @@ def place(cell, k, centre, grounded):
 
 
 def cyan(c):
+    """The marker is pure #00FFFF. His hat band (#6FF0E0) and lantern glass are cyan too, but carry red."""
     r, g, b = c[..., 0].astype(np.int32), c[..., 1].astype(np.int32), c[..., 2].astype(np.int32)
-    return (g > 170) & (b > 170) & (r < 130) & (abs(g - b) < 70)
+    return (g > 190) & (b > 190) & (r < 70) & (abs(g - b) < 50)
 
 
 def grip(cell, centre):
@@ -149,11 +150,15 @@ def grip(cell, centre):
             lo, hi = -hi, -lo
         at = mean + axis * fist
     else:
-        # no gap to see: the bar runs 25 / 50 either side of the fist; trust the frame's own direction (forward)
-        if axis[0] < 0:
+        # no gap to see: the bar starts at his fist and runs out from his body, so the end nearer his middle is the fist
+        body = (cell[..., 3] > 128)
+        by, bx = np.where(body)
+        mid = np.array([bx.mean(), by.mean()], np.float32) if len(bx) else mean
+        e0, e1 = mean + axis * lo, mean + axis * hi
+        if np.linalg.norm(e1 - mid) < np.linalg.norm(e0 - mid):
             axis = -axis
             lo, hi = -hi, -lo
-        at = mean + axis * (lo + (hi - lo) * 25 / 75)
+        at = mean + axis * (lo - 6)
     ang = math.atan2(float(axis[1]), float(axis[0]))
     return [round((float(at[0]) - centre) / SHRINK, 2), round((float(at[1]) - GROUND) / SHRINK, 2), round(ang, 3)]
 
