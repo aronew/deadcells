@@ -43,7 +43,7 @@ function seg(ctx, pts, w, color, outline) {
 const BASE_BODY = { thigh: 8, shin: 8, torso: 11, upper: 6, fore: 6.5, headR: 4, limbW: 3, torsoW: 7, neck: 1.5 };
 
 export const LOOKS = {
-  sexton: { body: BASE_BODY, cloth: '#6a7f9c', dark: '#3d4c62', skin: '#e0cdb0', trim: '#6ff0e0', hat: 'brim', hatColor: '#34425a', eye: '#d8fffa', coat: '#4f6482', coatLen: 11, scarf: '#ff7a3c', outline: '#07090d', lantern: '#6ff0e0' },
+  sexton: { body: BASE_BODY, cloth: '#506280', dark: '#2e3a4e', skin: '#e0cdb0', trim: '#6ff0e0', hat: 'brim', hatColor: '#2a3448', eye: '#d8fffa', coat: '#3c4c66', coatLen: 11, scarf: '#ff4f2e', outline: '#07090d', lantern: '#6ff0e0' },
   husk: { body: { ...BASE_BODY, upper: 7.5, fore: 8, torso: 10, headR: 4.2 }, cloth: '#5d6b62', dark: '#3a443e', skin: '#8fa398', trim: '#3a443e', hat: 'bare', eye: '#e8ffd0', outline: '#090c0a', hunch: 0.32, rags: true },
   lunger: { body: { ...BASE_BODY, thigh: 9, shin: 9, torso: 9.5, limbW: 2.6 }, cloth: '#6b2f35', dark: '#40191e', skin: '#c7a48f', trim: '#ff6a5a', hat: 'spike', hatColor: '#8a8f99', eye: '#ffb0a0', outline: '#0c0606', hunch: 0.25 },
   archer: { body: { ...BASE_BODY, limbW: 2.7 }, cloth: '#4d4468', dark: '#2e2842', skin: '#bfae9a', trim: '#c9a0ff', hat: 'hood', hatColor: '#3a3352', eye: '#e6d0ff', outline: '#08060d', coat: '#3a3352', coatLen: 8 },
@@ -389,14 +389,22 @@ export function drawFigure(ctx, f) {
     seg(ctx, [hipX + 1, hipY, legF[0], legF[1], legF[2], legF[3]], b.limbW, col(shade(L.dark, 1.18)), out);
     seg(ctx, [legF[2], legF[3], legF[2] + 2.8, legF[3]], b.limbW - 0.6, col(shade(L.dark, 1.18)), out);
   }
-  // --- scarf
+  // --- scarf: two tails that stream behind and lift when falling
   if (L.scarf && !p.rot) {
-    ctx.strokeStyle = col(L.scarf); ctx.lineWidth = 2.2; ctx.lineCap = 'round';
-    const w2 = Math.sin((f.t || 0) * 9) * 1.5;
-    ctx.beginPath(); ctx.moveTo(sx + 1, sy + 1.5);
-    ctx.lineTo(sx - 3, sy + 2);
-    ctx.quadraticCurveTo(sx - 6 + drift * 6, sy + 3 - rise * 4 + w2, sx - 9 + drift * 9, sy + 5 - rise * 7 - w2);
-    ctx.stroke();
+    const t = f.t || 0, flow = 0.45 + Math.abs(drift);
+    for (const [len, ph, wd] of [[15, 0, 2.6], [10, 1.7, 2]]) {
+      const pts = [];
+      for (let i = 0; i <= 5; i++) {
+        const u = i / 5, reach = len + Math.max(0, -drift) * 10;
+        pts.push(sx - 2 - u * reach, sy + 2 + u * (3 - rise * 9) + Math.sin(t * 11 - u * 4.5 + ph) * u * 2.4 * flow);
+      }
+      for (const [c, w] of [[out, wd + 2], [col(L.scarf), wd]]) {
+        ctx.strokeStyle = c; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(sx + 1.5, sy + 1.5);
+        for (let i = 0; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+        ctx.stroke();
+      }
+    }
   }
   // --- head
   drawHead(ctx, L, hx, hy, lean + (p.head || 0), col, out, f);

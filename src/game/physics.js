@@ -89,6 +89,17 @@ export function moveBody(grid, b, dt, blockers) {
       if (landed) { b.onGround = true; b.vy = 0; }
       b.y = ny;
     } else {
+      // clipped a ceiling corner by a few pixels: slip around it instead of losing the jump
+      if (b.cornerNudge && boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) {
+        const pref = b.vx < 0 ? -1 : 1;
+        for (let s = 1; s <= 5; s++) {
+          let done = false;
+          for (const d of [pref * s, -pref * s]) {
+            if (!boxHitsSolid(grid, x0 + d, ny - b.h, x1 + d, ny, blockers) && !boxHitsSolid(grid, x0 + d, b.y - b.h, x1 + d, b.y, blockers)) { b.x += d; b.y = ny; done = true; break; }
+          }
+          if (done) return b;
+        }
+      }
       if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) {
         const row = Math.floor((ny - b.h) / T);
         ny = (row + 1) * T + b.h + 0.001;

@@ -1,5 +1,6 @@
-// Draws the world into a 640x360 pixel buffer: backdrop, baked terrain, actors, effects,
-// then a soft light map multiplied over everything and an additive glow pass.
+// Draws the world into a 640x360 pixel buffer (plus a one pixel margin, so the camera can sit
+// between pixels when the buffer is put on screen): backdrop, interior walls, actors, the terrain
+// silhouette and effects. Standing lights glow behind the actors; moving ones over everything.
 import { clamp, lerp, TAU, damp, mixHex, easeOut, easeOut3 } from '../core/util.js';
 import { T, F_LIQUID } from '../world/tiles.js';
 import { makeCanvas, Terrain } from './terrain.js';
@@ -11,6 +12,7 @@ import { Ambience } from '../game/fx.js';
 export const VIEW_W = 640;
 export const VIEW_H = 360;
 const LIGHT_DIV = 2;
+const RW = VIEW_W + 1, RH = VIEW_H + 1;
 
 const lightSprites = new Map();
 function lightSprite(color) {
@@ -27,23 +29,23 @@ function lightSprite(color) {
 
 export class Renderer {
   constructor() {
-    this.cv = makeCanvas(VIEW_W, VIEW_H); this.ctx = this.cv.getContext('2d');
+    this.cv = makeCanvas(RW, RH); this.ctx = this.cv.getContext('2d');
     this.ctx.imageSmoothingEnabled = false;
-    this.lightCv = makeCanvas(VIEW_W / LIGHT_DIV, VIEW_H / LIGHT_DIV); this.lctx = this.lightCv.getContext('2d');
+    this.lightCv = makeCanvas(Math.ceil(RW / LIGHT_DIV), Math.ceil(RH / LIGHT_DIV)); this.lctx = this.lightCv.getContext('2d');
     this.cam = { x: 0, y: 0, lookX: 0, lookY: 0, downT: 0 };
+    this.fracX = 0; this.fracY = 0; this.ox = 0; this.oy = 0;
     this.terrain = null; this.bg = null; this.motes = null;
-    this.vignette = makeCanvas(VIEW_W, VIEW_H);
-    const v = this.vignette.getContext('2d'), g = v.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.42, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.68);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.46)');
-    v.fillStyle = g; v.fillRect(0, 0, VIEW_W, VIEW_H);
+    this.vignette = makeCanvas(RW, RH);
+    const v = this.vignette.getContext('2d'), g = v.createRadialGradient(RW / 2, RH / 2, RH * 0.46, RW / 2, RH / 2, RW * 0.7);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.4)');
+    v.fillStyle = g; v.fillRect(0, 0, RW, RH);
     this.lights = [];
   }
   setLevel(g) {
     const pal = g.palette;
     this.terrain = new Terrain(g.level, pal);
-    this.bg = new Background(g.level.biomeDef, VIEW_W, VIEW_H);
+    this.bg = new Background(g.level.biomeDef, RW, RH);
     this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc');
-    this.ambient = mixHex('#000000', pal.ambient, g.level.outdoor ? 0.96 : 0.86);
     this.snap(g);
   }
   target(g) {
@@ -53,7 +55,7 @@ export class Renderer {
     ty = L.pxH <= VIEW_H ? (L.pxH - VIEW_H) / 2 : clamp(ty, 0, L.pxH - VIEW_H);
     return [tx, ty];
   }
-  snap(g) { this.cam.lookX = g.player.facing * 26; this.cam.lookY = 0; const [x, y] = this.target(g); this.cam.x = x; this.cam.y = y; }
+  snap(g) { const c = this.cam; c.lookX = g.player.facing * 26; c.lookY = 0; const [x, y] = this.target(g); c.x = c.px = x; c.y = c.py = y; g.player.px = g.player.x; g.player.py = g.player.y; }
   updateCamera(g, dt) {
     const p = g.player, c = this.cam;
     c.lookX = lerp(c.lookX, p.facing * 30 + clamp(p.vx * 0.12, -24, 24), damp(3, dt));
@@ -66,14 +68,30 @@ export class Renderer {
     c.y = lerp(c.y, ty, damp(p.onGround ? 7 : 10, dt));
     if (this.motes) this.motes.update(dt, c, VIEW_W, VIEW_H);
   }
-  toScreen(x, y) { return [x - this.ox, y - this.oy]; }
+  toScreen(x, y) { return [x - this.ox - this.fracX, y - this.oy - this.fracY]; }
 
   light(x, y, r, color, a = 1) { this.lights.push(x, y, r, color, a); }
 
-  draw(g) {
-    const ctx = this.ctx, L = g.level, fx = g.fx, p = g.player, time = g.time;
+  // alpha < 1: this frame falls between two ticks, so moving things are drawn part of the way there
+  draw(g, alpha = 1) {
+    const ctx = this.ctx, L = g.level, fx = g.fx, p = g.player, time = g.time, c = this.cam;
     const zoom = 1 + fx.zoom;
-    const ox = this.ox = Math.round(this.cam.x + fx.shakeX + fx.kickX), oy = this.oy = Math.round(this.cam.y + fx.shakeY + fx.kickY);
+    const moved = [];
+    let cx = c.x, cy = c.y;
+    if (alpha < 1) {
+      const ip = (o) => {
+        if (o.px === undefined || Math.abs(o.x - o.px) > 40 || Math.abs(o.y - o.py) > 40) return;
+        moved.push(o, o.x, o.y); o.x = o.px + (o.x - o.px) * alpha; o.y = o.py + (o.y - o.py) * alpha;
+      };
+      ip(p); for (const e of g.enemies) ip(e); for (const q of g.projectiles) ip(q);
+      if (c.px !== undefined && Math.abs(c.x - c.px) < 60 && Math.abs(c.y - c.py) < 60) { cx = lerp(c.px, c.x, alpha); cy = lerp(c.py, c.y, alpha); }
+    }
+    // The hero is drawn on whole pixels. Shifting the camera by the fraction he was rounded by keeps
+    // him perfectly steady against it; the fraction itself is applied when the buffer goes on screen.
+    const camX = Math.max(0, cx + fx.shakeX + fx.kickX + (g.hidePlayer ? 0 : Math.round(p.x) - p.x));
+    const camY = Math.max(0, cy + fx.shakeY + fx.kickY + (g.hidePlayer ? 0 : Math.round(p.y) - p.y));
+    const ox = this.ox = Math.floor(camX), oy = this.oy = Math.floor(camY);
+    this.fracX = camX - ox; this.fracY = camY - oy;
     const x0 = ox - 40, x1 = ox + VIEW_W + 40, y0 = oy - 60, y1 = oy + VIEW_H + 60;
     const vis = (o) => o.x > x0 && o.x < x1 && o.y > y0 && o.y < y1 + 40;
     this.lights.length = 0;
@@ -81,21 +99,28 @@ export class Renderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     this.bg.draw(ctx, ox, oy, time, L.pxH);
-    this.terrain.draw(ctx, 'back', ox, oy, VIEW_W, VIEW_H);
+    this.terrain.draw(ctx, 'back', ox, oy, RW, RH);
+
+    // lamps and other standing lights warm the space behind everything; the terrain in front of
+    // them stays a clean silhouette
+    for (const pr of g.props) {
+      if (pr.dead || pr.x < x0 - 120 || pr.x > x1 + 120 || pr.y < y0 - 120 || pr.y > y1 + 160 || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
+      const li = pr.light(g); if (li) this.light(li.x, li.y, li.r, li.color, li.a);
+    }
+    for (const z of g.zones) if (z.type === 'fire') this.light(z.x, z.y - 6, z.w * 1.3, '#ff9a4a', 0.7);
+    this.glow(ctx, ox, oy, 0.78);
 
     ctx.save(); ctx.translate(-ox, -oy);
     for (const pr of g.props) {
       if (pr.dead || !vis(pr) || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
       pr.draw(ctx, g);
-      const li = pr.light(g); if (li) this.light(li.x, li.y, li.r, li.color, li.a);
     }
-    for (const z of g.zones) { drawZone(ctx, z, time); if (z.type === 'fire') this.light(z.x, z.y - 6, z.w * 1.3, '#ff9a4a', 0.7); }
+    for (const z of g.zones) drawZone(ctx, z, time);
     for (const tr of g.traps) drawTrap(ctx, tr, time);
     for (const c of g.pickups) { if (!vis(c) || L.hiddenAtPx(c.x, c.y - 4)) continue; drawPickup(ctx, c, time); if (c.type === 'res') this.light(c.x, c.y, 22, '#58d6c9', 0.6); else if (c.type === 'gem') this.light(c.x, c.y - 8, 40, '#ffd76a', 0.6); }
     for (const e of g.enemies) {
       if (!vis(e)) continue;
       e.draw(ctx, g);
-      if (!e.dead) this.light(e.x, e.y - e.h * 0.5, 30 + e.h * 0.6, '#c8d4e8', 0.42);
       if (e.elite && !e.dead) this.light(e.x, e.y - e.h / 2, 80, e.guardian ? '#58d6c9' : '#ff5a8a', 0.55);
       else if (e.def.boss && !e.dead) this.light(e.x, e.y - e.h / 2, 150, e.type === 'founder' ? '#ff8a3a' : '#9ec0ff', e.enraged ? 0.9 : 0.6);
       else if ((e.type === 'thrall' || e.type === 'tallow') && !e.dead) this.light(e.x, e.y - e.h * 0.8, 54, '#ffb060', 0.6);
@@ -106,13 +131,12 @@ export class Renderer {
       if (p.critNext > 0 || p.riposte > 0) { ctx.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ctx.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ctx.globalAlpha = 1; }
       if (p.barrier > 0) { ctx.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ctx.strokeStyle = '#c8d2e0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(p.x, p.y - 18, 13, 22, 0, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; }
       if (p.curse > 0 && Math.random() < 0.3) fx.part({ x: p.x + (Math.random() - 0.5) * 12, y: p.y - Math.random() * 34, vx: 0, vy: -24, life: 0.6, max: 0.6, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
-      this.light(p.x, p.y - 20, 150, '#d8f2ee', 0.8);
     }
     for (const s of g.projectiles) { if (!vis(s)) continue; drawProjectile(ctx, s); if (s.glow) this.light(s.x, s.y, s.glow, s.color, 0.8); }
     ctx.restore();
 
-    this.terrain.draw(ctx, 'front', ox, oy, VIEW_W, VIEW_H);
-    this.terrain.prewarm(ox, oy, VIEW_W, VIEW_H);
+    this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
+    this.terrain.prewarm(ox, oy, RW, RH);
     this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
 
     // ---- effects
@@ -159,22 +183,8 @@ export class Renderer {
 
     for (const l of fx.lights) this.light(l.x, l.y, l.r, l.color, l.a * (l.life / l.max));
 
-    // ---- light map
-    const lc = this.lctx, s = 1 / LIGHT_DIV;
-    lc.globalCompositeOperation = 'source-over'; lc.globalAlpha = 1; lc.fillStyle = this.ambient; lc.fillRect(0, 0, this.lightCv.width, this.lightCv.height);
-    lc.globalCompositeOperation = 'lighter';
-    const A = this.lights;
-    for (let i = 0; i < A.length; i += 5) {
-      const r = A[i + 2];
-      lc.globalAlpha = clamp(A[i + 4], 0, 1);
-      lc.drawImage(lightSprite(A[i + 3]), (A[i] - ox - r) * s, (A[i + 1] - oy - r) * s, r * 2 * s, r * 2 * s);
-    }
-    ctx.globalCompositeOperation = 'multiply'; ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.lightCv, 0, 0, VIEW_W, VIEW_H);
-    // a little of the light comes back as glow
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.13;
-    ctx.drawImage(this.lightCv, 0, 0, VIEW_W, VIEW_H);
-    ctx.imageSmoothingEnabled = false; ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    // ---- glow of moving things: sparks, shots, blows, elites
+    this.glow(ctx, ox, oy, 0.6);
 
     // ---- drifting motes, vignette, flashes
     if (this.motes) {
@@ -183,12 +193,31 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
     ctx.drawImage(this.vignette, 0, 0);
-    if (fx.screenFlash > 0) { ctx.globalAlpha = clamp(fx.screenFlash, 0, 1); ctx.fillStyle = fx.screenFlashColor; ctx.fillRect(0, 0, VIEW_W, VIEW_H); ctx.globalAlpha = 1; }
+    if (fx.screenFlash > 0) { ctx.globalAlpha = clamp(fx.screenFlash, 0, 1); ctx.fillStyle = fx.screenFlashColor; ctx.fillRect(0, 0, RW, RH); ctx.globalAlpha = 1; }
     this.zoom = zoom;
+    for (let i = 0; i < moved.length; i += 3) { moved[i].x = moved[i + 1]; moved[i].y = moved[i + 2]; }
+  }
+
+  // Screens the collected lights over what has been drawn so far, then forgets them.
+  glow(ctx, ox, oy, strength) {
+    const A = this.lights;
+    if (!A.length) return;
+    const lc = this.lctx, sc = 1 / LIGHT_DIV;
+    lc.globalCompositeOperation = 'source-over'; lc.globalAlpha = 1; lc.fillStyle = '#000000'; lc.fillRect(0, 0, this.lightCv.width, this.lightCv.height);
+    lc.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < A.length; i += 5) {
+      const r = A[i + 2];
+      lc.globalAlpha = clamp(A[i + 4], 0, 1);
+      lc.drawImage(lightSprite(A[i + 3]), (A[i] - ox - r) * sc, (A[i + 1] - oy - r) * sc, r * 2 * sc, r * 2 * sc);
+    }
+    ctx.globalCompositeOperation = 'screen'; ctx.imageSmoothingEnabled = true; ctx.globalAlpha = strength;
+    ctx.drawImage(this.lightCv, 0, 0, this.lightCv.width * LIGHT_DIV, this.lightCv.height * LIGHT_DIV);
+    ctx.imageSmoothingEnabled = false; ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    A.length = 0;
   }
 
   drawLiquid(ctx, L, color, ox, oy, time) {
-    const cx0 = Math.floor(ox / T), cx1 = Math.floor((ox + VIEW_W) / T), cy0 = Math.floor(oy / T), cy1 = Math.floor((oy + VIEW_H) / T);
+    const cx0 = Math.floor(ox / T), cx1 = Math.floor((ox + RW) / T), cy0 = Math.floor(oy / T), cy1 = Math.floor((oy + RH) / T);
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       if (!(L.flag(cx, cy) & F_LIQUID)) continue;
       const x = cx * T - ox, y = cy * T - oy, top = !(L.flag(cx, cy - 1) & F_LIQUID);

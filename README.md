@@ -4,8 +4,13 @@ An original roguevania action-platformer for the browser. A drowned belfry-citad
 you die; you play the Sexton, climbing it to silence the bell.
 
 It is built in the tradition of permadeath action-platformers with pattern-based combat and branching biome
-routes. The name, hero, world, enemies, bosses, items and art are its own. The stone terrain is baked from the
-16-tile corner-matched tile set in `assets/source_tiles`.
+routes. The name, hero, world, enemies, bosses, items and art are its own.
+
+**Look.** Three depth planes: the terrain is a near-black silhouette drawn with the 16-tile corner-matched set in
+`assets/source_tiles`, in that set's own colours, with only a thin lit rim and grass on surfaces that face up; behind
+the play space stand piers, arches and stretches of saturated wall; behind those, a bright parallax vista per biome
+(blue vaults, sunset ramparts, toxic sump, red foundry, violet reliquary, moonlit crown). Lamps glow behind the
+actors so the silhouette stays clean. Characters, props, backdrops and sound are drawn and synthesised in code.
 
 No dependencies, no build step needed to play: plain ES modules and a 2D canvas.
 
@@ -38,6 +43,15 @@ This writes `dist/tollbound.html`.
 | Pause | Esc | Start | II |
 
 Down + jump drops through a platform. Down + jump (or down + attack) in the air is a plunge.
+
+## Movement
+
+Run 216 px/s (9 tiles a second) with near-instant acceleration, a jump that peaks at 3.5 tiles in 0.3 s and falls
+faster than it rises, variable height on release, a double jump, coyote time and a jump buffer, strong air control,
+a 0.34 s roll with invulnerability, ledge mantling, and a corner nudge that slides you past a ceiling edge you
+clip by a few pixels. Once a blow has landed, pushing a direction cancels the follow-through. The loop runs at a
+fixed 60 Hz and interpolates between ticks on high-refresh screens; the camera holds the hero on whole pixels and
+moves by sub-pixels so nothing shimmers.
 
 ## How a run works
 

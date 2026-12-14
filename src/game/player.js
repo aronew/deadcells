@@ -31,7 +31,7 @@ export class Player {
   }
   reset() {
     this.coyote = 0; this.airJumps = 1; this.jumpHeld = false; this.cutDone = false;
-    this.rollCd = 0; this.invuln = 0; this.hurtT = 0; this.dead = false; this.deadT = 0;
+    this.rollCd = 0; this.invuln = 0; this.hurtT = 0; this.dead = false; this.deadT = 0; this.cornerNudge = true;
     this.atk = null; this.combo = 0; this.comboT = 0; this.comboHits = 0;
     this.afterRoll = 0; this.riposte = 0; this.critNext = 0; this.rage = 0; this.haste = 0;
     this.runPhase = 0; this.animT = 0; this.landT = 0; this.castT = 0; this.castKind = '';
@@ -137,7 +137,11 @@ export class Player {
     let dir = locked ? 0 : inp.moveX;
     let speed = this.speedMul * (inLiquid ? LIQUID_SLOW : 1);
     const a = this.atk;
-    if (this.state === 'attack' && a) { if (this.onGround) speed *= a.move.shot ? 0.45 : 0.28; }
+    if (this.state === 'attack' && a) {
+      // once the blow has landed, moving breaks out of the follow-through (the combo window stays open)
+      if (a.t > a.move.hit[1] + 0.04 && dir !== 0 && !inp.peek('attack') && !inp.peek('alt')) { this.atk = null; this.setState('normal'); }
+      else if (this.onGround) speed *= a.move.shot ? 0.5 : 0.3;
+    }
     if (this.state === 'heal') speed *= 0.4;
     if (this.state === 'guard') speed *= 0.3;
     if (this.st.root > 0) speed = 0;

@@ -95,27 +95,42 @@ async function boot() {
   layout();
   window.addEventListener('resize', layout);
 
-  function present(dt) {
-    renderer.draw(game);
+  function present(dt, alpha = 1) {
+    renderer.draw(game, alpha);
     vctx.imageSmoothingEnabled = false;
-    const z = renderer.zoom || 1;
-    if (z !== 1) { const w = view.width * z, h = view.height * z; vctx.drawImage(renderer.cv, (view.width - w) / 2, (view.height - h) / 2, w, h); }
-    else vctx.drawImage(renderer.cv, 0, 0, view.width, view.height);
+    // the buffer carries a one pixel margin: the fraction of a pixel the camera sits at is applied here, at screen resolution
+    const z = renderer.zoom || 1, S = intScale * z;
+    const w = renderer.cv.width * S, h = renderer.cv.height * S;
+    vctx.drawImage(renderer.cv, Math.round((view.width - VIEW_W * S) / 2 - renderer.fracX * S), Math.round((view.height - VIEW_H * S) / 2 - renderer.fracY * S), w, h);
     hud.draw(game, dt);
   }
 
+  // positions before the tick, so frames that fall between two ticks can be drawn in between
+  function remember() {
+    const p = game.player, c = renderer.cam;
+    p.px = p.x; p.py = p.y; c.px = c.x; c.py = c.y;
+    for (const e of game.enemies) { e.px = e.x; e.py = e.y; }
+    for (const q of game.projectiles) { q.px = q.x; q.py = q.y; }
+  }
+  function tick() { remember(); input.tick(TICK); game.update(TICK); }
+
   let last = performance.now(), acc = 0;
   function frame(now) {
-    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    let dt = Math.min(0.1, (now - last) / 1000); last = now;
+    // a display that refreshes at the tick rate (or a simple multiple) gets an exact number of updates per frame,
+    // so timer noise can never turn into frames with no update followed by frames with two
+    let whole = false;
+    for (const m of [1, 2, 3]) if (Math.abs(dt - TICK * m) < TICK * 0.18) { dt = TICK * m; whole = true; }
+    if (!whole && Math.abs(dt - TICK / 2) < TICK * 0.08) dt = TICK / 2;
     acc += dt;
     let n = 0;
-    while (acc >= TICK && n < 6) { input.tick(TICK); game.update(TICK); acc -= TICK; n++; }
-    if (n === 6) acc = 0;
-    present(dt);
+    while (acc >= TICK - 1e-7 && n < 6) { tick(); acc -= TICK; n++; }
+    if (n === 6 || acc < 1e-7) acc = 0;
+    present(dt, whole && acc === 0 ? 1 : acc / TICK);
     requestAnimationFrame(frame);
   }
   // test hooks: deterministic stepping without the frame clock
-  window.__tb = { game, input, renderer, hud, lib: { Enemy, ENEMY_DEFS, Boss, BOSS_DEFS, Prop, ITEMS, RITES, makeItem }, step(k = 1) { for (let i = 0; i < k; i++) { input.tick(TICK); game.update(TICK); } present(TICK * k); } };
+  window.__tb = { game, input, renderer, hud, lib: { Enemy, ENEMY_DEFS, Boss, BOSS_DEFS, Prop, ITEMS, RITES, makeItem }, step(k = 1) { for (let i = 0; i < k; i++) tick(); present(TICK * k); } };
   if (!/[?&]manual/.test(location.search)) requestAnimationFrame(frame);
   else present(0);
   document.getElementById('boot').style.display = 'none';

@@ -5,26 +5,26 @@ export const TICK = 1 / 60;
 
 export const MOVE = {
   bodyW: 12, bodyH: 34,          // collision box (feet-centred)
-  runSpeed: 176,                 // px/s  (~7.3 tiles/s)
-  groundAccel: 2400,
-  groundDecel: 3000,
-  airAccel: 1700,
-  airDecel: 700,
-  gravityUp: 1500,
-  gravityDown: 2050,
-  maxFall: 640,
-  jumpVel: 505,                  // apex ~85px = 3.5 tiles
+  runSpeed: 216,                 // px/s  (9 tiles/s)
+  groundAccel: 3600,             // full speed in four frames
+  groundDecel: 4200,
+  airAccel: 2800,
+  airDecel: 1400,
+  gravityUp: 1900,
+  gravityDown: 2600,
+  maxFall: 780,
+  jumpVel: 568,                  // apex ~85px = 3.5 tiles, reached in 0.3s
   jumpCut: 0.45,                 // velocity kept when the button is released early
-  doubleJumpVel: 455,            // +69px = 2.9 tiles
-  coyote: 0.1,
-  jumpBuffer: 0.12,
-  rollSpeed: 310,
-  rollTime: 0.36,
-  rollInvuln: [0.02, 0.30],      // i-frame window inside the roll
-  rollCooldown: 0.22,
-  climbSpeed: 120,
-  slamSpeed: 760,
+  doubleJumpVel: 510,            // +68px = 2.9 tiles
+  coyote: 0.11,
+  jumpBuffer: 0.13,
+  rollSpeed: 370,
+  rollTime: 0.34,
+  rollInvuln: [0.02, 0.28],      // i-frame window inside the roll
+  rollCooldown: 0.16,
+  climbSpeed: 200,
+  slamSpeed: 860,
   dropThrough: 0.22,
   ledgeGrabReach: 10,            // px above a ledge the hands may be to auto-mantle
-  mantleTime: 0.2,
+  mantleTime: 0.16,
 };

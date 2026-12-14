@@ -44,18 +44,26 @@ function npc(ctx, p, look, extra = {}) {
 }
 
 const PROP_TYPES = {
+  // A caged lantern: hung on a chain where there is a ceiling within reach, else stood on a pole.
   torch: {
-    init: (p, s, g) => { p.color = g.palette.torch; p.lightR = 118; },
-    update: (p, g) => { if (Math.random() < 0.08) g.fx.part({ x: p.x + rnd(-1.5, 1.5), y: p.y - 9, vx: rnd(-6, 6), vy: -rnd(20, 45), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true }); },
-    draw: (p, ctx) => {
-      const x = Math.round(p.x), y = Math.round(p.y);
-      ctx.fillStyle = '#07090d'; ctx.fillRect(x - 3, y - 4, 6, 3); ctx.fillRect(x - 1, y - 2, 2, 9);
-      ctx.fillStyle = '#5a4a3a'; ctx.fillRect(x - 2, y - 3, 4, 1);
-      const f = Math.sin(p.t * 19) * 0.8 + Math.sin(p.t * 31) * 0.5;
-      ctx.fillStyle = p.color; ctx.beginPath(); ctx.ellipse(x + f * 0.5, y - 9, 2.6, 5 + f, 0, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#fff6d0'; ctx.beginPath(); ctx.ellipse(x + f * 0.3, y - 7.5, 1.2, 2.6 + f * 0.4, 0, 0, TAU); ctx.fill();
+    init: (p, s, g) => {
+      p.color = g.palette.torch; p.lightR = 118; p.hang = 0; p.stand = 0;
+      for (let k = 1; k <= 8 && !p.hang; k++) if (g.level.solidAtPx(p.x, p.y - k * T)) p.hang = p.y - 17 - (Math.floor((p.y - k * T) / T) + 1) * T;
+      if (!p.hang) for (let k = 1; k <= 5 && !p.stand; k++) if (g.level.solidAtPx(p.x, p.y + k * T)) p.stand = Math.floor((p.y + k * T) / T) * T - p.y;
     },
-    light: (p) => ({ x: p.x, y: p.y - 9, r: p.lightR * (0.94 + Math.sin(p.t * 13) * 0.04 + Math.sin(p.t * 29) * 0.03), color: p.color, a: 0.95 }),
+    update: (p, g) => { if (Math.random() < 0.05) g.fx.part({ x: p.x + rnd(-1.5, 1.5), y: p.y - 12, vx: rnd(-6, 6), vy: -rnd(14, 30), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true }); },
+    draw: (p, ctx) => {
+      const x = Math.round(p.x), y = Math.round(p.y), ink = '#07090d';
+      ctx.fillStyle = ink;
+      if (p.hang > 0) { for (let k = 0; k < p.hang; k += 3) ctx.fillRect(x - ((k / 3) & 1), y - 17 - p.hang + k, 1, 2); }
+      else if (p.stand > 0) { ctx.fillRect(x + 8, y - 20, 2, p.stand + 20); ctx.fillRect(x, y - 20, 9, 2); ctx.fillRect(x + 5, y + p.stand - 2, 8, 2); }
+      ctx.fillRect(x - 1, y - 18, 2, 3); ctx.fillRect(x - 3, y - 16, 6, 2); ctx.fillRect(x - 5, y - 14, 10, 2); ctx.fillRect(x - 4, y - 1, 8, 2); ctx.fillRect(x - 1, y + 1, 2, 2);
+      const f = Math.sin(p.t * 19) * 0.5 + Math.sin(p.t * 31) * 0.3;
+      ctx.globalAlpha = 0.9; ctx.fillStyle = p.color; ctx.fillRect(x - 4, y - 12, 8, 11); ctx.globalAlpha = 1;
+      ctx.fillStyle = '#fff3c4'; ctx.fillRect(x - 1, Math.round(y - 9 - f), 2, Math.round(6 + f)); ctx.fillRect(x - 2, y - 7, 4, 3);
+      ctx.fillStyle = ink; ctx.fillRect(x - 5, y - 12, 1, 11); ctx.fillRect(x + 4, y - 12, 1, 11); ctx.fillRect(x - 2, y - 12, 1, 11); ctx.fillRect(x + 1, y - 12, 1, 11);
+    },
+    light: (p) => ({ x: p.x, y: p.y - 7, r: p.lightR * (0.94 + Math.sin(p.t * 13) * 0.04 + Math.sin(p.t * 29) * 0.03), color: p.color, a: 0.95 }),
   },
   chain: {
     init: (p, s) => { p.len = s.len; },
