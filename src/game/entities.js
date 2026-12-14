@@ -2,7 +2,8 @@
 import { clamp, rnd, TAU, lerp } from '../core/util.js';
 import { T, isSolidTile, isOneWayTile } from '../world/tiles.js';
 import { hitEnemy, blast, hurtPlayer, applyStatus } from './combat.js';
-import { levelMult } from './items.js';
+import { levelMult, adjLevel, ITEMS } from './items.js';
+import { LOOT, goldPickups } from '../world/loot.js';
 import { lineOfSight } from './physics.js';
 import { art, sprite } from '../render/art.js';
 
@@ -189,7 +190,7 @@ export function updateZones(g, dt) {
       if (z.tick <= 0) {
         z.tick = 0.4;
         if (z.owner === 'player') {
-          const scale = levelMult(z.item ? z.item.level : 1) * p.statMult(z.item ? z.item.def.stats : ['cunning']);
+          const scale = levelMult(z.item ? adjLevel(z.item) : 1) * p.statMult(z.item ? z.item.def.stats : ['cunning']);
           for (const e of g.enemies) if (!e.dead && e.active && Math.abs(e.x - z.x) < z.w / 2 + e.w / 2 && e.y > z.y - 10 && e.y - e.h < z.y + 4) { applyStatus(e, { burn: 1 }, scale); hitEnemy(g, e, { dmg: z.dmg, src: 'dot', item: z.item, color: '#ffb060' }); }
         } else if (Math.abs(p.x - z.x) < z.w / 2 + 2 && p.y > z.y - 8 && p.y < z.y + 8) hurtPlayer(g, { dmg: z.dmg, src: 'dot', status: { burn: 1 }, color: '#ffb060' });
       }
@@ -310,9 +311,15 @@ export function drawTrap(ctx, tr, time) {
 // ------------------------------------------------------------------ pickups (brass, resonance, food)
 export function dropBrass(g, x, y, amount) {
   if (amount <= 0) return;
-  const n = clamp(Math.round(amount / 6), 1, 9);
+  const n = goldPickups(amount);      // [m] up to 6 pickups
   for (let i = 0; i < n; i++) g.pickups.push({ type: 'brass', x, y: y - 8, vx: rnd(-90, 90), vy: rnd(-260, -120), amount: i === 0 ? amount - Math.floor(amount / n) * (n - 1) : Math.floor(amount / n), t: 0, ph: rnd(0, 6) });
 }
+// Gems burst out like coins and are worth their size in brass (world/loot.js).
+export function dropGems(g, x, y, sizes) {
+  sizes.forEach((size, i) => g.pickups.push({ type: 'brass', gem: size, x, y: y - 8, vx: rnd(-150, 150), vy: rnd(-340, -160), amount: LOOT.gem[size], t: -i * 0.03, ph: rnd(0, 6) }));
+}
+export function dropBlueprint(g, x, y, id) { g.pickups.push({ type: 'blueprint', id, x, y: y - 10, vx: rnd(-40, 40), vy: -220, t: 0, ph: rnd(0, 6) }); }
+export function dropFood(g, x, y, size = 'small') { g.pickups.push({ type: 'food', size, x, y, t: 0, v: size === 'large' ? 1 : Math.random() < 0.5 ? 0 : 2 }); }
 export function dropResonance(g, x, y, amount) {
   for (let i = 0; i < amount; i++) g.pickups.push({ type: 'res', x: x + rnd(-6, 6), y: y - 14 + rnd(-6, 6), vx: rnd(-120, 120), vy: rnd(-200, -60), amount: 1, t: -i * 0.04, ph: rnd(0, 6) });
 }
@@ -341,7 +348,11 @@ export function updatePickups(g, dt) {
       }
       take = !p.dead && d < 13 && c.t > 0.2;
       if (take) {
-        if (c.type === 'brass') { p.brass += c.amount; g.run.brass += c.amount; g.audio.play('brass', 0.5, 1 + Math.random() * 0.4); g.hud.pulse('brass'); }
+        if (c.type === 'brass') {
+          p.brass += c.amount; g.run.brass += c.amount; g.hud.pulse('brass');
+          if (c.gem) { g.audio.play('gem', 0.6, 1 + Math.random() * 0.2); g.fx.text(c.x, c.y - 10, '+' + c.amount, { color: '#ffd76a', size: 8 }); }
+          else g.audio.play('brass', 0.5, 1 + Math.random() * 0.4);
+        }
         else { p.resonance += c.amount; g.audio.play('res', 0.6, 1 + Math.random() * 0.5); g.hud.pulse('res'); g.fx.burst(p.x, p.y - 18, 3, { color: '#58d6c9', speed: 50, life: 0.3, glow: true, gravity: -60 }); }
       }
     } else if (c.type === 'gem') {
@@ -350,10 +361,23 @@ export function updatePickups(g, dt) {
     } else if (c.type === 'pile') {
       take = !p.dead && d < 18;
       if (take) { dropBrass(g, c.x, c.y, c.amount); }
+    } else if (c.type === 'blueprint') {
+      if (c.vy || !c.rest) {
+        c.vy += 500 * dt; const ny = c.y + c.vy * dt, nx = c.x + c.vx * dt;
+        if (!L.solidAtPx(nx, c.y)) c.x = nx;
+        if (L.solidAtPx(c.x, ny + 2) && c.vy > 0) { c.vy = 0; c.vx = 0; c.rest = true; } else c.y = ny;
+      }
+      take = !p.dead && d < 20 && c.t > 0.4;
+      if (take) {
+        const m = g.meta;
+        if (!m.found.includes(c.id)) { m.found.push(c.id); g.saveMeta(); }
+        g.banner = { title: 'BLUEPRINT: ' + ITEMS[c.id].name.toUpperCase(), sub: 'The Tuner can make it real, for resonance.', t: 3.5 };
+        g.audio.play('scroll'); g.fx.burst(c.x, c.y - 6, 18, { color: '#58d6c9', speed: 110, life: 0.6, glow: true, gravity: -40 });
+      }
     } else if (c.type === 'food') {
       take = !p.dead && d < 16 && p.hp < p.maxHp;
       if (take) {
-        const n = Math.round(p.maxHp * (p.perks.has('scavenger') ? 0.3 : 0.15));
+        const n = Math.round(p.maxHp * (p.perks.has('scavenger') ? 2 : 1) * (c.size === 'large' ? 0.3 : 0.15));
         p.heal(n); g.fx.text(p.x, p.y - 46, '+' + n, { color: '#6ad08a', size: 10 }); g.fx.burst(p.x, p.y - 20, 8, { color: '#6ad08a', speed: 60, life: 0.5, gravity: -100, glow: true }); g.audio.play('eat');
       }
     }
@@ -362,9 +386,23 @@ export function updatePickups(g, dt) {
 }
 
 const FOODS = ['apple', 'drumstick', 'bread'];
+const GEM_SCALE = { small: 0.6, medium: 0.8, big: 1, huge: 1.3 };
+// a rolled sheet of plans, glowing teal
+function drawBlueprint(ctx, c, x, y, time) {
+  const b = c.rest ? Math.sin(time * 2.6 + c.ph) * 1.5 : 0, cy = y - 9 + b;
+  const g = ctx.createRadialGradient(x, cy, 0, x, cy, 16);
+  g.addColorStop(0, 'rgba(88,214,201,0.35)'); g.addColorStop(1, 'rgba(88,214,201,0)');
+  ctx.fillStyle = g; ctx.fillRect(x - 16, cy - 16, 32, 32);
+  ctx.fillStyle = '#07090d'; ctx.fillRect(x - 8, cy - 6, 16, 12);
+  ctx.fillStyle = '#2a6a8a'; ctx.fillRect(x - 7, cy - 5, 14, 10);
+  ctx.fillStyle = '#9fe8ff'; ctx.fillRect(x - 5, cy - 3, 6, 1); ctx.fillRect(x - 5, cy - 1, 9, 1); ctx.fillRect(x - 5, cy + 1, 4, 1); ctx.fillRect(x + 2, cy + 1, 3, 3);
+  ctx.fillStyle = '#d8c89a'; ctx.fillRect(x - 9, cy - 6, 2, 12); ctx.fillRect(x + 7, cy - 6, 2, 12);
+}
 export function drawPickup(ctx, c, time) {
   const x = Math.round(c.x), y = Math.round(c.y);
+  if (c.type === 'blueprint') { drawBlueprint(ctx, c, x, y, time); return; }
   if (art('pick/brass')) {
+    if (c.type === 'brass' && c.gem) { if (c.t < 0) return; sprite(ctx, 'pick/gem', x, y + 2, GEM_SCALE[c.gem] || 1); return; }
     if (c.type === 'brass') {            // a coin turning over
       const im = art('pick/brass'), w = Math.max(1, Math.round(im.width * (Math.abs(Math.cos(time * 9 + c.ph)) * 0.8 + 0.2)));
       ctx.drawImage(im, x - (w >> 1), y - 5, w, im.height); return;
@@ -372,7 +410,7 @@ export function drawPickup(ctx, c, time) {
     if (c.type === 'res') { if (c.t < 0) return; sprite(ctx, 'pick/res', x, y + Math.sin(time * 10 + c.ph) * 0.8, 1, 0.5, 0.5); return; }
     if (c.type === 'gem') { sprite(ctx, 'pick/gem', x, y - 1 + Math.sin(time * 3 + c.x) * 1.5); return; }
     if (c.type === 'pile') { sprite(ctx, 'pick/pile', x, y + 1); return; }
-    if (c.type === 'food') { if (c.v === undefined) c.v = (Math.random() * 3) | 0; sprite(ctx, 'pick/' + FOODS[c.v], x, y + Math.sin(time * 2.4 + c.x) * 1); return; }
+    if (c.type === 'food') { if (c.v === undefined) c.v = (Math.random() * 3) | 0; sprite(ctx, 'pick/' + FOODS[c.v], x, y + Math.sin(time * 2.4 + c.x) * 1, c.size === 'large' ? 1.3 : 1); return; }
   }
   if (c.type === 'brass') {
     const w = Math.abs(Math.cos(time * 9 + c.ph)) * 2.4 + 0.6;

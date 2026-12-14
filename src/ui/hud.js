@@ -203,7 +203,8 @@ export class Hud {
           this.rect(x + 1, y + 1 + (sz - 2) * (1 - k), sz - 2, (sz - 2) * k, '#05070b', 0.78);
           this.text(it.cd.toFixed(it.cd < 3 ? 1 : 0), x + sz / 2, y + sz / 2 + 3, 8, '#ffffff', 'center');
         }
-        if (it.level > 1) this.text('+' + (it.level - 1), x + sz - 2, y + 8, 5.5, GOLD, 'right');
+        const lv = it.level + 2 * (it.quality || 0);   // quality upgrades count as two levels
+        if (lv > 1) this.text('+' + (lv - 1), x + sz - 2, y + 8, 5.5, GOLD, 'right');
       }
       this.key(promptFor(g.input, act), x + sz / 2, y + sz + 8, 5.5);
     });

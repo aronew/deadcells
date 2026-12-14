@@ -138,7 +138,7 @@ export function dressLevel(level, biome, seed = level.seed) {
     if (s.type === 'door' || s.type === 'bossDoor') { for (const dx of [-1, 0]) for (let k = 0; k < 5; k++) set(cx + dx, cy - k, K.Door | K.NoDeco | K.NoSmoke); continue; }
     if (s.type === 'enemy' || s.type === 'torch' || s.type === 'chain' || s.type === 'window') continue;
     // examinable objects: their rect + 3 cells each side + 2 up; loot: the cell and the one above
-    const big = ['teleporter', 'merchant', 'forge', 'fountain', 'riteAltar', 'tuner', 'boss', 'shopItem', 'chest', 'cursedChest'].includes(s.type);
+    const big = ['teleporter', 'merchant', 'forge', 'fountain', 'riteAltar', 'tuner', 'boss', 'shopItem', 'chest', 'cursedChest', 'altar'].includes(s.type);
     const r = big ? 3 : 0, up = big ? 4 : 1;
     for (let dy = 0; dy <= up; dy++) for (let dx = -r; dx <= r; dx++) set(cx + dx, cy - dy, K.NoDeco | (big ? K.NoSmoke : 0));
   }

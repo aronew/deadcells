@@ -4,7 +4,7 @@ import { T, isSolidTile, isLadderTile, isOneWayTile, LADDER_TOP, BREAKABLE, CRAC
 import { MOVE } from './tuning.js';
 import { moveBody, boxHitsSolid, ladderCentreX, touchesSpike, rayDist, lineOfSight } from './physics.js';
 import { stepRun, stepGravity, LADDER_JUMP, LIQUID_SLOW } from './kinematics.js';
-import { ITEMS, STATS, RARITY, hasAffix, levelMult, itemCooldown } from './items.js';
+import { ITEMS, STATS, RARITY, hasAffix, levelMult, adjLevel, itemCooldown } from './items.js';
 import { hitEnemy, blast, hurtPlayer, newStatus, tickStatus, wallBehind } from './combat.js';
 import { LOOKS, poseIdle, poseRun, poseAir, poseRoll, poseClimb, poseHurt, poseDrink, poseGuard, poseLedge, poseSlam, poseSwing, poseCast, poseThrow, blendPose, swingAngle } from '../render/rig.js';
 
@@ -459,7 +459,7 @@ export class Player {
     }
     if (m.quake && !a.quaked && a.t >= m.hit[1] && this.onGround) {
       a.quaked = true;
-      const mult = levelMult(a.item.level) * RARITY[a.item.rarity].mult * this.statMult(a.item.def.stats);
+      const mult = levelMult(adjLevel(a.item)) * RARITY[a.item.rarity].mult * this.statMult(a.item.def.stats);
       blast(g, this.x + this.facing * m.reach * 0.8, this.y - 4, m.quake, m.dmg * 0.5 * mult, { src: 'skill', item: a.item, kb: 180, lift: 220, shake: 8, status: { stun: 0.5 } });
       g.fx.ring(this.x + this.facing * m.reach * 0.8, this.y - 2, { r: m.quake, color: '#ffe9a8', life: 0.3, width: 3 });
       g.fx.debris(this.x + this.facing * m.reach * 0.8, this.y - 2, 10, g.palette.brick); g.audio.play('slam');
@@ -471,7 +471,7 @@ export class Player {
     const x0 = f > 0 ? this.x - 6 : this.x - m.reach, x1 = f > 0 ? this.x + m.reach : this.x + 6;
     const y0 = this.y - (m.thin ? 30 : 46) + (m.aim ? m.aim * 14 : 0), y1 = this.y + (m.thin ? -8 : 5);
     const item = a.item;
-    const mult = levelMult(item.level) * RARITY[item.rarity].mult * this.statMult(item.def.stats);
+    const mult = levelMult(adjLevel(item)) * RARITY[item.rarity].mult * this.statMult(item.def.stats);
     let n = 0;
     for (const e of g.enemies) {
       if (e.dead || a.hitDone.has(e) || !e.active) continue;
@@ -508,7 +508,7 @@ export class Player {
   fire(a) {
     const g = this.g, m = a.move, s = m.shot, item = a.item;
     item.ammo--; item.regenT = 0;
-    const mult = levelMult(item.level) * RARITY[item.rarity].mult * this.statMult(item.def.stats);
+    const mult = levelMult(adjLevel(item)) * RARITY[item.rarity].mult * this.statMult(item.def.stats);
     const n = s.count || 1;
     const ox = this.x + this.facing * 12, oy = this.y - 22;
     for (let i = 0; i < n; i++) {
@@ -531,7 +531,7 @@ export class Player {
     if (!item) return;
     if (item.cd > 0) { g.audio.play('deny'); return; }
     const d = item.def, f = this.facing;
-    const mult = levelMult(item.level) * RARITY[item.rarity].mult * this.statMult(d.stats);
+    const mult = levelMult(adjLevel(item)) * RARITY[item.rarity].mult * this.statMult(d.stats);
     const dmg = d.dmg * mult;
     item.cd = itemCooldown(item, this);
     this.castT = 0.3; this.castKind = d.use;

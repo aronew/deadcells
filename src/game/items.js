@@ -1,6 +1,7 @@
 // Gear: weapons, shields and skills. Every weapon has its own move set (frame data) and its own
 // rule for critical hits - that rule is the weapon's identity and tells you how to play it.
 import { T } from '../world/tiles.js';
+import { LOOT, priceOf } from '../world/loot.js';
 
 export const STATS = {
   fervor: { name: 'Fervor', color: '#f0604c', hp: 0.07, blurb: 'Blades and fury.' },
@@ -121,19 +122,19 @@ export const ITEMS = {
   },
   // ------------------------------------------------------------ skills (cooldowns; melee hits shorten them)
   firepot: {
-    name: 'Wax Firepot', kind: 'skill', stats: ['cunning', 'fervor'], tier: 0, cd: 9, dmg: 26,
+    name: 'Wax Firepot', kind: 'skill', shop: 'grenade', stats: ['cunning', 'fervor'], tier: 0, cd: 9, dmg: 26,
     blurb: 'Lobbed pot. Bursts, burns, and leaves the floor alight.', use: 'firepot',
   },
   rimeflask: {
-    name: 'Rime Flask', kind: 'skill', stats: ['cunning'], tier: 1, cd: 11, dmg: 8,
+    name: 'Rime Flask', kind: 'skill', shop: 'grenade', stats: ['cunning'], tier: 1, cd: 11, dmg: 8,
     blurb: 'Freezes everything in the blast solid.', use: 'rimeflask',
   },
   snare: {
-    name: 'Jaw Snare', kind: 'skill', stats: ['resolve', 'cunning'], tier: 0, cd: 8, dmg: 30,
+    name: 'Jaw Snare', kind: 'skill', shop: 'trap', stats: ['resolve', 'cunning'], tier: 0, cd: 8, dmg: 30,
     blurb: 'Set it down. The first thing to step in is held and bled.', use: 'snare',
   },
   totem: {
-    name: 'Chime Totem', kind: 'skill', stats: ['cunning'], tier: 2, cd: 14, dmg: 9,
+    name: 'Chime Totem', kind: 'skill', shop: 'trap', stats: ['cunning'], tier: 2, cd: 14, dmg: 9,
     blurb: 'Plants a chime that spits darts at whatever comes near.', use: 'totem',
   },
   ghoststep: {
@@ -147,33 +148,41 @@ export const ITEMS = {
 };
 for (const id in ITEMS) ITEMS[id].id = id;
 
+// cost: the affix's impact on the shop price; the kit measures -0.3 to +1.5, median 0.3 [m]
 export const AFFIXES = {
-  brutal: { text: '+20% damage', for: ['melee', 'ranged', 'skill'] },
-  keen: { text: '+35% critical damage', for: ['melee', 'ranged'] },
-  vsBleed: { text: '+40% damage to bleeding enemies', for: ['melee', 'ranged', 'skill'] },
-  vsBurn: { text: '+40% damage to burning enemies', for: ['melee', 'ranged', 'skill'] },
-  vsFrost: { text: '+40% damage to chilled enemies', for: ['melee', 'ranged', 'skill'] },
-  addBleed: { text: 'Hits open a bleeding wound', for: ['melee', 'ranged'], not: ['cleaver', 'knives'] },
-  addBurn: { text: 'Hits set enemies alight', for: ['melee', 'ranged'] },
-  addFrost: { text: 'Hits chill enemies', for: ['melee'], not: ['rime'] },
-  leech: { text: 'Kills restore 2% health', for: ['melee', 'ranged'] },
-  shatter: { text: 'Victims burst, hurting those nearby', for: ['melee', 'ranged', 'skill'] },
-  gilded: { text: 'Victims drop 50% more brass', for: ['melee', 'ranged', 'skill', 'shield'] },
-  quiver: { text: '+2 ammunition', for: ['ranged'] },
-  pierce: { text: 'Shots pass through enemies', for: ['ranged'], not: ['cannon'] },
-  swift: { text: '-20% cooldown', for: ['skill'] },
-  thorns: { text: 'Blocked blows hurt the attacker', for: ['shield'] },
-  bastion: { text: 'Blocks absorb 90% of damage', for: ['shield'] },
-  resound: { text: 'A parry releases a stunning shockwave', for: ['shield'] },
-  recharge: { text: 'Melee kills restore 2 ammunition', for: ['melee'] },
+  brutal: { text: '+20% damage', cost: 0.5, for: ['melee', 'ranged', 'skill'] },
+  keen: { text: '+35% critical damage', cost: 0.4, for: ['melee', 'ranged'] },
+  vsBleed: { text: '+40% damage to bleeding enemies', cost: 0.2, for: ['melee', 'ranged', 'skill'] },
+  vsBurn: { text: '+40% damage to burning enemies', cost: 0.2, for: ['melee', 'ranged', 'skill'] },
+  vsFrost: { text: '+40% damage to chilled enemies', cost: 0.2, for: ['melee', 'ranged', 'skill'] },
+  addBleed: { text: 'Hits open a bleeding wound', cost: 0.3, for: ['melee', 'ranged'], not: ['cleaver', 'knives'] },
+  addBurn: { text: 'Hits set enemies alight', cost: 0.35, for: ['melee', 'ranged'] },
+  addFrost: { text: 'Hits chill enemies', cost: 0.35, for: ['melee'], not: ['rime'] },
+  leech: { text: 'Kills restore 2% health', cost: 0.4, for: ['melee', 'ranged'] },
+  shatter: { text: 'Victims burst, hurting those nearby', cost: 0.6, for: ['melee', 'ranged', 'skill'] },
+  gilded: { text: 'Victims drop 50% more brass', cost: 0.3, for: ['melee', 'ranged', 'skill', 'shield'] },
+  quiver: { text: '+2 ammunition', cost: 0.1, for: ['ranged'] },
+  pierce: { text: 'Shots pass through enemies', cost: 0.4, for: ['ranged'], not: ['cannon'] },
+  swift: { text: '-20% cooldown', cost: 0.5, for: ['skill'] },
+  thorns: { text: 'Blocked blows hurt the attacker', cost: 0.2, for: ['shield'] },
+  bastion: { text: 'Blocks absorb 90% of damage', cost: 0.45, for: ['shield'] },
+  resound: { text: 'A parry releases a stunning shockwave', cost: 0.6, for: ['shield'] },
+  recharge: { text: 'Melee kills restore 2 ammunition', cost: 0.2, for: ['melee'] },
 };
 
 let UID = 1;
 export const levelMult = (lvl) => Math.pow(1.1, lvl - 1);
+// Quality: each upgrade (the forge, a cursed chest) is worth 2 item levels in combat [m].
+export const adjLevel = (item) => (item ? item.level + LOOT.qualityLevels * (item.quality || 0) : 1);
+// What a shop asks: prettify(base x (1 + affix costs) + 100 x (level - 1)) [m]
+export function itemPrice(item) {
+  const base = LOOT.shopBase[item.def.shop || item.def.kind] || 2000;
+  return priceOf(base, item.affixes.reduce((a, k) => a + (AFFIXES[k].cost || 0), 0), item.level);
+}
 
 export function makeItem(id, level = 1, rarity = 0, rng = null, forced = null) {
   const def = ITEMS[id];
-  const item = { uid: UID++, id, def, level, rarity, affixes: [], ammo: 0, ammoMax: 0, cd: 0, regenT: 0 };
+  const item = { uid: UID++, id, def, level, rarity, quality: 0, affixes: [], ammo: 0, ammoMax: 0, cd: 0, regenT: 0 };
   const n = RARITY[rarity].affixes;
   const pool = Object.keys(AFFIXES).filter((a) => AFFIXES[a].for.includes(def.kind) && !(AFFIXES[a].not || []).includes(id));
   const pick = () => pool.splice(rng ? rng.int(0, pool.length - 1) : Math.floor(Math.random() * pool.length), 1)[0];
@@ -195,16 +204,23 @@ export function itemCooldown(item, player) {
 export function itemPower(item, player) {
   const d = item.def;
   const base = d.moves ? d.moves[0].dmg * (d.moves[0].shot && d.moves[0].shot.count ? d.moves[0].shot.count : 1) : (d.dmg || 0);
-  return Math.round(base * levelMult(item.level) * RARITY[item.rarity].mult * (player ? player.statMult(d.stats) : 1) * (hasAffix(item, 'brutal') ? 1.2 : 1));
+  return Math.round(base * levelMult(adjLevel(item)) * RARITY[item.rarity].mult * (player ? player.statMult(d.stats) : 1) * (hasAffix(item, 'brutal') ? 1.2 : 1));
 }
 
+export const KINDS = { weapon: ['melee', 'ranged', 'shield'], skill: ['skill'], any: ['melee', 'ranged', 'shield', 'skill'] };
+// opts: kinds | group ('weapon', 'skill'), exclude, luck, minRarity, legendary, quality (upgrades it
+// always has), forge (the chance of each further upgrade, from the forge)
 export function rollLoot(rng, pool, level, opts = {}) {
-  const kinds = opts.kinds || ['melee', 'ranged', 'shield', 'skill'];
-  const cands = pool.filter((id) => kinds.includes(ITEMS[id].kind) && !(opts.exclude || []).includes(id));
+  const kinds = opts.kinds || KINDS[opts.group || 'any'];
+  let cands = pool.filter((id) => kinds.includes(ITEMS[id].kind) && !(opts.exclude || []).includes(id));
+  if (!cands.length) cands = pool.filter((id) => kinds.includes(ITEMS[id].kind));
   const id = cands.length ? rng.pick(cands) : 'sabre';
   const r = rng.next() + (opts.luck || 0);
-  const rarity = r > 0.985 ? 3 : r > 0.86 ? 2 : r > 0.5 ? 1 : 0;
-  return makeItem(id, Math.max(1, level), Math.max(rarity, opts.minRarity || 0), rng);
+  const rarity = opts.legendary ? 3 : r > 0.985 ? 3 : r > 0.86 ? 2 : r > 0.5 ? 1 : 0;
+  const item = makeItem(id, Math.max(1, level), Math.max(rarity, opts.minRarity || 0), rng);
+  item.quality = opts.quality || 0;
+  for (const c of opts.forge || []) { if (rng.next() < c) item.quality++; else break; }
+  return item;
 }
 
 // Passive boons chosen at the rest area between biomes.

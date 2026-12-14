@@ -367,13 +367,17 @@ const PROP_TYPES = {
     },
   },
   chest: {
-    init: (p, s) => { p.w = 24; p.h = 18; p.opened = false; p.level = s.level; p.icon = 'chest'; p.lid = 0; p.cursed = s.type === 'cursedChest'; },
+    // what it holds comes from world/loot.js: item kind and level, resonance, mimic, curse upgrade and gem
+    init: (p, s) => { p.w = 24; p.h = 18; p.opened = false; p.level = s.level; p.item = s.item; p.currency = s.currency || 0; p.mimic = !!s.mimic; p.quality = s.quality || 0; p.gem = s.gem; p.icon = 'chest'; p.lid = 0; p.cursed = s.type === 'cursedChest'; p.bite = 0; },
     update: (p, g, dt) => {
       if (p.opened && p.lid < 1) p.lid = Math.min(1, p.lid + dt * 6);
+      if (p.bite > 0) p.bite = Math.max(0, p.bite - dt);
       if (p.cursed && !p.opened && Math.random() < 0.2) g.fx.part({ x: p.x + rnd(-10, 10), y: p.y - rnd(0, 16), vx: 0, vy: -rnd(10, 30), life: 0.8, max: 0.8, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
     },
     draw: (p, ctx) => {
-      const x = Math.round(p.x), y = Math.round(p.y), c = p.cursed ? ['#3a1a2e', '#5a2444', '#ff5a8a'] : ['#4a3220', '#6a4a30', '#e0a83a'];
+      // a mimic snaps its lid a few times when opened
+      const snap = p.bite > 0 ? Math.round(Math.abs(Math.sin(p.bite * 26)) * 3) : 0;
+      const x = Math.round(p.x + (p.bite > 0 ? Math.sin(p.bite * 60) * 1.5 : 0)), y = Math.round(p.y - snap), c = p.cursed ? ['#3a1a2e', '#5a2444', '#ff5a8a'] : ['#4a3220', '#6a4a30', '#e0a83a'];
       if (sprite(ctx, 'prop/' + (p.cursed ? 'cursed' : 'chest') + (p.lid > 0.25 ? '_open' : ''), x, y + 1)) {
         if (p.opened && p.lid < 1) glowDisc(ctx, x, y - 14, 18 * (1 - p.lid), c[2], 0.7);
         else if (!p.opened) glowDisc(ctx, x, y - 10, 13, c[2], 0.07 + Math.sin(p.t * 2.5) * 0.03);
@@ -420,14 +424,14 @@ const PROP_TYPES = {
     light: (p) => (p.used ? null : { x: p.x, y: p.y - 26, r: 58, color: '#ffe9a8', a: 0.75 }),
   },
   item: {
-    init: (p, s) => { p.item = s.item; p.price = s.price || 0; p.w = 20; p.h = 26; p.vy = s.pop ? -220 : 0; p.vx = s.pop ? rnd(-50, 50) : 0; p.floor = s.y; p.y = s.pop ? s.y - 8 : s.y; p.icon = p.price ? 'shop' : null; },
+    init: (p, s) => { p.item = s.item; p.price = s.price || 0; p.stand = !!s.stand; p.w = 20; p.h = 26; p.vy = s.pop ? -220 : 0; p.vx = s.pop ? rnd(-50, 50) : 0; p.floor = s.y; p.y = s.pop ? s.y - 8 : s.y; p.icon = p.price ? 'shop' : null; },
     update: (p, g, dt) => {
       if (p.y < p.floor || p.vy < 0) { p.vy += 900 * dt; p.y += p.vy * dt; const nx = p.x + p.vx * dt; if (!g.level.solidAtPx(nx + Math.sign(p.vx) * 8, p.y - 8)) p.x = nx; if (p.y >= p.floor) { p.y = p.floor; p.vy = 0; p.vx = 0; } }
       const col = RARITY[p.item.rarity].color;
       if (p.item.rarity > 0 && Math.random() < 0.06 * p.item.rarity) g.fx.part({ x: p.x + rnd(-6, 6), y: p.y - rnd(8, 22), vx: 0, vy: -rnd(10, 30), life: 0.7, max: 0.7, size: 1.2, color: col, gravity: -10, drag: 0.5, glow: true, shrink: true });
     },
     draw: (p, ctx) => {
-      const stand = p.price && art('prop/pedestal');
+      const stand = (p.price || p.stand) && art('prop/pedestal');
       const x = Math.round(p.x), b = Math.sin(p.t * 2.6) * 2, y = Math.round(p.y - (stand ? 30 : 15) + b), col = RARITY[p.item.rarity].color;
       if (stand) sprite(ctx, 'prop/pedestal', x, Math.round(p.y) + 1);
       else if (p.price) { ctx.fillStyle = '#07090d'; ctx.fillRect(x - 9, Math.round(p.y) - 5, 18, 5); ctx.fillStyle = '#5a4030'; ctx.fillRect(x - 8, Math.round(p.y) - 4, 16, 3); }
@@ -435,9 +439,9 @@ const PROP_TYPES = {
       if (!stand) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x, Math.round(p.y) - (p.price ? 6 : 1), 7, 2, 0, 0, TAU); ctx.fill(); }
       drawItemIcon(ctx, p.item, x, y, 1);
     },
-    prompt: (p, g) => (p.price ? `Buy · ${p.price} brass` : 'Take'),
+    prompt: (p, g) => (p.price ? `Buy · ${p.price.toLocaleString('en-US')} brass` : p.stand ? 'Take from the altar' : 'Take'),
     interact: (p, g) => g.takeItem(p),
-    light: (p) => ({ x: p.x, y: p.y - (p.price ? 30 : 15), r: 40 + p.item.rarity * 8, color: RARITY[p.item.rarity].color, a: 0.5 }),
+    light: (p) => ({ x: p.x, y: p.y - (p.price || p.stand ? 30 : 15), r: (p.stand ? KIT.light.rare.r * 0.6 : 40) + p.item.rarity * 8, color: RARITY[p.item.rarity].color, a: 0.5 }),
   },
   merchant: {
     init: (p) => { p.facing = 1; p.w = 60; p.h = 50; p.line = 0; },

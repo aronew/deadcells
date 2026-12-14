@@ -66,8 +66,9 @@ moves by sub-pixels so nothing shimmers.
   ammunition when you land melee hits.
 - **Builds.** Scrolls raise Fervor, Cunning or Resolve; each item scales with one or two of them. Items have levels,
   four rarities and rolled affixes. Rites (one per rest stop) change how you play for the rest of the life.
-- **Between biomes** you reach the Lull: refill the flask, bank resonance with the Tuner for permanent unlocks,
-  take a rite, temper an item at the forge, then pick the next portal.
+- **Between biomes** you reach the Lull: refill the flask, bank resonance with the Tuner for permanent unlocks
+  (the forge's upgrade chances, more flasks, and the gear whose blueprints you have found), take a rite, refine
+  or reroll an item at the anvil for brass, then pick the next portal.
 - **Routes branch.** Undercroft, then Rookery Heights or the Sump, then the Bellfounder, then the Foundry or the
   Reliquary, then the Belfry Crown. The second road of each fork is sealed until you take a sigil from an elite
   guardian on the road before it, so dying opens new ground. Sigils also grow vines and break cracked floors in
@@ -121,6 +122,53 @@ Every melee hit is sold in layers:
   a little longer, ring out, and burst.
 - **Sound** layers a pitched whoosh per cut (rising through the string, lower for heavy weapons) with a thump and a
   knock on contact, a ringing crit, and a low slam on a kill.
+
+## How loot is shared out
+
+`src/world/loot.js` follows the kit's loot and economy rules. When a level is built, after its enemies are placed,
+it decides what every source holds and writes it on the spawn; the game only reads it back when something dies or
+opens. The numbers are the kit's measured ones unless noted.
+
+- **Brass (gold).** Each level has a budget: 2,500 in the Undercroft, 3,000 in the second biome and at the
+  Bellfounder, 3,500 in the fourth, 4,000 at the Crown. The two hidden gems come off it first (a small one, then
+  30% medium, else small), each elite takes 500 ±10%, about half of what is left is split between the other
+  kills (at least 20 each, ±5%), and the rest lies in piles of about 350, on the rooms' brass spots first and
+  then in random rooms. Kill everything and pick everything up, and you have exactly the budget. In a boss level
+  the whole budget bursts out of the boss as gems, a third in each size. Urns hold food or nothing.
+- **Resonance (the meta-currency).** About one per four kills: one pass of round(enemies × (1 ± 0.2) × (1 +
+  biome bonus) × 0.25), one unit per enemy. The biome bonus is 0 to 0.8 (the Reliquary pays most). Elites hold
+  7, the Bellfounder 20 and the Hierophant 40. A chest has a 15% chance of 5 more.
+- **Items and item level.** Loot level is round(1 + 0.75 × depth), so 1 to 4 over a run. Every source adds its
+  bonus: kills +0, chests +1, the boss +1, the legendary altar +1, elites +2, shops +2. Enemies carry 0, 1 or 2
+  items (weights 200 / 15 / 3, weapons and skills even). One enemy carries food (two at 5%, large food 30 in
+  130). Every elite carries a weapon, and at 6% one of them carries a relic. A chest gives one item (weapon or
+  skill, even); 4% of chests are mimics that snap when opened and also hold 8 resonance. A cursed chest gives a
+  weapon or skill (3 : 2) upgraded once, a stat scroll and a big gem (a huge one at 25%).
+- **Quality.** An upgrade fights as two item levels higher and shows as a `+` after the name. Cursed chests give
+  one. The forge gives the rest.
+- **Scrolls.** Every scroll spot holds a single scroll (any stat); up to two per level are two-stat scrolls that
+  offer a pair. The pair avoids your lowest stat 100 : 10, and each time it does not, the other side gains 40.
+- **The legendary altar.** A relic at +1 on a pedestal, in a combat room at least two rooms from the entrance,
+  with chance 0.02 + 0.15 × levels without one so far.
+- **Blueprints.** Each item outside the starting pool belongs to one enemy type as common (0.1) or uncommon
+  (0.017); the Bellfounder always drops the Maul. Each level makes two passes, and in each a type with N enemies
+  drops its blueprint with p = 1 − (1 − chance)^N, so at most two a level. A found blueprint is saved at once,
+  and the Tuner can then make the item for resonance. Blueprints you have found never drop again.
+- **Shops.** A shop sells weapons with chance 0.5 + 0.25 × streak, else skills; the streak moves against the
+  kind just picked. Price = prettify(base × (1 + affix costs) + 100 × (item level − 1)). Base prices are 1,750
+  melee, 2,000 ranged, 1,500 shield, 2,000 skill, 1,800 grenade (Firepot, Rime Flask) and 1,500 trap (Snare,
+  Totem). Each affix has a cost of 0.1 to 0.6 (ours, inside the kit's −0.3 to 1.5). prettify rounds to 10 under
+  500, to 50 under 5,000, else to 100. A biome's brass buys about one shop item.
+- **The forge.** At the Tuner, for resonance: three tiers worth 500 / 3,000 / 10,000 bought in 5% steps (25,
+  150 and 500 a step). Tier I is the chance that shop and found gear rolls one quality up (to 100%), tier II the
+  chance of a second (to 50%); tier III stays shut, as at the kit's lowest difficulty. At the anvil, for brass:
+  refining (+1 level) costs 2.5%, 5%, then 7.5% of the item's shop price, three times at most, and rerolling
+  its affixes costs 5%, rising 1% a time to 8%.
+
+Not taken from the kit: food shops, shop restocks, paid chests and toll or currency doors (the game has no such
+rooms), trinkets, difficulty levels, and boss quarter scrolls. What refining and rerolling do is our reading of
+the kit, which gives only their costs. `node tests/validate.mjs` checks that every level spends its budget
+exactly, that each source holds what the rules give it, and that a seed always gives the same loot.
 
 ## How levels are dressed
 
@@ -251,7 +299,7 @@ data in `tools/hero/motion.mjs`; `node tools/hero/build-book.mjs` rebuilds the p
 index.html            page shell and touch-control styles
 src/main.js           boot, fixed 60 Hz loop, scaling, touch controls
 src/core/             input (keyboard, gamepad, touch), audio (synthesised), utilities
-src/world/            tiles, room templates, biomes, level generator, reachability proof
+src/world/            tiles, room templates, biomes, level generator, loot plan, decor, reachability proof
 src/game/             player, combat, enemies, bosses, items, props, physics
 src/render/           terrain bake, lighting, backgrounds, art loader, character rigs, the drawn hero
 src/gen/art.js        list of the processed images (written by tools/process_art.py)

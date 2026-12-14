@@ -1,7 +1,7 @@
 // Damage rules shared by everything that can hit or be hit.
 import { clamp, rnd } from '../core/util.js';
 import { T, isSolidTile } from '../world/tiles.js';
-import { RARITY, hasAffix, levelMult } from './items.js';
+import { RARITY, hasAffix, levelMult, adjLevel } from './items.js';
 
 export const newStatus = () => ({ bleed: 0, bleedT: 0, bleedDps: 0, burn: 0, burnDps: 0, poison: 0, poisonDps: 0, frost: 0, frostT: 0, frozen: 0, thaw: 0, root: 0 });
 
@@ -84,7 +84,7 @@ export function hitEnemy(g, e, h) {
   if (e.def.boss) { if (!e.aggro) e.notice(true); }
   else { e.addThreat(dmg, 50); if (h.src !== 'dot' || e.windingUp()) e.addBreach(dmg * (h.breach ? 2 : 1)); }
   if (!e.def.boss) e.checkEnrage();
-  const scale = levelMult(item ? item.level : Math.max(1, g.run.tier)) * p.statMult(item ? item.def.stats : ['cunning']);
+  const scale = levelMult(item ? adjLevel(item) : Math.max(1, g.run.tier)) * p.statMult(item ? item.def.stats : ['cunning']);
   if (h.status) applyStatus(e, h.status, scale);
   if (item && h.src !== 'dot') {
     if (hasAffix(item, 'addBleed')) applyStatus(e, { bleed: 1 }, scale);
@@ -181,7 +181,7 @@ export function hurtPlayer(g, h) {
       fx.text(p.x, p.y - 46, 'PARRY', { color: '#ffffff', size: 10 });
       if (h.attacker && !h.attacker.dead && !h.ranged && !h.attacker.def.boss) h.attacker.stunFor(1.7);
       if (h.attacker && h.attacker.def.boss && !h.ranged) { h.attacker.poise += 120; }
-      if (hasAffix(shield, 'resound')) blast(g, p.x, p.y - 16, 70, 10 * levelMult(shield.level) * p.statMult(['resolve']), { status: { stun: 1.2 }, color: '#ffe9a8', item: shield, kb: 240 });
+      if (hasAffix(shield, 'resound')) blast(g, p.x, p.y - 16, 70, 10 * levelMult(adjLevel(shield)) * p.statMult(['resolve']), { status: { stun: 1.2 }, color: '#ffe9a8', item: shield, kb: 240 });
       if (p.perks.has('counterweight')) for (const s of p.skills) if (s) s.cd = Math.max(0, s.cd - 3);
       return 'parry';
     }
@@ -192,7 +192,7 @@ export function hurtPlayer(g, h) {
     fx.sparks(p.x + p.facing * 10, p.y - 20, p.facing > 0 ? 0 : Math.PI, 8, '#dfe8f4'); fx.stop(0.04); fx.addShake(2);
     fx.text(p.x, p.y - 44, dmgB, { color: '#c8d2e0', size: 8 });
     g.audio.play('clang');
-    if (hasAffix(shield, 'thorns') && h.attacker && !h.attacker.dead) hitEnemy(g, h.attacker, { dmg: 12 * levelMult(shield.level) * p.statMult(['resolve']), src: 'skill', item: shield, poise: 40 });
+    if (hasAffix(shield, 'thorns') && h.attacker && !h.attacker.dead) hitEnemy(g, h.attacker, { dmg: 12 * levelMult(adjLevel(shield)) * p.statMult(['resolve']), src: 'skill', item: shield, poise: 40 });
     if (p.hp <= 0) p.hp = 1;
     return 'block';
   }

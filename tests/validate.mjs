@@ -3,6 +3,7 @@
 import { ROOM_DEFS } from '../src/world/templates.js';
 import { parseTemplate, applyBlocks, generateLevel, growVine, DOOR_SIZE } from '../src/world/levelgen.js';
 import { BIOMES } from '../src/world/biomes.js';
+import { LOOT as ECON, BIOME_LOOT, priceOf, prettify } from '../src/world/loot.js';
 import { buildReach, gridView } from '../src/world/reach.js';
 import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE } from '../src/world/tiles.js';
 
@@ -126,7 +127,7 @@ if (!only && nLevels > 0) {
       const seed = 4242 + s * 977;
       const tag = `${biome.id}#${seed}`;
       let L;
-      try { L = generateLevel(biome, seed, { sigils: { rootcall: true } }); } catch (e) { err(tag, e.message); continue; }
+      try { L = generateLevel(biome, seed, { sigils: { rootcall: true }, altarMisses: 6 }); } catch (e) { err(tag, e.message); continue; }
       const tiles = Uint8Array.from(L.tiles);
       for (let i = 0; i < tiles.length; i++) if (tiles[i] === BREAKABLE || tiles[i] === CRACKED) tiles[i] = EMPTY;
       const g = gridView(L.w, L.h, tiles, L.flags);
@@ -136,7 +137,7 @@ if (!only && nLevels > 0) {
       const cell = (o) => ({ x: Math.floor(o.x / T), y: Math.floor((o.y - 1) / T) });
       for (const e of L.exits) { const c = cell(e); if (!R.touches(c.x, c.y)) err(tag, `exit ${e.index} -> ${e.to} unreachable`); }
       for (const sp of L.spawns) {
-        if (!['chest', 'scroll', 'cursedChest', 'merchant', 'shopItem', 'teleporter', 'gem', 'brass', 'food', 'tuner', 'riteAltar', 'forge', 'fountain'].includes(sp.type)) continue;
+        if (!['chest', 'scroll', 'cursedChest', 'merchant', 'shopItem', 'teleporter', 'gem', 'brass', 'food', 'tuner', 'riteAltar', 'forge', 'fountain', 'altar'].includes(sp.type)) continue;
         const c = cell(sp);
         if (!R.touches(c.x, c.y)) err(tag, `${sp.type} in room ${sp.room} (${L.rooms[sp.room].base}) unreachable`);
       }
@@ -162,6 +163,7 @@ if (!only && nLevels > 0) {
         for (const room of L.rooms) if (!room.secret && !(dist.get(room.id) <= 2)) err(tag, `room ${room.id} (${room.base}, ${room.role}) is ${dist.get(room.id) ?? 'unreachable'} rooms from a teleporter`);
       }
       checkDecor(L, tag);
+      checkLoot(L, biome, seed, tag);
       const roles = {};
       for (const room of L.rooms) roles[room.role] = (roles[room.role] || 0) + 1;
       console.log(`  ${tag.padEnd(18)} ${L.rooms.length} rooms (${Object.entries(roles).map(([k, v]) => k + ' ' + v).join(', ')}), ${L.enemyCount} enemies, max repeat ${L.repeats ?? '-'}, ${L.tries ?? '-'} tries, ${Date.now() - t1}ms`);
@@ -198,6 +200,48 @@ function checkDecor(L, tag) {
   for (let i = 0; i < torches.length; i++) for (let j = i + 1; j < torches.length; j++) if (Math.hypot(torches[i].x - torches[j].x, torches[i].y - torches[j].y) < 144) err(tag, 'two torches closer than 144 px');
   for (const c of L.spawns.filter((s) => s.type === 'candle')) if (!isSolidTile(L.tiles[Math.floor(c.y / T) * L.w + Math.floor(c.x / T)])) err(tag, `candle at ${c.x},${c.y} floats`);
 }
+
+// The economy (the kit's loot rules): the gold budget is spent exactly, every source holds what the
+// rules give it, and the same seed gives the same loot.
+function checkLoot(L, biome, seed, tag) {
+  const E = L.loot;
+  if (!E) { err(tag, 'no loot plan'); return; }
+  if (biome.rest) return;
+  const mobs = L.spawns.filter((s) => s.type === 'enemy'), boss = L.spawns.find((s) => s.type === 'boss');
+  const ground = L.spawns.filter((s) => s.type === 'brass' || s.type === 'gem');
+  for (const s of ground) if (!(s.amount > 0)) err(tag, `${s.type} at ${s.x},${s.y} holds nothing`);
+  if (ground.filter((s) => s.type === 'gem').length > 2) err(tag, 'more than two hidden gems');
+  if (boss) {
+    const g = (boss.gems || []).reduce((a, k) => a + ECON.gem[k], 0);
+    if (g > E.minGold || g < E.minGold - 3 * ECON.gem.big) err(tag, `boss holds ${g} brass in gems for a ${E.minGold} budget`);
+    if (ground.length) err(tag, 'gold on the ground in a boss level');
+  } else {
+    const total = mobs.reduce((a, m) => a + m.gold, 0) + ground.reduce((a, s) => a + s.amount, 0);
+    if (total !== E.minGold) err(tag, `gold placed ${total} != budget ${E.minGold}`);
+    const regular = mobs.filter((m) => !m.elite);
+    if (regular.length && E.gold.enemies / (E.minGold - E.gold.gems - E.gold.elites) > 0.62) err(tag, 'more than ~half the gold went to kills');
+    for (const m of mobs.filter((q) => q.elite)) {
+      if (m.currency !== ECON.eliteCurrency) err(tag, 'an elite without its 7 resonance');
+      if (!m.carry.some((c) => c.item && c.level === E.lootLevel + 2)) err(tag, 'an elite without its +2 item');
+    }
+    const cur = regular.reduce((a, m) => a + m.currency, 0), want = regular.length * (1 + (BIOME_LOOT[biome.id]?.currencyBonus || 0)) * ECON.currencyRatio;
+    if (Math.abs(cur - want) > want * ECON.currencySpread + 1) err(tag, `${cur} resonance on ${regular.length} enemies (about ${want.toFixed(1)})`);
+    if (regular.length && !regular.some((m) => m.carry.some((c) => c.food))) err(tag, 'no enemy carries food');
+  }
+  for (const s of L.spawns) {
+    if (s.type === 'chest' && (s.level !== E.lootLevel + 1 || !s.item)) err(tag, 'a chest off its +1 loot level');
+    if (s.type === 'cursedChest' && (s.level !== E.lootLevel + 1 || s.quality !== 1 || !s.gem)) err(tag, 'a cursed chest without its upgrade or gem');
+    if (s.type === 'shopItem' && s.level !== E.lootLevel + 2) err(tag, 'shop stock off its +2 loot level');
+    if (s.type === 'altar' && s.level !== E.lootLevel + 1) err(tag, 'an altar off its +1 loot level');
+  }
+  if (E.blueprints.length > (boss ? 1 : 2) || new Set(E.blueprints).size !== E.blueprints.length) err(tag, `blueprints ${E.blueprints.join(',')}`);
+  if (E.twoStat > ECON.twoStatMax) err(tag, 'too many two-stat scrolls');
+  const again = generateLevel(biome, seed, { sigils: { rootcall: true }, altarMisses: 6 }).loot;
+  if (JSON.stringify(again) !== JSON.stringify(E)) err(tag, 'the same seed gave different loot');
+}
+// the kit's worked example: a melee weapon with two affixes (0.6) at level 5 costs 3,200
+if (priceOf(1750, 0.6, 5) !== 3200) err('prices', `priceOf(1750, 0.6, 5) = ${priceOf(1750, 0.6, 5)}`);
+if (prettify(7.2) !== 8 || prettify(347) !== 350 || prettify(3226) !== 3250 || prettify(6240) !== 6200) err('prices', 'prettify off the kit rule');
 
 console.log(errors ? `FAILED: ${errors} errors, ${warnings} warnings` : `OK (${warnings} warnings)`);
 process.exit(errors ? 1 : 0);

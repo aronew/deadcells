@@ -17,6 +17,7 @@
 import { ParkMiller } from '../core/util.js';
 import { buildTree } from './struct.js';
 import { dressLevel } from './decor.js';
+import { planLoot } from './loot.js';
 import { placeEnemies } from './mobs.js';
 import {
   T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, SPIKE, BREAKABLE, CRACKED,
@@ -579,9 +580,11 @@ function populate(biome, level, rng, ctx) {
         case 'C': spawns.push({ type: 'cursedChest', ...p, room: room.id, level: tier + 1 }); break;
         case '$': spawns.push({ type: 'merchant', ...p, room: room.id }); break;
         case 'm': spawns.push({ type: 'shopItem', ...p, room: room.id, level: tier }); break;
-        case 'b': spawns.push({ type: 'brass', ...p, room: room.id, amount: rng.int(8, 16) * tier }); break;
-        case 'j': spawns.push({ type: 'gem', ...p, room: room.id, amount: rng.int(40, 70) * tier }); break;
-        case 'o': spawns.push({ type: 'urn', ...p, room: room.id, loot: rng.weighted([{ v: 'none', w: 3 }, { v: 'brass', w: 4 }, { v: 'food', w: 1.4 }]).v }); break;
+        // gold spots and hidden gems: loot.js sets what they hold from the level's gold budget
+        case 'b': spawns.push({ type: 'brass', ...p, room: room.id, amount: 0 }); break;
+        case 'j': spawns.push({ type: 'gem', ...p, room: room.id, amount: 0 }); break;
+        // breakable props hold no gold: every coin comes out of the budget
+        case 'o': spawns.push({ type: 'urn', ...p, room: room.id, loot: rng.weighted([{ v: 'none', w: 3 }, { v: 'food', w: 1.4 }]).v }); break;
         case 'F': spawns.push({ type: 'food', ...p, room: room.id }); break;
         case 'r': spawns.push({ type: 'root', ...p, room: room.id, cx: m.x, cy: m.y }); break;
         case 'N': spawns.push({ type: 'tuner', ...p, room: room.id }); break;
@@ -670,6 +673,7 @@ export function generateLevel(biome, seed, ctx = {}) {
     } catch (e) { lastErr = e.message; continue; }
     if (!level.playerStart) { lastErr = 'no player start'; continue; }
     if (level.exits.length < biome.exits.length && !biome.boss && !biome.rest) { lastErr = 'missing exit'; continue; }
+    planLoot(level, biome, seed + attempt * 7919, { found: ctx.found, altarMisses: ctx.altarMisses, floorSpot: findFloorSpot });
     applySigils(level, ctx.sigils || {});
     dressLevel(level, biome, seed + attempt * 7919);
     level.attempts = attempt + 1;

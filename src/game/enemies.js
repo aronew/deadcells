@@ -13,7 +13,7 @@ import { moveBody, lineOfSight, groundBelow, boxHitsSolid } from './physics.js';
 import { hurtPlayer, newStatus, tickStatus, hitEnemy, blast, applyStatus } from './combat.js';
 import { hasAffix } from './items.js';
 import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, drawFigure, drawGloomwing, drawSkitter, drawSpitter } from '../render/rig.js';
-import { dropBrass, dropResonance } from './entities.js';
+import { dropBrass, dropResonance, dropFood, dropBlueprint } from './entities.js';
 
 export const hpScale = (tier) => Math.pow(1.42, Math.max(0, tier - 1));
 export const dmgScale = (tier) => Math.pow(1.22, Math.max(0, tier - 1));
@@ -247,6 +247,9 @@ export class Enemy {
     const def = defs[type];
     this.g = g; this.type = type; this.def = def;
     this.elite = !!s.elite; this.guardian = s.guardian || null;
+    // loot (world/loot.js); enemies born later (summons, splits) carry nothing
+    this.gold = s.gold || 0; this.currency = s.currency || 0; this.carry = s.carry || []; this.blueprint = s.blueprint || null;
+    this.gems = s.gems || null; this.lootLevel = s.lootLevel || 0;
     this.tier = Math.max(1, s.tier || g.run.tier);
     this.scale = this.elite ? 1.26 : 1;
     this.w = def.w * this.scale; this.h = def.h * this.scale;
@@ -358,13 +361,18 @@ export class Enemy {
     this.vx = (h.dir || -this.facing) * 150; this.vy = -200;
     g.run.kills++; g.run.noHitKills++;
     p.onKill(this, item, h.src);
-    let brass = def.brass * (1 + 0.5 * (this.tier - 1)) * (this.elite ? 6 : 1) * rnd(0.8, 1.2);
+    // what it holds was set when the level was built (world/loot.js): its share of the gold budget,
+    // resonance, carried items and food, and maybe a blueprint; bosses pay out in onBossDeath
+    let brass = this.gold;
     if (p.perks.has('scavenger')) brass *= 1.35;
     if (hasAffix(item, 'gilded')) brass *= 1.5;
     dropBrass(g, this.x, this.y - this.h / 2, Math.round(brass));
-    const res = this.elite ? 5 + Math.round(this.tier) : def.boss ? 0 : Math.random() < (def.res ?? 0.16) ? 1 : 0;
-    if (res) dropResonance(g, this.x, this.y - this.h / 2, res);
-    if (!def.boss && Math.random() < 0.035) g.pickups.push({ type: 'food', x: this.x, y: this.y, t: 0 });
+    if (this.currency && !def.boss) dropResonance(g, this.x, this.y - this.h / 2, this.currency);
+    for (const c of this.carry) {
+      if (c.food) dropFood(g, this.x, this.y, c.food);
+      else g.dropItem(g.rollItem(c.level, { group: c.item, legendary: c.legendary }), this.x, this.y);
+    }
+    if (this.blueprint && !def.boss) dropBlueprint(g, this.x, this.y - this.h / 2, this.blueprint);
     const col = def.blood || '#9de8d8';
     g.fx.burst(this.x, this.y - this.h / 2, this.elite ? 30 : 16, { color: col, speed: 220, life: 0.6, size: 2.6, gravity: 700, collide: true });
     g.fx.burst(this.x, this.y - this.h / 2, 8, { color: '#ffffff', speed: 120, life: 0.25, glow: true, gravity: 0 });

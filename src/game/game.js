@@ -1,5 +1,5 @@
 // The run: biome to biome, death to death. Owns the world state and the rules that tie it together.
-import { RNG, clamp, rnd } from '../core/util.js';
+import { RNG, clamp } from '../core/util.js';
 import { T, F_VINE } from '../world/tiles.js';
 import { BIOMES, FIRST_BIOME, BIOME_STAGE } from '../world/biomes.js';
 import { generateLevel, growVine } from '../world/levelgen.js';
@@ -9,8 +9,9 @@ import { Player } from './player.js';
 import { Enemy } from './enemies.js';
 import { Boss } from './bosses.js';
 import { Prop, hasPropType } from './props.js';
-import { ITEMS, RARITY, STATS, RITES, AFFIXES, makeItem, rollLoot, itemPower } from './items.js';
-import { makeShot, updateProjectiles, updateZones, updateTraps, updatePickups, floorBelow, dropBrass, dropResonance } from './entities.js';
+import { ITEMS, RARITY, STATS, RITES, AFFIXES, makeItem, rollLoot, itemPower, itemPrice } from './items.js';
+import { LOOT, forgeChances, forgeStepCost, prettify } from '../world/loot.js';
+import { makeShot, updateProjectiles, updateZones, updateTraps, updatePickups, floorBelow, dropResonance, dropGems, dropBlueprint } from './entities.js';
 import { promptFor } from '../core/input.js';
 import { itemArtKey } from '../render/art.js';
 
@@ -21,11 +22,13 @@ const START_POOL = ['sabre', 'bow', 'buckler', 'firepot', 'snare', 'fangs', 'nee
 export const UNLOCKS = [
   { id: 'flask2', name: 'Second Draught', desc: 'Carry one more healing flask.', cost: 20 },
   { id: 'flask3', name: 'Third Draught', desc: 'Carry one more healing flask.', cost: 60, needs: 'flask2' },
-  { id: 'purse', name: 'Sewn Purse', desc: 'Begin each life with 60 brass.', cost: 15 },
+  { id: 'purse', name: 'Sewn Purse', desc: 'Begin each life with 1,000 brass.', cost: 15 },
   { id: 'heirloom', name: 'Heirloom Edge', desc: 'Begin each life with a Fine sabre.', cost: 40 },
   { id: 'rite', name: 'First Rite', desc: 'Begin each life with one random rite.', cost: 80 },
+  // blueprints: the Tuner can only make what you have found (enemies drop them; see world/loot.js)
   ...Object.keys(ITEMS).filter((id) => !START_POOL.includes(id)).map((id) => ({ id: 'bp_' + id, item: id, name: ITEMS[id].name, desc: 'Adds it to the citadel. ' + ITEMS[id].blurb, cost: ITEMS[id].tier >= 2 ? 30 : 15 })),
 ];
+const FORGE_TEXT = ['Shop and found gear rolls one quality higher', 'Upgraded gear rolls a second quality higher', 'Twice-upgraded gear rolls a third time'];
 
 const SIGIL_TEXT = {
   rootcall: ['SIGIL OF ROOTCALL', 'Sleeping roots will climb for you - in this life and every one after.'],
@@ -52,10 +55,11 @@ export function itemLines(item, player) {
   else if (d.kind === 'skill') out.push(`${pw ? pw + ' damage  ·  ' : ''}${d.cd}s cooldown  ·  ${stat}`);
   else out.push(`${pw}${d.moves[0].shot && d.moves[0].shot.count ? ' x' + d.moves[0].shot.count : ''} damage  ·  ${d.ammo ? d.ammo + ' shots  ·  ' : ''}${stat}`);
   out.push(d.critText || d.blurb);
+  if (item.quality) out.push(`Upgraded ${'+'.repeat(item.quality)}: fights as ${item.quality * 2} levels higher`);
   for (const a of item.affixes) out.push('+ ' + AFFIXES[a].text);
   return out;
 }
-export const itemTitle = (item) => `${item.rarity ? RARITY[item.rarity].name + ' ' : ''}${item.def.name}${item.level > 1 ? '  ' + roman(item.level) : ''}`;
+export const itemTitle = (item) => `${item.rarity ? RARITY[item.rarity].name + ' ' : ''}${item.def.name}${item.level > 1 ? '  ' + roman(item.level) : ''}${item.quality ? ' ' + '+'.repeat(item.quality) : ''}`;
 function roman(n) { return ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'][n] || String(n); }
 
 export class Game {
@@ -76,15 +80,26 @@ export class Game {
 
   // ------------------------------------------------------------ persistence
   loadMeta() {
-    const base = { v: 1, sigils: {}, unlocked: [], upgrades: {}, resonance: 0, muted: false, stats: { runs: 0, wins: 0, kills: 0, best: 0, bosses: 0 } };
-    try { const raw = this.storage.get(); if (raw) { const m = JSON.parse(raw); return { ...base, ...m, stats: { ...base.stats, ...(m.stats || {}) } }; } } catch (e) { /* fresh start */ }
+    const base = { v: 1, sigils: {}, unlocked: [], found: [], forge: [0, 0, 0], upgrades: {}, resonance: 0, muted: false, stats: { runs: 0, wins: 0, kills: 0, best: 0, bosses: 0 } };
+    try {
+      const raw = this.storage.get();
+      if (raw) {
+        const m = { ...base, ...JSON.parse(raw) };
+        m.stats = { ...base.stats, ...(m.stats || {}) };
+        for (const id of m.unlocked) if (!m.found.includes(id)) m.found.push(id);   // saves from before blueprints dropped
+        return m;
+      }
+    } catch (e) { /* fresh start */ }
     return base;
   }
   saveMeta() { try { this.storage.set(JSON.stringify(this.meta)); } catch (e) { /* storage unavailable: progress lasts for this session */ } }
   lootPool() { return Object.keys(ITEMS).filter((id) => START_POOL.includes(id) || this.meta.unlocked.includes(id)); }
+  forgeChances() { return forgeChances(this.meta.forge); }
+  // Every item a level gives goes through here: its loot level from world/loot.js, the forge's upgrades.
+  rollItem(level, opts = {}) { return rollLoot(new RNG((Math.random() * 1e9) | 0), this.lootPool(), level, { forge: this.forgeChances(), ...opts }); }
 
   // ------------------------------------------------------------ run flow
-  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0 }; }
+  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0, shopStreak: 0, altarMisses: 0, pairBias: LOOT.pairBias.slice() }; }
   startRun() {
     const up = this.meta.upgrades;
     this.run = this.blankRun();
@@ -92,7 +107,7 @@ export class Game {
     const p = this.player = new Player(this);
     p.flaskMax = 1 + (up.flask2 ? 1 : 0) + (up.flask3 ? 1 : 0); p.flask = p.flaskMax;
     p.weapons[0] = makeItem('sabre', 1, up.heirloom ? 1 : 0);
-    p.brass = up.purse ? 60 : 0;
+    p.brass = up.purse ? 1000 : 0;
     if (up.rite) { const ids = Object.keys(RITES); p.perks.add(ids[(Math.random() * ids.length) | 0]); }
     p.recalc(); p.hp = p.maxHp;
     this.meta.stats.runs++; this.saveMeta();
@@ -110,27 +125,41 @@ export class Game {
     const biome = BIOMES[id], run = this.run, p = this.player;
     if (!biome.rest) { run.tier = biome.tier; run.stage = BIOME_STAGE[id]; run.path.push(id); this.meta.stats.best = Math.max(this.meta.stats.best, run.stage); }
     const seed = (run.seed + run.path.length * 9973 + (biome.rest ? 7 : 0)) >>> 0;
-    const data = generateLevel(biome, seed, { sigils: this.meta.sigils });
+    const data = generateLevel(biome, seed, { sigils: this.meta.sigils, found: this.meta.found, altarMisses: run.altarMisses });
     const L = this.level = new Level(data, biome);
+    if (!biome.rest && !biome.boss) run.altarMisses = data.loot.altar ? 0 : run.altarMisses + 1;
     this.palette = biome.palette; this.biome = biome;
     this.enemies = []; this.props = []; this.projectiles = []; this.zones = []; this.traps = []; this.pickups = [];
     this.fx.clear(); this.boss = null; this.nearProp = null; this.nearLabel = null; this.mapOpen = false; this.teleport = null;
     p.x = L.playerStart.x; p.y = L.playerStart.y; p.reset(); p.facing = 1;
     const shopRng = new RNG(seed ^ 0x5bd1);
-    const pool = this.lootPool();
-    let shopN = 0;
+    const pool = this.lootPool(), forge = this.forgeChances();
+    // [m] each shop is a weapon shop with chance 0.5 + 0.25 x streak, else a skill shop; the streak
+    // moves against the kind just picked, so shops rarely repeat
+    const shopKind = new Map();
+    const kindOf = (room) => {
+      if (!shopKind.has(room)) {
+        const weapon = shopRng.next() < LOOT.weaponShop + LOOT.shopStreak * run.shopStreak;
+        run.shopStreak = clamp(run.shopStreak + (weapon ? -1 : 1), -2, 2);
+        shopKind.set(room, weapon ? 'weapon' : 'skill');
+      }
+      return shopKind.get(room);
+    };
     for (const s of L.spawns) {
       switch (s.type) {
         case 'enemy': this.enemies.push(new Enemy(this, s.enemy, { ...s, y: s.air ? s.y - 8 : s.y, guardian: s.guardian && !this.meta.sigils[s.guardian] ? s.guardian : null })); break;
         case 'boss': { const b = new Boss(this, s.boss, s); this.enemies.push(b); break; }
-        case 'brass': this.pickups.push({ type: 'pile', x: s.x, y: s.y, amount: s.amount, t: 0 }); break;
-        case 'gem': this.pickups.push({ type: 'gem', x: s.x, y: s.y, amount: s.amount, t: 0 }); break;
+        case 'brass': if (s.amount > 0) this.pickups.push({ type: 'pile', x: s.x, y: s.y, amount: s.amount, t: 0 }); break;
+        case 'gem': this.pickups.push({ type: 'gem', x: s.x, y: s.y, amount: s.amount, size: s.size, t: 0 }); break;
         case 'food': this.pickups.push({ type: 'food', x: s.x, y: s.y, t: 0 }); break;
         case 'shopItem': {
-          const kinds = [['melee', 'ranged', 'shield'], ['skill'], ['melee', 'ranged', 'skill', 'shield']][shopN++ % 3];
-          const item = rollLoot(shopRng, pool, Math.max(1, s.level), { kinds, luck: 0.12, exclude: this.props.filter((q) => q.type === 'item' && q.price).map((q) => q.item.id) });
-          const price = Math.round(45 * biome.tier * (1 + 0.6 * item.rarity) / 5) * 5;
-          this.props.push(new Prop(this, { type: 'item', x: s.x, y: s.y, room: s.room, item, price }));
+          const item = rollLoot(shopRng, pool, Math.max(1, s.level), { group: kindOf(s.room), forge, exclude: this.props.filter((q) => q.type === 'item' && q.price).map((q) => q.item.id) });
+          this.props.push(new Prop(this, { type: 'item', x: s.x, y: s.y, room: s.room, item, price: itemPrice(item) }));
+          break;
+        }
+        case 'altar': {     // [m] the legendary altar
+          const item = rollLoot(shopRng, pool, s.level, { group: 'weapon', legendary: true, forge });
+          this.props.push(new Prop(this, { type: 'item', x: s.x, y: s.y, room: s.room, item, stand: true }));
           break;
         }
         case 'window': break;
@@ -204,8 +233,7 @@ export class Game {
   dropItem(item, x, y, opts = {}) { const pr = new Prop(this, { type: 'item', x, y: this.groundAt(x, y - 12), item, pop: true, ...opts }); this.props.push(pr); return pr; }
   onSecretFound() { this.run.secrets++; this.toast('A hidden room.'); this.audio.play('scroll', 0.7); }
   onEliteDeath(e) {
-    const item = rollLoot(new RNG((Math.random() * 1e9) | 0), this.lootPool(), this.run.tier + 1, { minRarity: 2 });
-    this.dropItem(item, e.x, e.y);
+    // its item is in e.carry and drops with the rest of what it held (enemies.js)
     if (e.guardian && !this.meta.sigils[e.guardian]) this.props.push(new Prop(this, { type: 'sigil', x: e.x + 26, y: this.groundAt(e.x + 26, e.y - 12), sigil: e.guardian }));
     this.fx.slow(0.5, 0.35); this.fx.addShake(8);
   }
@@ -229,8 +257,11 @@ export class Game {
     this.audio.play('killBig'); this.audio.play('bell', 1, 0.5);
     this.audio.setMusic(this.calmSpec);
     this.meta.stats.bosses++;
-    dropResonance(this, b.x, b.y - b.h / 2, 12 + this.run.tier * 2);
-    this.dropItem(rollLoot(new RNG((Math.random() * 1e9) | 0), this.lootPool(), this.run.tier + 1, { minRarity: 2, luck: 0.3 }), b.x - 30, b.y);
+    // [m] the level's whole gold budget bursts out as gems; resonance 20 / 40; the boss's blueprint
+    dropResonance(this, b.x, b.y - b.h / 2, b.currency || LOOT.bossCurrency[b.type] || 20);
+    dropGems(this, b.x, b.y - b.h / 2, b.gems || []);
+    if (b.blueprint) dropBlueprint(this, b.x, b.y - b.h / 2, b.blueprint);
+    this.dropItem(this.rollItem(b.lootLevel || this.level.loot.lootLevel + LOOT.bonus.boss), b.x - 30, b.y);
     for (const dx of [30, 62]) this.props.push(new Prop(this, { type: 'scroll', x: clamp(b.x + dx, b.arena.x0, b.arena.x1), y: this.groundAt(clamp(b.x + dx, b.arena.x0, b.arena.x1), b.y - 12) }));
     p.heal(Math.round(p.maxHp * 0.3)); p.flask = Math.min(p.flaskMax, p.flask + 1);
     this.banner = { title: b.def.name.replace('The ', 'THE ').toUpperCase() + ' FALLS', sub: 'The way on is open.', t: 4 };
@@ -250,15 +281,23 @@ export class Game {
   }
 
   // ------------------------------------------------------------ interactions
+  // [m] a chest: one item (weapon : skill = 1 : 1) at +1, then 15% +5 resonance, or 4% a mimic with 8.
+  // A cursed chest: a weapon or skill (3 : 2) at +1 and upgraded once, a stat scroll and a big gem.
   openChest(pr) {
-    const p = this.player;
+    const p = this.player, lv = pr.level || this.level.loot.lootLevel + LOOT.bonus.chest;
     pr.opened = true;
-    const rng = new RNG((Math.random() * 1e9) | 0);
-    const item = rollLoot(rng, this.lootPool(), pr.level + (pr.cursed ? 1 : 0), { luck: pr.cursed ? 0.35 : 0.12, minRarity: pr.cursed ? 2 : 0, exclude: [p.weapons[0] && p.weapons[0].id, p.weapons[1] && p.weapons[1].id].filter(Boolean) });
+    const held = [p.weapons[0] && p.weapons[0].id, p.weapons[1] && p.weapons[1].id, p.skills[0] && p.skills[0].id, p.skills[1] && p.skills[1].id].filter(Boolean);
+    const item = this.rollItem(lv, { group: pr.item || 'weapon', quality: pr.quality || 0, exclude: held });
     this.dropItem(item, pr.x, pr.y - 6);
-    dropBrass(this, pr.x, pr.y - 10, Math.round(rnd(18, 30) * this.run.tier * (pr.cursed ? 2.5 : 1)));
+    if (pr.currency) dropResonance(this, pr.x, pr.y - 12, pr.currency);
     this.audio.play('pickup'); this.fx.burst(pr.x, pr.y - 12, 14, { color: pr.cursed ? '#ff5a8a' : '#ffd76a', speed: 120, life: 0.5, glow: true, gravity: 200 });
+    if (pr.mimic) {
+      pr.bite = 0.6; this.audio.play('roar', 0.5, 1.6); this.fx.addShake(5);
+      this.fx.text(pr.x, pr.y - 34, 'A MIMIC', { color: '#ff9a6a', size: 9, life: 1.2 });
+    }
     if (pr.cursed) {
+      this.props.push(new Prop(this, { type: 'scroll', x: pr.x + 30, y: this.groundAt(pr.x + 30, pr.y - 12) }));
+      dropGems(this, pr.x, pr.y - 10, [pr.gem || 'big']);
       p.curse = 10; this.audio.play('curse'); this.fx.flash('#ff5a8a', 0.35); this.fx.addShake(6);
       this.banner = { title: 'CURSED', sub: 'One blow will kill you. Ten kills lift it.', t: 4.5, boss: true };
     }
@@ -285,10 +324,24 @@ export class Game {
         { label: 'Leave it', action: () => this.closeMenu() },
       ] });
   }
+  // A single scroll teaches any stat. A two-stat scroll offers a pair, and favours pairs without your
+  // lowest stat 100 : 10; each pick against that bias adds 40 to the other side [m].
+  scrollPair(pr) {
+    if (pr.pair) return pr.pair;
+    const p = this.player, run = this.run, ids = Object.keys(STATS);
+    const low = Math.min(...ids.map((id) => p.stats[id])), lowest = ids.filter((id) => p.stats[id] === low);
+    const worst = lowest[(Math.random() * lowest.length) | 0];
+    const pairs = [[ids[0], ids[1]], [ids[0], ids[2]], [ids[1], ids[2]]].map((pair) => ({ pair, w: pair.includes(worst) ? run.pairBias[1] : run.pairBias[0] }));
+    let r = Math.random() * pairs.reduce((a, o) => a + o.w, 0), pick = pairs[0];
+    for (const o of pairs) { r -= o.w; if (r < 0) { pick = o; break; } }
+    if (pick.pair.includes(worst)) run.pairBias[0] += LOOT.pairBiasStep;
+    return (pr.pair = pick.pair);
+  }
   menuScroll(pr) {
     const p = this.player;
-    this.openMenu({ kind: 'cards', title: 'A scroll of the drowned', sub: 'Choose what it teaches you.', cancellable: true,
-      options: Object.keys(STATS).map((id) => {
+    const ids = pr.two ? this.scrollPair(pr) : Object.keys(STATS);
+    this.openMenu({ kind: 'cards', title: pr.two ? 'A scroll of two virtues' : 'A scroll of the drowned', sub: pr.two ? 'It can teach one of these two.' : 'Choose what it teaches you.', cancellable: true,
+      options: ids.map((id) => {
         const s = STATS[id], scaled = [...p.weapons, ...p.skills].filter((it) => it && it.def.stats.includes(id)).map((it) => it.def.name);
         return { label: `${s.name}  ${p.stats[id]} > ${p.stats[id] + 1}`, color: s.color, icon: 'icon/scroll_' + id, desc: [s.blurb, `+13% damage for ${s.name} gear`, `+${Math.round(s.hp * Math.pow(0.93, p.scrolls) * 100)}% health`, scaled.length ? 'Empowers: ' + scaled.join(', ') : 'Nothing you carry uses it'],
           action: () => { p.addScroll(id); pr.used = true; this.audio.play('scroll'); this.fx.ring(p.x, p.y - 18, { r: 70, color: s.color, life: 0.5, width: 3 }); this.fx.burst(p.x, p.y - 20, 20, { color: s.color, speed: 120, life: 0.7, glow: true, gravity: -60 }); this.closeMenu(); } };
@@ -306,28 +359,54 @@ export class Game {
     if (p.resonance > 0) { m.resonance += p.resonance; this.toast(`${p.resonance} resonance is safe with the Tuner.`); p.resonance = 0; this.audio.play('gem'); this.saveMeta(); }
     const sel = this.menu && this.menu.kind === 'tuner' ? this.menu.sel : 0;
     const owned = (u) => (u.item ? m.unlocked.includes(u.item) : !!m.upgrades[u.id]);
-    const list = UNLOCKS.filter((u) => !owned(u) && (!u.needs || m.upgrades[u.needs]));
-    this.openMenu({ kind: 'tuner', title: 'The Tuner', sub: `"What you bring me, the bell cannot take."   Resonance: ${m.resonance}`, cancellable: true, sel,
+    const list = UNLOCKS.filter((u) => !owned(u) && (!u.needs || m.upgrades[u.needs]) && (!u.item || m.found.includes(u.item)));
+    // [m] the forge: three tiers worth 500 / 3,000 / 10,000 resonance, bought in 5% steps, capped
+    const ch = forgeChances(m.forge), forgeOpts = [];
+    for (let k = 0; k < 3; k++) {
+      if (ch[k] >= LOOT.forge.caps[k]) continue;
+      if (k > 0 && ch[k - 1] < LOOT.forge.caps[k - 1]) break;
+      const cost = forgeStepCost(k), pct = Math.round(ch[k] * 100);
+      forgeOpts.push({ label: `The Forge ${roman(k + 1)}   ${pct}% > ${pct + 5}%`, desc: [`${FORGE_TEXT[k]} (+2 levels).`, `Tier ${roman(k + 1)} rises to ${Math.round(LOOT.forge.caps[k] * 100)}%.`], tag: String(cost), disabled: m.resonance < cost,
+        action: () => { m.resonance -= cost; m.forge[k] = (m.forge[k] || 0) + 1; this.saveMeta(); this.audio.play('clang'); this.menuTuner(); } });
+      break;
+    }
+    const hidden = UNLOCKS.filter((u) => u.item && !owned(u) && !m.found.includes(u.item)).length;
+    this.openMenu({ kind: 'tuner', title: 'The Tuner', sub: `"What you bring me, the bell cannot take."   Resonance: ${m.resonance}${hidden ? `   ·   ${hidden} blueprints still out there` : ''}`, cancellable: true, sel,
       options: [
+        ...forgeOpts,
         ...list.map((u) => ({ label: u.name, desc: [u.desc], tag: String(u.cost), disabled: m.resonance < u.cost, itemId: u.item,
           icon: u.item ? 'icon/' + itemArtKey({ def: ITEMS[u.item] }) : /flask/.test(u.id) ? 'icon/flask' : null,
           action: () => { m.resonance -= u.cost; if (u.item) m.unlocked.push(u.item); else m.upgrades[u.id] = true; if (u.id === 'flask2' || u.id === 'flask3') { p.flaskMax++; p.flask++; } this.saveMeta(); this.audio.play('scroll'); this.menuTuner(); } })),
-        { label: list.length ? 'Leave' : 'There is nothing left to teach you. Leave', action: () => this.closeMenu() },
+        { label: list.length || forgeOpts.length ? 'Leave' : hidden ? 'Find more blueprints, then come back. Leave' : 'There is nothing left to teach you. Leave', action: () => this.closeMenu() },
       ] });
     this.menu.sel = Math.min(sel, this.menu.options.length - 1);
   }
+  // The anvil at the rest stop, for brass [m]: refining (+1 item level) costs 2.5%, 5%, then 7.5% of
+  // the item's shop value, three times at most; rerolling its affixes costs 5%, rising 1% a time to 8%.
   menuForge() {
     const p = this.player;
     const sel = this.menu && this.menu.kind === 'forge' ? this.menu.sel : 0;
     const gear = [...p.weapons, ...p.skills].filter(Boolean);
-    const cost = (it) => Math.round(50 * it.level * (1 + 0.4 * it.rarity) * (1 + 0.35 * this.run.forged) / 5) * 5;
-    this.openMenu({ kind: 'forge', title: 'The Forge', sub: `Tempering raises an item's level (+10% power).   Brass: ${p.brass}`, cancellable: true, sel,
-      options: [
-        ...gear.map((it) => ({ label: `${it.def.name}  ${roman(it.level) || 'I'} > ${roman(it.level + 1)}`, item: it, tag: String(cost(it)), disabled: p.brass < cost(it),
-          action: () => { p.brass -= cost(it); it.level++; this.run.forged++; this.audio.play('clang'); this.audio.play('scroll', 0.6); this.fx.sparks(p.x, p.y - 20, -1.57, 16, '#ffb060'); this.menuForge(); } })),
-        { label: 'Leave', action: () => this.closeMenu() },
-      ] });
+    const F = LOOT.forge;
+    const refineCost = (it) => prettify(itemPrice(it) * F.refine[0] * (1 + (it.refined || 0)));
+    const rerollCost = (it) => prettify(itemPrice(it) * Math.min(F.reroll[1], F.reroll[0] + 0.01 * (it.rerolls || 0)));
+    const opts = [];
+    for (const it of gear) {
+      const maxed = (it.refined || 0) >= Math.round(F.refine[1] / F.refine[0]);
+      opts.push({ label: maxed ? 'Fully refined' : `Refine ${roman(it.level) || 'I'} > ${roman(it.level + 1)}`, item: it, tag: maxed ? '' : String(refineCost(it)), disabled: maxed || p.brass < refineCost(it),
+        action: () => { p.brass -= refineCost(it); it.level++; it.refined = (it.refined || 0) + 1; this.run.forged++; this.audio.play('clang'); this.audio.play('scroll', 0.6); this.fx.sparks(p.x, p.y - 20, -1.57, 16, '#ffb060'); this.menuForge(); } });
+      if (it.affixes.length) opts.push({ label: 'Reroll affixes', item: it, tag: String(rerollCost(it)), disabled: p.brass < rerollCost(it),
+        action: () => { p.brass -= rerollCost(it); this.reroll(it); this.audio.play('clang'); this.fx.sparks(p.x, p.y - 20, -1.57, 10, '#9fc8e0'); this.menuForge(); } });
+    }
+    this.openMenu({ kind: 'forge', title: 'The Forge', sub: `Refining raises an item's level (+10% power). Rerolling draws new affixes.   Brass: ${p.brass}`, cancellable: true, sel,
+      options: [...opts, { label: 'Leave', action: () => this.closeMenu() }] });
     this.menu.sel = Math.min(sel, this.menu.options.length - 1);
+  }
+  reroll(it) {
+    const fresh = makeItem(it.id, it.level, it.rarity);
+    it.affixes = fresh.affixes; it.rerolls = (it.rerolls || 0) + 1;
+    if (it.def.ammo) { it.ammoMax = fresh.ammoMax; it.ammo = Math.min(it.ammo, it.ammoMax); }
+    this.player.recalc();
   }
   openTeleport(from) {
     const list = this.props.filter((q) => q.type === 'teleporter' && q.on);
