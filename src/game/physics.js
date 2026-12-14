@@ -1,0 +1,150 @@
+// Axis-separated AABB movement against the tile grid. Pure functions over a "grid view"
+// ({w,h,tile(x,y)}), so the game and the offline level validator share the same code.
+import { T, isSolidTile, isOneWayTile, isLadderTile, SPIKE } from '../world/tiles.js';
+
+// Body: {x (centre), y (feet), w, h, vx, vy, onGround, dropT, hitWall, hitCeil, ignoreOneWay}
+// blockers: optional array of {x0,y0,x1,y1} dynamic solids (doors).
+
+function solidAt(grid, cx, cy) { return isSolidTile(grid.tile(cx, cy)); }
+
+export function boxHitsSolid(grid, x0, y0, x1, y1, blockers) {
+  const cx0 = Math.floor(x0 / T), cx1 = Math.floor((x1 - 0.001) / T);
+  const cy0 = Math.floor(y0 / T), cy1 = Math.floor((y1 - 0.001) / T);
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) if (solidAt(grid, cx, cy)) return true;
+  if (blockers) for (const b of blockers) if (!b.open && x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0) return true;
+  return false;
+}
+
+export function moveBody(grid, b, dt, blockers) {
+  const hw = b.w / 2;
+  b.hitWall = 0; b.hitCeil = false;
+  const wasGround = b.onGround;
+  // ---- horizontal
+  let dx = b.vx * dt;
+  if (dx !== 0) {
+    let nx = b.x + dx;
+    const y0 = b.y - b.h, y1 = b.y;
+    if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1, blockers)) {
+      // slide up to the obstacle
+      const dir = dx > 0 ? 1 : -1;
+      if (dir > 0) {
+        const edge = Math.floor((nx + hw) / T) * T;
+        nx = Math.min(nx, edge - hw - 0.001);
+      } else {
+        const edge = (Math.floor((nx - hw) / T) + 1) * T;
+        nx = Math.max(nx, edge + hw + 0.001);
+      }
+      // dynamic blockers or multi-cell overlap: fall back to a few shrinking steps
+      if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1, blockers)) {
+        nx = b.x;
+        let step = dx;
+        for (let i = 0; i < 5; i++) {
+          step *= 0.5;
+          if (!boxHitsSolid(grid, nx + step - hw, y0, nx + step + hw, y1, blockers)) nx += step;
+        }
+      }
+      b.hitWall = dir; b.vx = 0;
+    }
+    b.x = nx;
+  }
+  // ---- vertical
+  let dy = b.vy * dt;
+  b.onGround = false; b.onOneWay = false;
+  if (dy !== 0 || wasGround) {
+    if (dy === 0) dy = 0.5;                      // keep ground contact when resting
+    let ny = b.y + dy;
+    const x0 = b.x - hw, x1 = b.x + hw;
+    if (dy > 0) {
+      let landed = false;
+      if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) {
+        // snap feet to the top of the first solid row crossed
+        const row = Math.floor(ny / T);
+        let top = row * T;
+        if (boxHitsSolid(grid, x0, top - b.h, x1, top, blockers)) {
+          // blocker (door) rather than a tile row: step back
+          top = b.y;
+        }
+        ny = top; landed = true;
+      } else if (!b.ignoreOneWay && !(b.dropT > 0)) {
+        // one-way platforms: only when the feet cross the platform top this step
+        const r0 = Math.floor((b.y + 0.001) / T), r1 = Math.floor(ny / T);
+        const cx0 = Math.floor(x0 / T), cx1 = Math.floor((x1 - 0.001) / T);
+        outer: for (let r = Math.max(r0, 0); r <= r1; r++) {
+          const top = r * T;
+          if (b.y > top + 0.01) continue;
+          for (let cx = cx0; cx <= cx1; cx++) {
+            if (isOneWayTile(grid.tile(cx, r))) { ny = top; landed = true; b.onOneWay = true; break outer; }
+          }
+        }
+      }
+      if (landed) { b.onGround = true; b.vy = 0; }
+      b.y = ny;
+    } else {
+      if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) {
+        const row = Math.floor((ny - b.h) / T);
+        ny = (row + 1) * T + b.h + 0.001;
+        if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) ny = b.y;
+        b.vy = 0; b.hitCeil = true;
+      }
+      b.y = ny;
+    }
+  }
+  return b;
+}
+
+export function onLadder(grid, x, y, h) {
+  // true when the body's middle overlaps a ladder cell
+  const cx = Math.floor(x / T);
+  const cyA = Math.floor((y - h * 0.5) / T), cyB = Math.floor((y - 2) / T);
+  return isLadderTile(grid.tile(cx, cyA)) || isLadderTile(grid.tile(cx, cyB));
+}
+
+export function ladderBelowFeet(grid, x, y) {
+  const cx = Math.floor(x / T), cy = Math.floor((y + 2) / T);
+  return isLadderTile(grid.tile(cx, cy));
+}
+
+// Centre x of the ladder group containing column cx (ladders may be two cells wide).
+export function ladderCentreX(grid, cx, cy) {
+  let a = cx, b = cx;
+  while (isLadderTile(grid.tile(a - 1, cy))) a--;
+  while (isLadderTile(grid.tile(b + 1, cy))) b++;
+  return ((a + b + 1) / 2) * T;
+}
+
+export function touchesSpike(grid, x, y, w) {
+  const cy = Math.floor((y - 2) / T);
+  const cx0 = Math.floor((x - w / 2 + 2) / T), cx1 = Math.floor((x + w / 2 - 2) / T);
+  for (let cx = cx0; cx <= cx1; cx++) if (grid.tile(cx, cy) === SPIKE) return true;
+  return false;
+}
+
+// Is there something to stand on directly under this point?
+export function groundBelow(grid, x, y) {
+  const cx = Math.floor(x / T), cy = Math.floor((y + 1) / T);
+  const t = grid.tile(cx, cy);
+  return isSolidTile(t) || isOneWayTile(t);
+}
+
+// Grid DDA line of sight between two world points (solid tiles block).
+export function lineOfSight(grid, ax, ay, bx, by, blockers) {
+  const dx = bx - ax, dy = by - ay;
+  const d = Math.hypot(dx, dy);
+  if (d < 1) return true;
+  const steps = Math.ceil(d / (T * 0.45));
+  for (let i = 1; i < steps; i++) {
+    const px = ax + (dx * i) / steps, py = ay + (dy * i) / steps;
+    if (solidAt(grid, Math.floor(px / T), Math.floor(py / T))) return false;
+    if (blockers) for (const b of blockers) if (!b.open && px > b.x0 && px < b.x1 && py > b.y0 && py < b.y1) return false;
+  }
+  return true;
+}
+
+// Cast a ray; returns distance to the first solid (capped at maxDist).
+export function rayDist(grid, ax, ay, dirx, diry, maxDist) {
+  const step = 4;
+  for (let d = 0; d < maxDist; d += step) {
+    if (solidAt(grid, Math.floor((ax + dirx * d) / T), Math.floor((ay + diry * d) / T))) return d;
+  }
+  return maxDist;
+}

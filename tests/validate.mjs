@@ -1,0 +1,142 @@
+// Proves every room template (and a sample of whole generated levels) with the real movement
+// physics:  node tests/validate.mjs [--levels N] [--only id]
+import { ROOM_DEFS } from '../src/world/templates.js';
+import { parseTemplate, generateLevel, growVine, DOOR_SIZE } from '../src/world/levelgen.js';
+import { BIOMES } from '../src/world/biomes.js';
+import { buildReach, gridView } from '../src/world/reach.js';
+import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE } from '../src/world/tiles.js';
+
+const args = process.argv.slice(2);
+const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
+const nLevels = args.includes('--levels') ? Number(args[args.indexOf('--levels') + 1]) : 2;
+let errors = 0, warnings = 0;
+const err = (id, msg) => { errors++; console.log(`  ERROR ${id}: ${msg}`); };
+const warn = (id, msg) => { warnings++; console.log(`  warn  ${id}: ${msg}`); };
+
+const MUST_REACH = 'PXTcsC$mEBNQGU12';
+const LOOT = 'bjoF';
+
+function openGrid(t, { vines = false, broken = false, cracked = false } = {}) {
+  const tiles = Uint8Array.from(t.tiles), flags = Uint8Array.from(t.flags);
+  const W = t.w;
+  for (const d of t.doors) {
+    if (d.dir === 'D') [ONEWAY, LADDER_TOP, LADDER_TOP, ONEWAY].forEach((v, k) => { tiles[(t.h - 1) * W + d.pos + k] = v; });
+    if (d.dir === 'U') [EMPTY, LADDER, LADDER, EMPTY].forEach((v, k) => { tiles[d.pos + k] = v; });
+  }
+  if (vines) for (const m of t.markers) if (m.g === 'r') { let y = m.y; while (y > 0 && !isSolidTile(tiles[y * W + m.x])) { if (tiles[y * W + m.x] === EMPTY) tiles[y * W + m.x] = LADDER; y--; } }
+  for (let i = 0; i < tiles.length; i++) {
+    if (broken && tiles[i] === BREAKABLE) tiles[i] = EMPTY;
+    if (cracked && tiles[i] === CRACKED) tiles[i] = EMPTY;
+  }
+  // ladder tops beside floors
+  for (let y = 1; y < t.h - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x;
+    if (tiles[i] !== LADDER || isLadderTile(tiles[i - W]) || isSolidTile(tiles[i - W])) continue;
+    let a = x, b = x;
+    while (tiles[y * W + a - 1] === LADDER) a--;
+    while (tiles[y * W + b + 1] === LADDER) b++;
+    const l = tiles[y * W + a - 1], r = tiles[y * W + b + 1];
+    if (isSolidTile(l) || isSolidTile(r) || isOneWayTile(l) || isOneWayTile(r)) for (let k = a; k <= b; k++) tiles[y * W + k] = LADDER_TOP;
+  }
+  return gridView(t.w, t.h, tiles, flags);
+}
+
+function doorNodes(t, d) {
+  if (d.dir === 'L') return [{ x: 0, y: d.pos + 3 }];
+  if (d.dir === 'R') return [{ x: t.w - 1, y: d.pos + 3 }];
+  if (d.dir === 'U') return [{ x: d.pos + 1, y: 0, hang: true }, { x: d.pos + 2, y: 0, hang: true }];
+  return [{ x: d.pos + 1, y: t.h - 2 }, { x: d.pos + 2, y: t.h - 2 }, { x: d.pos, y: t.h - 2 }, { x: d.pos + 3, y: t.h - 2 }];
+}
+const reached = (R, nodes) => nodes.some((n) => (n.hang ? R.canHangAt(n.x, n.y) : R.canStandAt(n.x, n.y)));
+
+function checkTemplate(def) {
+  let t;
+  try { t = parseTemplate(def); } catch (e) { err(def.id, e.message); return; }
+  const id = def.id;
+  // structural rules
+  for (const d of t.doors) {
+    if (d.dir === 'L' || d.dir === 'R') {
+      const x = d.dir === 'L' ? 0 : t.w - 1;
+      if (!isSolidTile(t.tiles[(d.pos + DOOR_SIZE) * t.w + x])) err(id, `${d.dir} door at row ${d.pos} has no floor under it`);
+    }
+    if (d.dir === 'U') for (const k of [1, 2]) if (t.tiles[t.w + d.pos + k] !== LADDER) err(id, `top door at col ${d.pos} needs a ladder under its middle columns`);
+  }
+  for (const m of t.markers) {
+    const below = t.tiles[(m.y + 1) * t.w + m.x], above = t.tiles[(m.y - 1) * t.w + m.x];
+    const grounded = isSolidTile(below) || isOneWayTile(below);
+    if ('PXTcsC$mEBNQGU12bjoFehagr'.includes(m.g) && !grounded) err(id, `marker ${m.g} at ${m.x},${m.y} is not on a floor`);
+    if (m.g === 'i' && !isSolidTile(above)) err(id, `spitter marker at ${m.x},${m.y} needs a ceiling above`);
+    if (m.g === 'f' && grounded) warn(id, `flyer marker at ${m.x},${m.y} sits on the floor`);
+    if ('XcsC'.includes(m.g) && isSolidTile(t.tiles[(m.y - 1) * t.w + m.x])) err(id, `marker ${m.g} at ${m.x},${m.y} has no headroom`);
+  }
+  const gate = def.gate || null;
+  const abil = { vines: gate === 'rootcall', cracked: gate === 'breaker' };
+  const g = openGrid(t, abil);
+  const P = t.markers.find((m) => m.g === 'P');
+  const doors = t.doors.map((d) => doorNodes(t, d));
+  const starts = doors.length ? doors : [[{ x: P.x, y: P.y }]];
+  let first = null;
+  const all = [];
+  starts.forEach((s, si) => {
+    const R = buildReach(g, s);
+    if (!first) first = R;
+    all.push(R);
+    doors.forEach((dn, di) => { if (di !== si && !reached(R, dn)) err(id, `door ${t.doors[di].dir}@${t.doors[di].pos} unreachable from door ${t.doors[si] ? t.doors[si].dir + '@' + t.doors[si].pos : 'P'}`); });
+    for (const m of t.markers) if (MUST_REACH.includes(m.g) && !R.touches(m.x, m.y)) err(id, `marker ${m.g} at ${m.x},${m.y} unreachable from ${t.doors[si] ? t.doors[si].dir + '@' + t.doors[si].pos : 'P'}`);
+    // no pits you cannot leave
+    const goals = doors.length ? doors.flat() : [{ x: P.x, y: P.y }];
+    const stuck = R.canReturn(goals).filter((n) => !n.hang);
+    if (stuck.length) err(id, `can get stuck at ${stuck.slice(0, 4).map((n) => n.x + ',' + n.y).join(' ')} (${stuck.length} cells) entering by ${t.doors[si] ? t.doors[si].dir + '@' + t.doors[si].pos : 'P'}`);
+  });
+  // a gated exit must really be gated
+  if (gate) {
+    const R0 = buildReach(openGrid(t), starts[0]);
+    for (const m of t.markers) if (m.g === 'X' && R0.touches(m.x, m.y)) err(id, `gated exit is reachable without the ${gate} sigil`);
+  }
+  // loot, including pockets behind breakable walls
+  const R2 = buildReach(openGrid(t, { ...abil, broken: true }), starts.flat());
+  for (const m of t.markers) if (LOOT.includes(m.g) && !R2.touches(m.x, m.y)) err(id, `loot ${m.g} at ${m.x},${m.y} unreachable`);
+  const stuck2 = R2.canReturn(doors.length ? doors.flat() : [{ x: P.x, y: P.y }]).filter((n) => !n.hang);
+  if (stuck2.length) err(id, `secret pocket traps the player at ${stuck2.slice(0, 3).map((n) => n.x + ',' + n.y).join(' ')}`);
+  return first.nodes.size;
+}
+
+console.log('== templates');
+let t0 = Date.now(), count = 0;
+for (const def of ROOM_DEFS) { if (only && def.id !== only) continue; checkTemplate(def); count++; }
+console.log(`${count} templates checked in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+
+if (!only && nLevels > 0) {
+  console.log('== whole levels');
+  for (const biome of Object.values(BIOMES)) {
+    for (let s = 1; s <= nLevels; s++) {
+      const seed = 4242 + s * 977;
+      const tag = `${biome.id}#${seed}`;
+      let L;
+      try { L = generateLevel(biome, seed, { sigils: { rootcall: true } }); } catch (e) { err(tag, e.message); continue; }
+      const tiles = Uint8Array.from(L.tiles);
+      for (let i = 0; i < tiles.length; i++) if (tiles[i] === BREAKABLE || tiles[i] === CRACKED) tiles[i] = EMPTY;
+      const g = gridView(L.w, L.h, tiles, L.flags);
+      const sc = L.playerStartCell;
+      const t1 = Date.now();
+      const R = buildReach(g, [{ x: sc.x, y: sc.y }]);
+      const cell = (o) => ({ x: Math.floor(o.x / T), y: Math.floor((o.y - 1) / T) });
+      for (const e of L.exits) { const c = cell(e); if (!R.touches(c.x, c.y)) err(tag, `exit ${e.index} -> ${e.to} unreachable`); }
+      for (const sp of L.spawns) {
+        if (!['chest', 'scroll', 'cursedChest', 'merchant', 'shopItem', 'teleporter', 'gem', 'brass', 'food', 'tuner', 'riteAltar', 'forge', 'fountain'].includes(sp.type)) continue;
+        const c = cell(sp);
+        if (!R.touches(c.x, c.y)) err(tag, `${sp.type} in room ${sp.room} (${L.rooms[sp.room].base}) unreachable`);
+      }
+      for (const room of L.rooms) {
+        let any = false;
+        for (let y = room.y; y < room.y + room.h && !any; y++) for (let x = room.x; x < room.x + room.w; x++) if (R.canStandAt(x, y)) { any = true; break; }
+        if (!any) err(tag, `room ${room.id} (${room.base}) is never entered`);
+      }
+      const stuck = R.canReturn([{ x: sc.x, y: sc.y }]).filter((n) => !n.hang);
+      if (stuck.length) err(tag, `player can get stuck at ${stuck.slice(0, 4).map((n) => `${n.x},${n.y}[${L.rooms[L.roomAt[n.y * L.w + n.x]]?.base}]`).join(' ')} (${stuck.length})`);
+      console.log(`  ${tag.padEnd(18)} ${L.rooms.length} rooms, ${L.enemyCount} enemies, ${R.nodes.size} nodes, ${Date.now() - t1}ms`);
+    }
+  }
+}
+console.log(errors ? `FAILED: ${errors} errors, ${warnings} warnings` : `OK (${warnings} warnings)`);
+process.exit(errors ? 1 : 0);

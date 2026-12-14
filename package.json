@@ -1,0 +1,12 @@
+{
+  "name": "tollbound",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tollbound - an original roguevania action-platformer",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node tests/validate.mjs",
+    "build": "node tools/bundle.mjs"
+  }
+}
