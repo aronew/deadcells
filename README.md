@@ -12,7 +12,13 @@ works, tall ashlar with pilasters in the nave), each block shaded, chipped, crac
 in grimy patches. The ambient light is low, so the wall sits in shadow and each lamp throws a pool of light on it.
 Combat rooms have ragged **holes** broken through the wall where the painted backdrop shows (`src/world/decor.js`,
 step 3b; in the two prison-like levels only every second combat room, `holeEvery` in `src/world/biomes.js`).
-The **rock** in front is not black: a dark core in the biome's deep colour, stone courses that show near its faces,
+The decor pass marks whole cells; the bake turns them into a smooth field broken up by noise, so blocks well inside
+fall out whole along their mortar and blocks on the rim are snapped off raggedly. Each broken block top catches the
+light, the faces above and beside an opening are dark, and the view through is dimmed by over half toward the deep shadow
+(more under the top edge, `HOLE_DIM`), so it reads as far behind the wall rather than as a bright patch.
+The **rock** in front is not black: a dark core in the biome's deep colour (taken 30% toward black,
+`ROCK_CORE_DARK`) laid in big faint courses twice the size of the ones at the face, with slow patches of grime, so
+a mass of rock reads as built stone rather than a void; stone courses that show near its faces,
 a pale worn edge and a lit lip on every top you can stand on, its outline baked from the tile grid with edges pushed
 by noise (floors stay true to the collision). Grass, roots and moss are a dark shade of the biome's rim
 light; platforms and braces are dark timber with a lit top. Behind it all, three painted colour layers for each of
@@ -413,7 +419,7 @@ shadows. Every frame:
   their top, so a torch lights its own room and not the one behind the wall. Standing lights cut their shadow
   mask once and keep it; the hero's light is cut every frame.
 - **What gets lit**: the back walls (painted backdrop, masonry and the dressing behind the play) and the props are
-  multiplied by the map. The ambient is brought to a luma of 0.38 and a light adds half its intensity, so the
+  multiplied by the map. The ambient is pulled 20% toward a cool blue and brought to a luma of 0.36, and a light adds half its intensity, so the
   walls sit in shadow between lamps. The rock in front is unlit (the kit's front walls), coloured once when it
   is baked. **Depth fog** (`depth x fogScale x (1 - light
   x noise)`) hangs over the back walls at full weight and over the props at 0.36; lit areas cut through it, and
@@ -453,8 +459,13 @@ shadows. Every frame:
   a soft halo on the wall around it; three slanted shafts fall from it 170-260 px across the room, each
   breathing slowly on its own, with dust drifting down them. The shafts lean the same way all through a level,
   go over the actors and under the rock in front, which cuts them off, and are added in the biome's shaft colour.
+- **Warm glow**: the map stops at 1, so on its own a lamp can only bring the wall back up to its painted colours.
+  Every warm light (orange to yellow: lamps, braziers, fire, gold) also adds a soft peaked glow of its own colour
+  over the wall and props (alpha 0.2 x intensity, at most 0.42, over 65% of its radius) and a hot 18 px core, under
+  the characters and the rock in front. With the cooler ambient, that gives the warm-pools-in-cool-shadow contrast
+  the reference games are lit by (`LIGHT.cool`, `LIGHT.bloom` in `src/render/lighting.js`).
 - **Calibration**: the kit's art is drawn dark and brought up by its lights; these backdrops are painted already
-  lit, and the walls in front of them are not. So the ambient is brought to a luma of 0.38 and each intensity adds
+  lit, and the walls in front of them are not. So the ambient is brought to a luma of 0.36 and each intensity adds
   half of itself, which leaves the walls in shadow and brings a torch's pool back up to the painting's own colours.
   The map stops at 1. Each biome can set its own `ambient`,
   `ambientScale`, `ambientLuma`, `fogScale`, `fog` and `toon` in `VISUALS`.

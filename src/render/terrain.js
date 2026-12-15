@@ -70,7 +70,7 @@ function rockColours(p) {
   const wood = mixHex(mixHex('#3b2c22', p.deep, 0.4), '#000000', 0.15);
   const c = (h) => hexToRgb(h);
   return {
-    fill, core: c(fill), mid: c(mid), edge: c(mixHex(edge, p.deep, 0.15)), lip: c(lip), lipHi: c(mixHex(lip, p.rim, 0.4)),
+    fill, core: c(mixHex(p.deep, '#000000', ROCK_CORE_DARK)), mid: c(mid), edge: c(mixHex(edge, p.deep, 0.15)), lip: c(lip), lipHi: c(mixHex(lip, p.rim, 0.4)),
     plant: c(plant), plantHi: c(mixHex(plant, p.rim, 0.35)), wood: c(wood), woodHi: c(mixHex(wood, p.torch || '#ffb060', 0.3)), woodLo: c(mixHex(wood, '#000000', 0.5)),
   };
 }
@@ -88,6 +88,10 @@ function rockLut(C) {
 const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
 // how far the coloured kit is pulled onto the level's ramp (the kit's props grade is 0.2; ours are painted
 // grey, so they take most of their colour from it), and how dark the unlit pieces in front are kept
+// how far the view through a hole in the back wall is dimmed toward the deep shadow, at its darkest-lit middle
+const HOLE_DIM = 0.58;
+// the rock's core: how far its deep colour is taken toward black, and how strongly its faint inner courses show
+const ROCK_CORE_DARK = 0.3, ROCK_CORE_TEX = 0.26;
 const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7, SPIKE_DARK = 0.95;
 const PAD = T, CPX = CHUNK * T;        // margin so every chunk sees the rock around it
 const W = CPX + PAD * 2;               // the work canvas, chunk plus margin
@@ -350,11 +354,11 @@ export class Terrain {
   // The light map lights all of it (lighting.applyBack).
   masonry(b, x0, y0, ox, oy) {
     const L = this.level, S = this.wallStyle, Wt = L.w, D = this.dec;
-    const hole = D ? D.hole : null;
+    const hole = D ? D.hole : null, seed = this.seed;
+    // wall here, holes and all: whether a block survives a hole is the hole field's call (below)
     const wallAt = (gx, gy) => {
       if (gx < 0 || gy < 0 || gx >= Wt || gy >= L.h) return false;
       const i = gy * Wt + gx;
-      if (hole && hole[i]) return false;
       if (L.flags[i] & F_BACK) return true;
       // rock with back wall beside it: carry the wall under its edge, so the rock's ragged rim never shows the backdrop
       if (!isSolidTile(L.tiles[i])) return false;
@@ -364,13 +368,28 @@ export class Terrain {
       }
       return false;
     };
+    // The holes as a smooth field over the wall, so an opening is a rounded, ragged shape rather than
+    // whole cells: each cell's hole mark softened with its neighbours, read between cell centres, and
+    // broken up by noise. Blocks whose middle is well inside fall out whole (so the edge follows the
+    // mortar, the way a wall breaks); blocks on the rim are kept but broken off where the field says.
+    const hv = (gx, gy) => (hole && gx >= 0 && gy >= 0 && gx < Wt && gy < L.h && hole[gy * Wt + gx]) ? 1 : 0;
+    const hb = (gx, gy) => hv(gx, gy) * 0.44 + (hv(gx - 1, gy) + hv(gx + 1, gy) + hv(gx, gy - 1) + hv(gx, gy + 1)) * 0.14;
+    const field = (wx, wy) => {
+      if (!hole) return 0;
+      const fx = wx / T - 0.5, fy = wy / T - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+      const a = hb(x0, y0), b2 = hb(x0 + 1, y0), c = hb(x0, y0 + 1), d2 = hb(x0 + 1, y0 + 1);
+      if (!(a || b2 || c || d2)) return 0;
+      const v = (a * (1 - tx) + b2 * tx) * (1 - ty) + (c * (1 - tx) + d2 * tx) * ty;
+      return v + (smooth(wx / 16, wy / 12, seed + 40) - 0.5) * 0.34 + (hash2(wx >> 2, wy >> 2, seed + 41) - 0.5) * 0.08;
+    };
+    const HOLE = 0.42;
     // quick out: no wall anywhere in this chunk
     let any = false;
     for (let gy = y0 - 1; gy <= y0 + CHUNK && !any; gy++) for (let gx = x0 - 1; gx <= x0 + CHUNK && !any; gx++) any = wallAt(gx, gy);
     if (!any) return;
-    const C = this.wallCols, ch = S.course, slot = S.slot, seed = this.seed;
+    const C = this.wallCols, ch = S.course, slot = S.slot;
     const grime = (wx, wy) => smooth(wx / 150, wy / 110, seed + 5) * 0.65 + smooth(wx / 47, wy / 39, seed + 6) * 0.35;
-    const r0 = Math.floor((oy - 2) / ch), r1 = Math.floor((oy + CPX + 2) / ch);
+    const r0 = Math.floor((oy - 2) / ch), r1 = Math.floor((oy + CPX + 2) / ch), broken = [];
     for (let r = r0; r <= r1; r++) {
       const by = r * ch, shift = ((r & 1) * slot) / 2 + Math.round((hash2(r, 3, seed) - 0.5) * 6);
       const j0 = Math.floor((ox - shift) / slot) - 1, j1 = Math.floor((ox + CPX - shift) / slot) + 1;
@@ -381,10 +400,14 @@ export class Terrain {
         for (const [bx, bw] of cut < slot ? [[sx, cut], [sx + cut, slot - cut]] : [[sx, slot]]) {
           const cx = Math.floor((bx + bw / 2) / T), cy = Math.floor((by + ch / 2) / T);
           if (!wallAt(cx, cy)) continue;
-          // blocks on the rim of an opening: some fall out, so the edge is ragged
+          // blocks on the rim of a wall that just stops (no back wall beyond): some fall out, so the edge is ragged
           const corners = [wallAt(Math.floor(bx / T), Math.floor(by / T)), wallAt(Math.floor((bx + bw - 1) / T), Math.floor(by / T)),
             wallAt(Math.floor(bx / T), Math.floor((by + ch - 1) / T)), wallAt(Math.floor((bx + bw - 1) / T), Math.floor((by + ch - 1) / T))];
           if (corners.some((c) => !c) && hash2(bx, by, seed + 19) < 0.55) continue;
+          // in a hole: gone if its middle is well inside, broken off afterwards if it is on the rim
+          const fm = field(bx + bw / 2, by + ch / 2);
+          if (fm > 0.6) continue;
+          if (fm > 0.2) broken.push(bx, by, bw);
           const lx = bx - ox, ly = by - oy, u = hash2(bx, by, seed + 20), g = grime(bx + bw / 2, by);
           // the block's tone: its own shade, darkened in grimy patches
           const tone = Math.max(0, Math.min(1, 0.55 + (u - 0.5) * S.vary - (g - 0.5) * 1.4));
@@ -413,7 +436,7 @@ export class Terrain {
     if (S.pilaster) for (let gx = x0 - 1; gx <= x0 + CHUNK; gx++) {
       if (((gx % S.pilaster) + S.pilaster) % S.pilaster !== 0) continue;
       for (let gy = y0 - 1; gy <= y0 + CHUNK; gy++) {
-        if (!wallAt(gx, gy) || !(L.flags[gy * Wt + gx] & F_BACK)) continue;
+        if (!wallAt(gx, gy) || !(L.flags[gy * Wt + gx] & F_BACK) || hv(gx, gy)) continue;
         const lx = gx * T - ox + 4, ly = gy * T - oy;
         b.fillStyle = C.mortar; b.fillRect(lx - 1, ly, 18, T);
         b.fillStyle = C.ramp[C.ramp.length - 2]; b.fillRect(lx, ly, 16, T);
@@ -421,26 +444,51 @@ export class Terrain {
         b.fillStyle = C.lo; b.fillRect(lx + 13, ly, 3, T); b.fillRect(lx, ly + T - 1, 16, 1);
       }
     }
-    // the wall's thickness: inside each opening, shade under its top edge and beside its sides
     if (!hole) return;
     let hasHole = false;
-    for (let gy = y0; gy < y0 + CHUNK && !hasHole; gy++) for (let gx = x0; gx < x0 + CHUNK && !hasHole; gx++) hasHole = gx < Wt && gy < L.h && hole[gy * Wt + gx] === 1;
+    for (let gy = y0 - 1; gy <= y0 + CHUNK && !hasHole; gy++) for (let gx = x0 - 1; gx <= x0 + CHUNK && !hasHole; gx++) hasHole = hv(gx, gy) === 1;
     if (!hasHole) return;
-    const img = b.getImageData(0, 0, CPX, CPX), d = img.data, sh = hexToRgb(C.inner);
+    // the rim blocks, broken off along the field, a row of pixels at a time
+    for (let k = 0; k < broken.length; k += 3) {
+      const bx = broken[k], by = broken[k + 1], bw = broken[k + 2];
+      for (let y = by; y < by + ch; y++) {
+        let run = -1;
+        for (let x = bx; x <= bx + bw; x++) {
+          const out = x < bx + bw && field(x, y) > HOLE;
+          if (out && run < 0) run = x;
+          if (!out && run >= 0) { b.clearRect(run - ox, y - oy, x - run, 1); run = -1; }
+        }
+      }
+    }
+    // The wall's thickness and the dark behind it. Every pixel of an opening is dimmed toward the
+    // biome's deep shadow, so the painting beyond reads as far and dark rather than a bright patch;
+    // more under the top edge (the wall's soffit) and beside the sides. The broken top of each block
+    // below an opening catches the light; the underside of each block above it is in shadow.
+    const img = b.getImageData(0, 0, CPX, CPX), d = img.data, sh = hexToRgb(C.inner), hi = hexToRgb(C.hi), lo = hexToRgb(C.mortar);
     const op = (x, y) => x >= 0 && y >= 0 && x < CPX && y < CPX && d[(y * CPX + x) * 4 + 3] === 255;
-    const add = [];
+    const inHole = (x, y) => { const gx = Math.floor((x + ox) / T), gy = Math.floor((y + oy) / T); return wallAt(gx, gy) && (hv(gx, gy) || hv(gx - 1, gy) || hv(gx + 1, gy) || hv(gx, gy - 1) || hv(gx, gy + 1)); };
+    const add = [], rim = [];
     for (let y = 0; y < CPX; y++) for (let x = 0; x < CPX; x++) {
-      if (d[(y * CPX + x) * 4 + 3]) continue;
-      const gx = Math.floor((x + ox) / T), gy = Math.floor((y + oy) / T);
-      if (gx < 0 || gy < 0 || gx >= Wt || gy >= L.h || !hole[gy * Wt + gx]) continue;
-      let a = 0;
-      for (let k = 1; k <= 7; k++) if (op(x, y - k)) { a = Math.max(a, 1 - (k - 1) / 7); break; }
-      for (let k = 1; k <= 4; k++) if (op(x - k, y) || op(x + k, y)) { a = Math.max(a, 0.8 - (k - 1) / 5); break; }
-      if (a > 0) add.push(x, y, a);
+      if (d[(y * CPX + x) * 4 + 3]) {
+        // a block's face against an opening
+        if (y > 0 && !d[((y - 1) * CPX + x) * 4 + 3] && inHole(x, y - 1)) rim.push(x, y, 1);
+        else if (y < CPX - 1 && !d[((y + 1) * CPX + x) * 4 + 3] && inHole(x, y + 1)) rim.push(x, y, 0);
+        else if ((x > 0 && !d[(y * CPX + x - 1) * 4 + 3] && inHole(x - 1, y)) || (x < CPX - 1 && !d[(y * CPX + x + 1) * 4 + 3] && inHole(x + 1, y))) rim.push(x, y, 0);
+        continue;
+      }
+      if (!inHole(x, y)) continue;
+      let a = HOLE_DIM;
+      for (let k = 1; k <= 12; k++) if (op(x, y - k)) { a = Math.max(a, 1 - (k - 1) / 12 * (1 - HOLE_DIM)); break; }
+      for (let k = 1; k <= 6; k++) if (op(x - k, y) || op(x + k, y)) { a = Math.max(a, 0.85 - (k - 1) / 6 * (0.85 - HOLE_DIM)); break; }
+      add.push(x, y, a);
     }
     for (let i = 0; i < add.length; i += 3) {
       const o = (add[i + 1] * CPX + add[i]) * 4;
-      d[o] = sh[0]; d[o + 1] = sh[1]; d[o + 2] = sh[2]; d[o + 3] = Math.round(add[i + 2] * 235);
+      d[o] = sh[0]; d[o + 1] = sh[1]; d[o + 2] = sh[2]; d[o + 3] = Math.round(add[i + 2] * 240);
+    }
+    for (let i = 0; i < rim.length; i += 3) {
+      const o = (rim[i + 1] * CPX + rim[i]) * 4, c = rim[i + 2] ? hi : lo;
+      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2];
     }
     b.putImageData(img, 0, 0);
   }
@@ -689,11 +737,22 @@ export class Terrain {
     const opq = (i) => i >= 0 && Dd[i] > 0;
     for (let y = 0; y < W; y++) {
       const wy = y + oy, row = Math.floor(wy / 9), rowM = ((wy % 9) + 9) % 9, off = (row & 1) * 8 + ((hash2(row, 1, seed) * 6) | 0);
-      let lastB = -1e9, shade = 0;
+      let lastB = -1e9, shade = 0, coreB = -1e9, coreRow = -1e9, coreK = 0;
       for (let x = 0, i = y * W; x < W; x++, i++) {
         const dd = Dd[i];
         if (!dd) { q32[i] = 0; continue; }
-        if (dd > 17 && RK[i]) { q32[i] = P.core; continue; }   // deep in the rock: the dark core
+        if (dd > 17 && RK[i]) {
+          // deep in the rock: the dark core, but still stone. Big faint courses (twice the size of the
+          // ones at the face) and slow patches of grime, so a mass of rock reads as built, not as a void.
+          const wx = x + ox, by = Math.floor(wy / 18), bym = ((wy % 18) + 18) % 18, bsx = wx + (by & 1) * 17 + ((hash2(by, 2, seed) * 9) | 0);
+          const bxm = ((bsx % 34) + 34) % 34, bb = Math.floor(bsx / 34);
+          if (bym === 0 || bxm === 0) { q32[i] = P.core; continue; }
+          // the stone's tone, once a stone (its own shade, darkened in grimy patches)
+          if (bb !== coreB || by !== coreRow) { coreB = bb; coreRow = by; coreK = ROCK_CORE_TEX * (0.35 + hash2(bb, by, seed + 4) * 0.65) * (0.55 + smooth(bb * 34 / 90, by * 18 / 70, seed + 7) * 0.9); }
+          const k = coreK * (bym === 1 ? 1.4 : 1);
+          q32[i] = P.toMid[Math.min(31, (k * 31 + 0.5) | 0)];
+          continue;
+        }
         const above = !opq(i - W) ? 1 : !opq(i - 2 * W) ? 2 : !opq(i - 3 * W) ? 3 : 4;
         if (!RK[i]) { q32[i] = above === 1 ? P.plantHi : P.plant; continue; }
         if (above <= 3 && dd <= 3) { q32[i] = above === 1 ? P.lipHi : above === 2 ? P.lip : P.lipLo; continue; }
@@ -703,7 +762,8 @@ export class Terrain {
         if (blk !== lastB) { lastB = blk; shade = 0.62 + (hash2(blk, row, seed + 3) - 0.5) * 0.6; }
         const mortar = rowM === 0 || sxm === 0;
         const band = 1 - (dd - 2) / 16;
-        const k = Math.min(1, band * (mortar ? 0.15 : shade + (rowM === 1 ? 0.18 : 0)) * 1.3);
+        // (never darker than the core's own courses, so the face fades into them without a seam)
+        const k = Math.max(mortar ? 0 : ROCK_CORE_TEX * 0.45, Math.min(1, band * (mortar ? 0.15 : shade + (rowM === 1 ? 0.18 : 0)) * 1.3));
         q32[i] = (dd <= 3 ? P.toEdge : P.toMid)[(k * 31 + 0.5) | 0];
       }
     }

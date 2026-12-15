@@ -166,6 +166,8 @@ export class Renderer {
     for (const c of g.pickups) { if (!vis(c) || L.hiddenAtPx(c.x, c.y - 4)) continue; drawPickup(pc, c, time); grow(c.x - 30, c.y - 40, 60, 60); }
     pc.globalAlpha = 1; pc.globalCompositeOperation = 'source-over';
     if (box[2] > box[0]) this.lighting.applyLayer(ctx, this.propsCv, LIGHT.layer.props, [box[0] - ox, box[1] - oy, box[2] - box[0], box[3] - box[1]]);
+    // the warm lamps' glow, over the wall and props, under the characters and the rock in front
+    this.lighting.bloom(ctx, LS, ox, oy);
 
     // ---- characters: toon-lit, not graded or fogged
     const ac = this.actx;

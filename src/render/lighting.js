@@ -23,8 +23,16 @@ export const LIGHT = {
   // calibration: the ambient (rgb x ambientScale) is brought to this brightness, low enough that the
   // back walls sit in shadow and every lamp throws a pool of light on them; a kit intensity adds this
   // share of itself to the map
-  ambientLuma: 0.38, gain: 0.5,
+  ambientLuma: 0.36, gain: 0.5,
+  // Shadows lean cool and lamps glow warm past the painted brightness, the contrast the games this
+  // one learns from are lit by: the ambient is pulled this far toward a cool blue, and each warm light
+  // adds a soft peaked glow (alpha i x k, at most max, over bloom.r of its radius) and a hot core.
+  cool: { color: '#5d6f9e', k: 0.2 },
+  bloom: { k: 0.2, max: 0.42, r: 0.65, core: 18, coreA: 0.5 },
 };
+// a light warm enough to bloom: orange to yellow, clearly redder than it is blue
+const warmth = new Map();
+export const isWarm = (hex) => { let w = warmth.get(hex); if (w === undefined) { const [r, g, b] = hexToRgb(hex); w = r > 120 && r >= g && r > b * 1.4; warmth.set(hex, w); } return w; };
 
 // ---- pure helpers (also used by the tests)
 export function falloff(d, r, start = LIGHT.decayStart, power = LIGHT.decayPower) {
@@ -129,7 +137,7 @@ export class Lighting {
     this.cache.clear();
     this.ambientScale = v.ambientScale ?? LIGHT.ambientScale;
     this.fogScale = v.fogScale ?? LIGHT.fogScale;
-    this.ambientHex = v.ambient || mixHex(p.haze, '#9a9a9a', 0.6);
+    this.ambientHex = mixHex(v.ambient || mixHex(p.haze, '#9a9a9a', 0.6), LIGHT.cool.color, LIGHT.cool.k);
     this.outdoor = v.outdoorAmbient ?? 1;
     this.fogHex = v.fog || mixHex(p.haze, p.deep, 0.55);
     this.toon = v.toon || mixHex(p.deep, '#000000', 0.25);
@@ -273,6 +281,46 @@ export class Lighting {
     fc.globalCompositeOperation = 'source-over'; fc.fillStyle = this.fogTint; fc.fillRect(0, 0, lw, lh);
     fc.globalCompositeOperation = 'destination-out'; fc.drawImage(this.alpha, 0, 0);
     fc.globalCompositeOperation = 'source-over';
+  }
+
+  // A soft peaked glow of a colour, 128 px across: alpha (1 - u)^2.
+  bloomSprite(color) {
+    const k = 'bloom' + color;
+    let c = this.sprites.get(k);
+    if (!c) {
+      c = canvas(128, 128);
+      const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64), [r, gg, b] = hexToRgb(color);
+      for (let i = 0; i <= 12; i++) { const u = i / 12; g.addColorStop(u, `rgba(${r},${gg},${b},${((1 - u) ** 2).toFixed(3)})`); }
+      x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+      this.sprites.set(k, c);
+    }
+    return c;
+  }
+
+  // Warm lamps glow past the painted brightness: a soft glow and a hot core of their colour added over
+  // the back wall and props (the rock in front is drawn after, so it stays dark, and the characters
+  // after that, so they are not washed out).
+  // The wide glows go on a canvas at the light map's size and are added in one draw; the small cores
+  // go straight on.
+  bloom(ctx, lights, ox, oy) {
+    const B = LIGHT.bloom, s = this.s;
+    if (!this.bl) { this.bl = canvas(this.lw, this.lh); this.blc = this.bl.getContext('2d'); }
+    const bc = this.blc, cores = [];
+    bc.globalCompositeOperation = 'source-over'; bc.globalAlpha = 1; bc.clearRect(0, 0, this.lw, this.lh);
+    bc.globalCompositeOperation = 'lighter';
+    for (const l of lights) {
+      if (!(l.i > 0) || !l.color || !isWarm(l.color)) continue;
+      const R = l.r * B.r, x = l.x - ox, y = l.y - oy;
+      if (x + R < 0 || y + R < 0 || x - R > this.w || y - R > this.h) continue;
+      bc.globalAlpha = Math.min(B.max, l.i * B.k); bc.drawImage(this.bloomSprite(l.color), (x - R) * s, (y - R) * s, R * 2 * s, R * 2 * s);
+      cores.push(x, y, l.color);
+    }
+    if (!cores.length) return;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.bl, 0, 0, this.lw * this.div, this.lh * this.div);
+    ctx.globalAlpha = B.coreA;
+    for (let i = 0; i < cores.length; i += 3) ctx.drawImage(this.bloomSprite(mixHex(cores[i + 2], '#ffffff', 0.35)), cores[i] - B.core, cores[i + 1] - B.core, B.core * 2, B.core * 2);
+    ctx.restore();
   }
 
   // The back walls: what is on the main canvas so far is multiplied by the map and fogged at depth 1.0.
