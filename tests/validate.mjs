@@ -277,7 +277,7 @@ function checkLighting(L, tag) {
   for (const l of D.lights) {
     if (!(l.i > 0)) err(tag, `${l.why} light has no intensity`);
     if (l.why !== 'cliff edge' && l.why !== 'overhang' && rock(l.x, l.y)) err(tag, `${l.why} light inside rock at ${l.x},${l.y}`);
-    if (l.why !== 'water') { flickerTally.all++; if (l.flicker) flickerTally.on++; }
+    if (l.why !== 'water' && l.why !== 'window') { flickerTally.all++; if (l.flicker) flickerTally.on++; }
   }
   const cliffs = D.lights.filter((l) => l.why === 'cliff edge');
   for (const l of cliffs) if (Math.abs((l.y / T) % 1 - 0.5) > 1e-6) err(tag, `cliff highlight not 1.5 cells down at ${l.x},${l.y}`);

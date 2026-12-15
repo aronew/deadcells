@@ -372,6 +372,12 @@ order, and big pieces claim their cells before small ones fill in what is left:
   ceiling (5+ cells take a long one, 3+ a middling one, 2+ a short one); **grass lips** along floors; **plants**
   where a vegetation noise passes the biome's share: foliage on top, moss beneath, ivy down walls and leaves on
   platforms; braces across inner corners with 3x3 cells of air (bigger ones, with a light, at 6x6).
+- **Foreground silhouettes** (`src/render/foreground.js`): now and then a column, a pipe, a chain, roots, a
+  banner or a clump of weeds (by kit; weeds, vines and banners outdoors) stands between the camera and the play.
+  Each is anchored to a real floor or ceiling, in one open span of 5-16 cells in some columns 12-26 cells apart,
+  but sits on a nearer plane: 1.45 times bigger and sliding 1.45 times faster about the middle of the view. They
+  are near-black in the biome's deep colour, blurred 1.4 px as out of focus, with a faint rim of the biome's
+  light, and fade to 30% while the hero is behind one.
 - **Ground smoke**, a drifting strip along every floor run of 4+ cells, and **water** in four drifting surface
   layers with a light on its surface.
 - **Lights** by the kit's presets: torches 160 px, hanging lanterns 200 px (they swing), candles 115 px at ladder
@@ -431,11 +437,18 @@ shadows. Every frame:
   | Shots | 5 cells / 1.2 |
   | Brass drops | 100 px / 6 |
   | Gems | 11 cells |
+  | Window (the biome's shaft colour, steady) | 150 px / 0.9 |
 
   Lights that ride on actors follow them with a lerp that quickens with speed, and fade x0.97 a frame when the
   actor dies. A quarter of the decor lights flicker by the kit's formula (`base + (cos(t x 0.05 + phase) + 1) x
-  0.05 + noise x 0.06 + 0.16`, phase = the light's index, so neighbours are a radian apart). A lightning flash is
-  a flat wash over every lit layer.
+  0.05 + noise x 0.06 + 0.16`, phase = the light's index, so neighbours are a radian apart). Window light is
+  daylight and never flickers (it is left out of that quarter, as water is). A lightning flash is a flat wash
+  over every lit layer.
+- **Daylight through windows** (`src/render/windows.js`): every barred or glazed window on a back wall glows
+  where it is painted as pale glass or as a dark opening (not its frame or bars), brightest at its middle, with
+  a soft halo on the wall around it; three slanted shafts fall from it 170-260 px across the room, each
+  breathing slowly on its own, with dust drifting down them. The shafts lean the same way all through a level,
+  go over the actors and under the rock in front, which cuts them off, and are added in the biome's shaft colour.
 - **Calibration**: the kit's art is drawn dark and brought up by its lights; these backdrops are painted already
   lit, and the walls in front of them are not. So the ambient is brought to a luma of 0.38 and each intensity adds
   half of itself, which leaves the walls in shadow and brings a torch's pool back up to the painting's own colours.

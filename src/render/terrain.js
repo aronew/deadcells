@@ -237,10 +237,9 @@ export class Terrain {
     return c;
   }
   // the coloured piece for a wall-junk kind: this kit's own, else the first kit that paints one
-  wallArt(kind) {
-    const own = this.kit('wall/' + this.kitName + '_' + kind, BACK_DARK);
-    if (own) return own;
-    for (const k of ['hall', 'nave', 'ruins', 'works', 'forge']) { const c = this.kit('wall/' + k + '_' + kind, BACK_DARK); if (c) return c; }
+  wallArt(kind) { const k = this.wallKey(kind); return k ? this.kit(k, BACK_DARK) : null; }
+  wallKey(kind) {
+    for (const k of [this.kitName, 'hall', 'nave', 'ruins', 'works', 'forge']) if (art('wall/' + k + '_' + kind)) return 'wall/' + k + '_' + kind;
     return null;
   }
 

@@ -313,6 +313,8 @@ export function dressLevel(level, biome, seed = level.seed) {
         if (!freeWall(cx, cy, s)) continue;
         claim(cx, cy + s - 1, s, s, K.WallUsed);
         out.wallJunk.push({ kind, x: (cx + s / 2) * T, y: (cy + s / 2) * T, size: s, flip: rng.chance(0.5), seed: rng.int(0, 9999) });
+        // a window lets the day in: a steady cool light on the wall around it (the renderer adds its shafts)
+        if (kind === 'window' || kind === 'bars') out.lights.push({ x: (cx + s / 2) * T, y: (cy + s / 2) * T, r: 150, i: 0.9, a: lightAlpha(0.9), depth: 0.9, color: pal.shaft || pal.haze, flicker: false, why: 'window' });
         budget -= s * s;
       }
     }

@@ -10,6 +10,8 @@ import { drawHero } from './hero.js';
 import { drawProjectile, drawZone, drawTrap, drawPickup } from '../game/entities.js';
 import { Ambience } from '../game/fx.js';
 import { Critters } from './critters.js';
+import { WindowLight } from './windows.js';
+import { Foreground } from './foreground.js';
 import { KIT, flicker } from '../world/decor.js';
 import { Lighting, LIGHT, lightAt, luma } from './lighting.js';
 
@@ -80,6 +82,8 @@ export class Renderer {
     this.water = D ? D.water : [];
     this.smokeTex = makeSmoke(mixHex(pal.haze, '#ffffff', 0.35));
     this.critters = new Critters(D);
+    this.windows = new WindowLight(g.level, pal, this.terrain);
+    this.fg = new Foreground(g.level, pal);
     this.lighting.setLevel(g.level, g.level.biomeDef);
     this.bg.flashToLight = true;
     this.entLights.clear();
@@ -144,6 +148,8 @@ export class Renderer {
     this.bg.draw(ctx, ox, oy, time, L.pxH, L.pxW);
     this.terrain.draw(ctx, 'back', ox, oy, RW, RH);
     this.lighting.applyBack(ctx);
+    // daylight through the windows: their glass and a halo on the wall
+    this.windows.drawGlass(ctx, ox, oy, RW, RH, time);
 
     // ---- props: lit, fogged at depth 0.36
     // (only the part of the screen that holds them is composited)
@@ -195,6 +201,9 @@ export class Renderer {
     ctx.save(); ctx.translate(-ox, -oy);
     for (const s of g.projectiles) { if (!vis(s)) continue; drawProjectile(ctx, s); }
     ctx.restore();
+
+    // ---- shafts of daylight from the windows, over the actors and under the rock
+    this.windows.drawShafts(ctx, ox, oy, RW, RH, time);
 
     // ---- drifting motes: in the air, so the rock in front hides them
     if (this.motes) {
@@ -251,6 +260,8 @@ export class Renderer {
     this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
     this.terrain.prewarm(ox, oy, RW, RH);
     this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
+    // ---- the foreground: silhouettes on a nearer plane, sliding past in front of it all
+    this.fg.draw(ctx, ox, oy, RW, RH, g.hidePlayer ? null : p);
 
     ctx.save(); ctx.translate(-ox, -oy);
     // health bars for anything wounded
