@@ -93,7 +93,7 @@ function rockLut(C) {
 const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
 // how far the coloured kit is pulled onto the level's ramp (the kit's props grade is 0.2; ours are painted
 // grey, so they take most of their colour from it), and how dark the unlit pieces in front are kept
-const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7;
+const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7, SPIKE_DARK = 0.95;
 const PAD = T, CPX = CHUNK * T;        // margin so every chunk sees the rock around it
 const W = CPX + PAD * 2;               // the work canvas, chunk plus margin
 
@@ -189,6 +189,7 @@ export class Terrain {
       }
     };
     for (const it of D.stamps) add('stamps', it, it.x * T, it.y * T, (it.x + it.size) * T, (it.y + it.size) * T);
+    for (const it of D.arches || []) add('arches', it, it.x - it.w * T, it.y - (it.h + 1) * T, it.x + it.w * T, it.y + 4);
     for (const it of D.wallJunk) add('wallJunk', it, it.x - it.size * T, it.y - it.size * T, it.x + it.size * T, it.y + it.size * T);
     for (const it of D.furniture) add('furniture', it, it.x - 2 * T, it.y - 3 * T, it.x + 2 * T, it.y + 4);
     for (const it of D.floorJunk) add('floorJunk', it, it.x - 2 * T, it.y - 2 * T, it.x + 2 * T, it.y + 4);
@@ -468,6 +469,11 @@ export class Terrain {
     b.fillStyle = ink; b.strokeStyle = ink;
     for (const s of B.stamps || []) this.stamp(b, s);
     b.globalAlpha = 1; b.fillStyle = ink; b.strokeStyle = ink;
+    // the big set pieces, standing on the floor
+    for (const a of B.arches || []) {
+      const im = this.kit('arch/' + a.key, BACK_DARK); if (!im) continue;
+      this.drawPiece(b, im, a.x - im.width / 2, a.y + 1 - im.height, im.width, im.height, a.flip);
+    }
     for (const w of B.wallJunk || []) {
       const im = this.wallArt(w.kind);
       if (im) { this.drawPiece(b, im, w.x - im.width / 2, w.y - im.height / 2, im.width, im.height, w.flip && w.kind !== 'window'); continue; }
@@ -618,7 +624,7 @@ export class Terrain {
     const t2 = this.tctx2; t2.clearRect(0, 0, W, W); t2.fillStyle = INK; t2.strokeStyle = INK; this.timber = false;
     // 4. what grows on the edges (on the rock's canvas), and the timber and iron (on the second)
     t.fillStyle = INK; t.strokeStyle = INK;
-    const p = this.pal, growth = p.growth ?? 0.62, runs = new Set(), ledges = [];
+    const p = this.pal, growth = p.growth ?? 0.62, runs = new Set(), ledges = [], spikes = [];
     this.frontDressing(t, cx, cy, ox, oy);
     t.fillStyle = INK; t.strokeStyle = INK;
     for (let y = y0 - 1; y <= y0 + CHUNK; y++) for (let x = x0 - 1; x <= x0 + CHUNK; x++) {
@@ -632,7 +638,7 @@ export class Terrain {
         const key = xs + ',' + y;
         if (!runs.has(key)) { runs.add(key); let n = 1; while (isOneWayTile(L.tile(xs + n, y))) n++; ledges.push([xs, y, n]); this.timber = true; }
       }
-      else if (tile === SPIKE) { this.spikes(t2, x, y, px, py); this.timber = true; }
+      else if (tile === SPIKE) { if (this.spikeArt(x, y)) spikes.push([x, y, px, py]); else this.spikes(t2, x, y, px, py); this.timber = true; }
       else if (tile === EMPTY && this.solid(x, y + 1) && !(L.flags[i] & F_LIQUID) && (!this.dec || this.dec.floorStamp[i])) this.floorGrowth(t, x, y, px, py, growth);
       if (!this.solid(x, y) && this.solid(x, y - 1) && !isOneWayTile(tile)) this.ceilingGrowth(t, x, y, px, py);
       if (!this.dec && !this.solid(x, y) && !isOneWayTile(tile) && hash2(x, y, 140) < 0.22) {
@@ -646,6 +652,8 @@ export class Terrain {
     this.colourTimber(t2);
     // the coloured pieces go on after the silhouettes are coloured: platforms, braces and foliage
     for (const [xs, y, n] of ledges) if (this.ledgeArt(xs, y)) this.ledge(t2, xs, y, n, ox, oy);
+    // painted spike clusters, one a cell, sunk a little into the floor, flipped now and then
+    for (const [x, y, px, py] of spikes) { const im = this.spikeArt(x, y); this.drawPiece(t2, im, px + T / 2 - im.width / 2, py + T + 2 - im.height, im.width, im.height, hash2(x, y, 54) < 0.5); }
     this.frontKit(t, t2, cx, cy, ox, oy);
     // 6. the few things that must read on black: spike points and weak rock
     const glint = mixHex(p.rim, '#ffffff', 0.25), crack = mixHex(p.rim, INK, 0.55);
@@ -653,7 +661,7 @@ export class Terrain {
       const tile = L.tile(x, y);
       if (L.flag(x, y) & F_SECRET) continue;
       const px = x * T - ox, py = y * T - oy;
-      if (tile === SPIKE) {
+      if (tile === SPIKE && !this.spikeArt(x, y)) {
         t.fillStyle = glint;
         for (let k = 0; k < 3; k++) { const sx = px + 4 + k * 8, hh = 12 + ((hash2(x * 3 + k, y, 51) * 5) | 0); t.fillRect(sx, py + T - hh, 1, 4); }
       } else if (tile === BREAKABLE || tile === CRACKED) {
@@ -724,6 +732,7 @@ export class Terrain {
   // the run needs. Which deck it is depends on the biome and the run.
   // The painted deck in colour, else (inked) its silhouette, which colourTimber then colours; with neither,
   // a deck drawn from shapes.
+  spikeArt(x, y) { return this.kit('kit/spike_' + ((hash2(x, y, 53) * 8) | 0), SPIKE_DARK); }
   ledgeArt(xs, y) { return this.kit('kit/ledge_' + this.ledges[(hash2(xs, y, 77) * this.ledges.length) | 0], FRONT_DARK); }
   ledge(t, xs, y, n, ox, oy, inked) {
     const kind = this.ledges[(hash2(xs, y, 77) * this.ledges.length) | 0];

@@ -48,19 +48,23 @@ function npc(ctx, p, look, extra = {}) {
   drawFigure(ctx, { x: p.x, y: p.y, facing: p.facing || 1, look: L, pose: poseIdle(L, p.t), t: p.t, vx: 0, vy: 0, ...extra });
 }
 
-// The trader's pitch, well darker than painted, so it reads as part of the wall behind the play.
-let pitchCv;
-function pitchArt() {
-  if (pitchCv !== undefined) return pitchCv;
-  const im = art('prop/pitch');
-  pitchCv = null;
+// Art drawn darker than painted, made once: the trader's pitch and the door frames, so they read as part of
+// the wall behind the play rather than things standing in it.
+const darkened = new Map();
+function darkArt(key, k) {
+  let c = darkened.get(key);
+  if (c !== undefined) return c;
+  const im = art(key);
+  c = null;
   if (im) {
-    pitchCv = document.createElement('canvas'); pitchCv.width = im.width; pitchCv.height = im.height;
-    const c = pitchCv.getContext('2d');
-    c.drawImage(im, 0, 0); c.globalCompositeOperation = 'source-atop'; c.globalAlpha = 0.42; c.fillStyle = '#000'; c.fillRect(0, 0, im.width, im.height);
+    c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+    const x = c.getContext('2d');
+    x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-atop'; x.globalAlpha = k; x.fillStyle = '#000'; x.fillRect(0, 0, im.width, im.height);
   }
-  return pitchCv;
+  darkened.set(key, c);
+  return c;
 }
+const pitchArt = () => darkArt('prop/pitch', 0.42);
 
 // A short run of black chain links from (x, y0) down to y1.
 function chainLinks(ctx, x, y0, y1) {
@@ -317,7 +321,10 @@ const PROP_TYPES = {
     },
     draw: (p, ctx, g) => {
       const x = Math.round(p.x), y = Math.round(p.y), h = T * 4, flip = p.dir < 0;
-      if (p.hard && p.blocker.open) {            // smashed: only the flying pieces are left, then nothing
+      // the stone frame of the doorway, on the wall behind
+      const frame = darkArt('prop/door_frame', 0.35);
+      if (frame) ctx.drawImage(frame, x - (frame.width >> 1), y + 1 - frame.height);
+      if (p.hard && p.blocker.open) {            // smashed: only the frame and the flying pieces are left
         const im = art('prop/door_face');
         if (!im || !p.shards) return;
         for (const s of p.shards) {

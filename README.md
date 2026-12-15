@@ -367,7 +367,11 @@ order, and big pieces claim their cells before small ones fill in what is left:
   **floor junk**: the zone filled with shuffled pieces, a share dropped by the biome's density; then **wall junk**
   (barred windows, niches, tapestries, shields, shelves, chains, vents, gears, pipes, grates and more, each kit
   its own set) on an area budget, at points spread by Lloyd relaxation. They are painted pieces now, not scribbles,
-  so the budget is about half what it was and leans to the bigger, 2- and 3-cell pieces.
+  so the budget is about half what it was and leans to the bigger, 2- and 3-cell pieces. Before all that, 40% of
+  indoor zones with a back wall try (4 times) to fit one **set piece**: a big archway, alcove or bay standing on
+  the zone's floor, 3-5 cells wide and 4-7 tall (`ARCHES` in `src/world/decor.js`), chosen by kit: arches and
+  shelved alcoves in the crypt, gothic bays and arcades in the nave, culverts and sluice gates in the drain works,
+  furnace mouths and arches in the foundry, broken arches and arcades on the ramparts. Its whole footprint must be free back wall.
 - **Masonry stamps** on free back wall where a noise field falls under a threshold; **ceiling pieces** on runs of
   ceiling (5+ cells take a long one, 3+ a middling one, 2+ a short one); **grass lips** along floors; **plants**
   where a vegetation noise passes the biome's share: foliage on top, moss beneath, ivy down walls and leaves on
@@ -498,14 +502,18 @@ generated for the game with Higgsfield and processed for it by `tools/process_ar
 - **Play kit**: `assets/art/kit/` and `assets/art/wall/`, from the prompts in `tools/props/playkit.mjs`
   (`node tools/props/playkit.mjs` prints them): platform decks (timber walkway, stone slab, iron grate), a
   ladder, small and big corner braces, eight things that hang from ceilings, twelve that stand on floors, and five
-  sets of eight things fixed to back walls (crypt, drain works, foundry, nave and rampart). Twelve images in all.
+  sets of eight things fixed to back walls (crypt, drain works, foundry, nave and rampart), two sheets of big
+  wall set pieces (`assets/art/arch/`), the door in its turns with its stone frame and the portcullis, and eight
+  clusters of floor spikes. Sixteen images in all.
   They are painted once in neutral greys and tinted by each level along a ramp of its own wall colours, half
   greyed so wood, iron and stone still read as themselves. The terrain bake draws a run of one-way tiles as one
   deck (two end caps and as much middle as the run needs), a ladder whole from its top, a brace into each big inner
   corner, and the rest where the decor pass put them. What is behind the play goes into the back bake and is lit
   and fogged with the wall; what is in front is not lit, so it is painted down to about half brightness instead.
+  Spikes are drawn as one of the eight clusters per spike tile (picked and mirrored by a hash of the cell), seated
+  2 px into the floor and kept near full brightness so they read as a hazard.
   The older black silhouettes in `assets/art/ink/` (`tools/props/kit.mjs`) are the fallback.
-- **Props**: the wooden door (seen on edge while shut, it turns toward you as it swings open, or bursts into
+- **Props**: the oak door set in a stone frame drawn darker behind it (seen on edge while shut, it turns toward you as it swings open, or bursts into
   shards of itself when struck hard), the ring gate (a turning tunnel of light once woken), hanging lanterns and
   wall sconces; boss doors drop a portcullis. The **shop** is a trader's pitch set against the back wall (an awning
   on poles over a counter of goods, drawn darker than the props so it reads as part of the wall), with the hooded

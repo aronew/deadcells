@@ -92,6 +92,11 @@ SHEETS = {
     'wall_nave': (4, 2, ['window', 'niche', 'shield', 'shelf', 'sconce', 'tapestry', 'plaque', 'crack']),
     'wall_ruins': (4, 2, ['window', 'shield', 'sconce', 'tapestry', 'crack', 'bars', 'ring', 'plaque']),
     # the shop: the trader's pitch against the back wall, and the trader who stands in front of it
+    # big set pieces standing on floors against the back wall, the doors, and spike clusters
+    'wall_arch_a': (4, 1, ['arch', 'alcove', 'gothic', 'arcade']),
+    'wall_arch_b': (4, 1, ['culvert', 'sluice', 'furnace', 'ruin']),
+    'doors_kit': (5, 1, ['door_edge', 'door_turn', 'door_face', 'portcullis', 'door_frame']),
+    'spikes_kit': (4, 2, [f'spike_{i}' for i in range(8)]),
     'shop_pitch': (1, 1, ['pitch']),
     'merchant': (1, 1, ['merchant']),
 }
@@ -100,7 +105,7 @@ TOP_BAND = {'ink_ceiling', 'kit_hang'}
 # silhouette pieces whose fine splinters and nail heads turn to speckle when shrunk: their outline is
 # softened a little before it is cut
 SMOOTH = {'ledge_beam', 'ledge_stone', 'ledge_grate', 'ladder'}
-CUTS = {'sheet_doors': [0.1, 0.24, 0.525, 0.755]}
+CUTS = {'sheet_doors': [0.1, 0.24, 0.525, 0.755], 'doors_kit': [0.1, 0.26, 0.48, 0.72]}
 # Where each sliced object goes and how big it is there: ('icon', 96) is a HUD/menu icon of at most
 # 96 px; ('prop', w) is a world sprite w game pixels wide; ('tall', h) one h pixels tall; ('pick', h) a world
 # pickup h pixels tall.
@@ -135,7 +140,17 @@ WALL_CELLS = {'ring': 1, 'sconce': 1, 'plaque': 1, 'crack': 1, 'vent': 1, 'gauge
               'chains': 2, 'pipes': 2, 'shield': 2, 'bars': 2, 'window': 3, 'niche': 3, 'tapestry': 3, 'grate': 3}
 
 
+# the big set pieces' height in cells (decor.js ARCHES gives each its footprint)
+ARCH_CELLS = {'arch': 6, 'alcove': 6, 'gothic': 7, 'arcade': 6, 'culvert': 4, 'sluice': 5, 'furnace': 5, 'ruin': 5}
+
+
 def kit_place(sheet, name):
+    if sheet.startswith('wall_arch'):
+        return ('h', ARCH_CELLS[name] * 24, 'arch/' + name)
+    if sheet == 'doors_kit':
+        return ('h', 124 if name == 'door_frame' else 96, 'prop/' + name)
+    if sheet == 'spikes_kit':
+        return ('w', 26, 'kit/' + name)
     if sheet == 'kit_ledges':
         return ('w', 242, 'kit/' + name)
     if sheet == 'kit_ladder':
@@ -212,7 +227,7 @@ def sprites(src):
         if not os.path.exists(f):
             continue
         for name, crop in slice_sheet(f, cols, rows, names, CUTS.get(sheet), sheet in TOP_BAND).items():
-            if sheet.startswith(('kit_', 'wall_')) or sheet in ('shop_pitch', 'merchant'):
+            if sheet.startswith(('kit_', 'wall_')) or sheet in ('shop_pitch', 'merchant', 'doors_kit', 'spikes_kit'):
                 mode, px, key = kit_place(sheet, name)
                 sc = px / (crop.width if mode == 'w' else crop.height if mode == 'h' else max(crop.size))
                 w, h = max(1, round(crop.width * sc)), max(1, round(crop.height * sc))

@@ -23,6 +23,9 @@ export const KIT = {
   defaults: { floorJunk: 0.6, wallJunk: 0.22, vegetation: 0.2, floorStamps: 1, wallStamp: 0.34, junkMode: 'same' },
   zone: { height: 5, minWidth: 3 },
   junkRelax: 6, junkInsetPx: 6, wallJunkWeights: [4, 3, 2],
+  // a zone with back wall may get one big set piece standing on its floor (an archway, an alcove...), if it
+  // is wide enough to keep a cell of wall either side and the wall is free up to the piece's height
+  setPiece: { chance: 0.4, tries: 4 },
   wallStamps: { sizes: [6, 4, 3, 2, 1], scale: 0.3, octaves: 3 },
   ceilingStamps: { scale: 0.15, octaves: 4, threshold: 0.5, big: 5, medium: 3, small: 2, mirror: 0.5 },
   floorStampNoise: { freqs: [1, 2, 4, 8, 16, 32], weights: [0.2, 0.5, 1, 0.7, 0.5, 0.4] },
@@ -57,6 +60,9 @@ const KITS = {
 };
 // floor junk footprints in cells (pieces drawn from the ink kit are wider than the procedural ones)
 const JUNK_W = { rubble: 2, bones: 2, pebbles: 1, skull: 1, pot: 1, plank: 2, ingot: 1, candles: 1 };
+// the big set pieces by kit, and their footprint in cells (wide, tall)
+const ARCH_KIT = { hall: ['arch', 'alcove'], nave: ['gothic', 'arcade', 'alcove'], works: ['culvert', 'sluice'], forge: ['furnace', 'arch'], ruins: ['ruin', 'arcade'] };
+export const ARCHES = { arch: [4, 6], alcove: [4, 6], gothic: [3, 7], arcade: [3, 6], culvert: [4, 4], sluice: [3, 5], furnace: [5, 5], ruin: [5, 5] };
 const WALL_SIZE = { ring: 1, sconce: 1, plaque: 1, crack: 1, vent: 1, gauge: 1, gear: 2, shelf: 2, chains: 2, pipes: 2, shield: 2, bars: 2, window: 3, niche: 3, tapestry: 3, grate: 3 };
 
 // ---- noise: smooth value noise summed over octaves, normalised to 0..1 (the kit's stand-in for Perlin)
@@ -103,7 +109,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   const standOn = (x, y) => solid(x, y) || isOneWayTile(tile(x, y));
   const room = (x, y) => (inside(x, y) ? level.rooms[level.roomAt[id(x, y)]] : null);
   const out = {
-    flags: F, furniture: [], floorJunk: [], wallJunk: [], stamps: [], ceil: [], veg: [], ivy: [], leaves: [], beams: [],
+    flags: F, furniture: [], floorJunk: [], wallJunk: [], arches: [], stamps: [], ceil: [], veg: [], ivy: [], leaves: [], beams: [],
     smoke: [], water: [], lights: [], floorStamp: new Uint8Array(W * H), hole: new Uint8Array(W * H), critters: { rats: [], crows: [], nests: [] }, zones: [], stats: {},
   };
 
@@ -270,8 +276,20 @@ export function dressLevel(level, biome, seed = level.seed) {
     if (!z.back) return m === 'inside' ? null : m === 'insideOutside' ? kit.outdoor : kit.floor;
     return kit.floor;
   };
+  const arches = ARCH_KIT[pal.kit] || ARCH_KIT.hall;
   for (const z of out.zones) {
     const deck = deckFloor(z);
+    // a big set piece on the zone's floor, against the wall, before anything else claims it
+    if (z.back && !level.outdoor && rng.chance(KIT.setPiece.chance)) {
+      const key = rng.pick(arches), [w, h] = ARCHES[key];
+      for (let t = 0; t < KIT.setPiece.tries && z.w >= w + 2; t++) {
+        const cx = z.x + 1 + rng.int(0, z.w - w - 2), cy = z.floor - h + 1;
+        if (!freeArch(cx, cy, w, h)) continue;
+        claim(cx, z.floor, w, h, K.WallUsed);
+        out.arches.push({ key, x: (cx + w / 2) * T, y: (z.floor + 1) * T, w, h, flip: key !== 'ruin' && rng.chance(0.5) });
+        break;
+      }
+    }
     // furniture: by zone size, repeated evenly with n = floor(W / space)
     if (kit.furniture.length && z.w >= 4 && rng.chance(0.45)) {
       const fits = kit.furniture.filter((k) => FURNITURE[k].w + 2 <= z.w && FURNITURE[k].h <= z.h - 2 && (z.back || k !== 'statue'));
@@ -323,6 +341,13 @@ export function dressLevel(level, biome, seed = level.seed) {
     for (let dx = 0; dx < w; dx++) {
       if (!(f(x0 + dx, floor) & K.OnGround)) return false;
       for (let dy = 0; dy < h; dy++) if (f(x0 + dx, floor - dy) & (K.Collision | K.NoDeco | K.Door | K.Ladder | K.Water | K.GroundUsed | K.Decorated | extra)) return false;
+    }
+    return true;
+  }
+  function freeArch(x0, y0, w, h) {
+    for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+      const v = f(x0 + dx, y0 + dy);
+      if (!(v & K.BgWall) || (v & (K.Water | K.WallUsed | K.Door | K.Ladder | K.LadderTop | K.Collision | K.NoDeco | K.OneWay | K.BgWallHole))) return false;
     }
     return true;
   }
@@ -486,7 +511,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   }
 
   out.stats = {
-    zones: out.zones.length, furniture: out.furniture.length, floorJunk: out.floorJunk.length, wallJunk: out.wallJunk.length,
+    zones: out.zones.length, furniture: out.furniture.length, floorJunk: out.floorJunk.length, wallJunk: out.wallJunk.length, arches: out.arches.length,
     stamps: out.stamps.length, ceil: out.ceil.length, veg: out.veg.length, ivy: out.ivy.length, leaves: out.leaves.length, beams: out.beams.length,
     smoke: out.smoke.length, lights: out.lights.length, candles: candles.length, torches: kept.length,
     rats: out.critters.rats.length, crows: out.critters.crows.length, nests: out.critters.nests.length,

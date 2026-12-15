@@ -63,6 +63,31 @@ a tall pointed lancet window of leaded glass, the glass flat grey panes; an arch
   { id: 'wall_ruins', size: '2048x1024', text: `${NEUTRAL}
 Eight separate pieces that are fixed flat to the outer wall of an old castle rampart (only the pieces, no wall around them). ${GRID(4, 2)}
 a narrow arrow-slit window in a stone frame; a round wooden shield with an iron boss; an iron wall bracket for a torch, without a torch; a long torn pennant hanging from a short pole; a crack in the wall with a tuft of ivy; a small barred window; a heavy iron ring on a plate; a carved stone crest, worn smooth.` },
+  // big set pieces that stand on a floor against the back wall, a room's centrepiece; the recess inside each
+  // is painted dark, and nothing of the wall around it is painted
+  { id: 'wall_arch_a', size: '2048x1024', text: `${NEUTRAL}
+Four separate large architectural pieces that stand on a floor against a dungeon's back wall, in a single row of four from left to right, each about twice as tall as it is wide and standing on an invisible floor line at the bottom of the image, with wide transparent gaps between them. Only the piece itself is painted: no wall, bricks or floor around or behind it. The recess inside each is painted as deep shadow.
+1. a great round-topped stone archway of big dressed blocks with a keystone, opening onto a deep dark passage, two worn steps at its foot;
+2. a tall arched burial alcove: stone shelves stacked inside it holding skulls and bones, and a stone coffin lying at its foot;
+3. a tall pointed gothic arch with carved mouldings, a hooded stone saint on a plinth standing in its dark recess;
+4. an arcade bay: two slender stone columns with carved capitals carrying a pointed arch over a dark empty recess.` },
+  { id: 'wall_arch_b', size: '2048x1024', text: `${NEUTRAL}
+Four separate large architectural pieces that stand on a floor against a dungeon's back wall, in a single row of four from left to right, each about as tall as it is wide or a little taller, standing on an invisible floor line at the bottom of the image, with wide transparent gaps between them. Only the piece itself is painted: no wall, bricks or floor around or behind it. The recess inside each is painted as deep shadow.
+1. a huge round brick culvert mouth with a heavy rusted iron grate across it and slime dripping from its lip;
+2. a riveted iron sluice gate set in a heavy stone frame, with a big iron wheel and a toothed rack above it;
+3. a great brick furnace arch with a dark cold mouth, iron doors hanging open, and a chain hoist above it;
+4. a crumbling stone archway, half of its arch fallen away, broken blocks at its foot and ivy trailing from it.` },
+  // the doors: a heavy door seen on edge, turning and face on (the game turns it as it swings open), the
+  // boss door's portcullis, and the stone frame drawn on the wall around every door
+  { id: 'doors_kit', size: '2048x1024', text: `${PROP}
+Five separate pieces in a single row of five from left to right, each filling most of the height of the image and standing on an invisible floor line at the bottom, with wide transparent gaps between them. Weathered dark grey-brown oak planks, blackened iron straps, studs and hinges, muted and dark, nothing orange.
+1. a heavy iron-bound wooden door seen exactly edge on: a narrow upright strip, as thick as the door, with the ends of its iron straps;
+2. the same door turned two thirds of the way toward us, seen at a steep angle, narrow and foreshortened;
+3. the same door seen straight on: tall planks, three iron straps with big hinges on its left side, an iron ring handle;
+4. a heavy iron portcullis: a grid of thick iron bars with pointed tips at the bottom;
+5. a stone doorway frame: two upright jambs of dressed stone and a flat lintel with a keystone across their top, the whole middle open and empty (fully transparent).` },
+  { id: 'spikes_kit', size: '2048x1024', text: `${NEUTRAL}
+${GRID(4, 2)} Eight separate clusters of floor spikes, each standing on an invisible floor line at the bottom of its cell and about twice as wide as it is tall: three or four sharp iron spikes of slightly different heights rising from a low riveted iron base strip, some bent, nicked and stained dark at the tips.` },
   // the shop: a pitch set against the back wall, and the trader standing in front of it
   { id: 'shop_pitch', size: '2048x1024', text: `${PROP}
 A travelling trader's pitch set up against a dungeon wall, seen face on: a large patched canvas awning stretched out from the wall on two tall crooked wooden poles and ropes, sagging in the middle, its front edge cut into a ragged fringe, in faded dusky violet and teal cloth; under it a long low wooden counter with goods laid out on it (bottles, pouches, rolled scrolls, a small strongbox), a few bundles of herbs and two unlit glass lanterns hanging from the awning's frame, and a wooden weapon rack with two swords at one end. Nobody is there: no people or creatures. About two and a half times as wide as it is tall.` },
