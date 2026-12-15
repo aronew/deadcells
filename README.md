@@ -10,17 +10,18 @@ routes. The name, hero, world, enemies, bosses, items and art are its own.
 room has a **back wall** of masonry behind the play (big rough blocks in the halls, small bricks in the drains and
 works, tall ashlar with pilasters in the nave), each block shaded, chipped, cracked or mossed on its own and darkened
 in grimy patches. The ambient light is low, so the wall sits in shadow and each lamp throws a pool of light on it.
-Some combat rooms have ragged **holes** broken through the wall where the distant backdrop shows (`src/world/decor.js`,
-step 3b). The **rock** in front is not black: a dark core in the biome's deep colour, stone courses that show near
-its faces, a pale worn edge and a lit lip on every top you can stand on, its outline baked from the tile grid with
+Combat rooms have ragged **holes** broken through the wall where the painted backdrop shows (`src/world/decor.js`,
+step 3b; in the two prison-like levels only every second combat room, `holeEvery` in `src/world/biomes.js`).
+The **rock** in front is not black: a dark core in the biome's deep colour, stone courses that show near its faces, a pale worn edge and a lit lip on every top you can stand on, its outline baked from the tile grid with
 edges pushed by noise (floors stay true to the collision). Grass, roots and moss are a dark shade of the biome's rim
-light; platforms and braces are dark timber with a lit top. Behind it all, three painted colour layers per biome,
-most of them interiors (ossuary vaults, a cistern, a foundry, a casting pit, a reliquary nave, a cloister) and two
-open to the sky (the ramparts and the crown). Each layer is softened, greyed and sunk into the biome's haze by its
-distance (`atmosphere` in `src/render/background.js`), so the far plane is pale and soft, the near one dark and quiet,
-and the detail and contrast belong to the play space. The six newer levels borrow those paintings, regraded through
-their own colours, until they get their own (`art` in `src/world/biomes.js`), with mist between them and lamps that
-glow and flicker. The hero, enemies and sound
+light; platforms and braces are dark timber with a lit top. Behind it all, three painted colour layers for each of
+the fourteen levels, most of them interiors (a drowned crypt, cisterns, brass works, a casting hall, a reliquary nave,
+a wax works, a weir, a library, a debtors' prison, a bell tower, a flooded chapel) and three open to the sky (the
+ramparts at sunset, the gallows at dusk and the roofs at night). They are painted soft on purpose: big simple shapes
+stepping back into coloured haze, one narrow palette per place with only the lights saturated, never black. The game
+takes the last edge off each and sinks it a little into the biome's haze by its distance (`atmosphere` in
+`src/render/background.js`), so the far plane is pale, the near one dark and quiet, and the detail and contrast belong
+to the play space, with mist between the layers and lamps that glow and flicker. The hero, enemies and sound
 are still drawn and synthesised in code; the hero has a prompt book for his drawn sprites (see **The hero** below).
 
 No dependencies, no build step needed to play: plain ES modules and a 2D canvas.
@@ -434,8 +435,8 @@ shadows. Every frame:
   0.05 + noise x 0.06 + 0.16`, phase = the light's index, so neighbours are a radian apart). A lightning flash is
   a flat wash over every lit layer.
 - **Calibration**: the kit's art is drawn dark and brought up by its lights; these backdrops are painted already
-  lit. So the ambient is set to half brightness and each intensity adds a third of itself, which brings a torch's
-  pool back up to the painting's own colours. The map stops at 1. Each biome can set its own `ambient`,
+  lit, and the walls in front of them are not. So the ambient is brought to a luma of 0.38 and each intensity adds
+  half of itself, which leaves the walls in shadow and brings a torch's pool back up to the painting's own colours. The map stops at 1. Each biome can set its own `ambient`,
   `ambientScale`, `ambientLuma`, `fogScale`, `fog` and `toon` in `VISUALS`.
 
 `npm test` checks the presets against the kit, the falloff and depth offset, that light stops at a wall and
@@ -473,7 +474,9 @@ generated for the game with Higgsfield and processed for it by `tools/process_ar
 
 - **Backdrops**: three painted layers per biome in `assets/art/bg/` (`far` an opaque scene, `mid` and `near`
   cut out on transparency), from the prompts in `tools/backdrop/painted.mjs` (`node tools/backdrop/painted.mjs far`
-  prints them; the `mid` and `near` layers were made with the `far` layer as their reference). The importer darkens
+  prints them). The `mid` and `near` layers are cut-outs of separate objects; made with the `far` layer as a reference
+  they keep its light, but about half came back as whole repainted scenes and were redone without it. The importer
+  prints each layer's cover, which is how to catch that (a cut-out covers 15-40%). The importer darkens
   the bodies of the nearer layers but keeps their lit rims. The game lays mist between them, finds each warm lamp
   and gives it a flickering halo, and repeats each layer as a mirrored pair at 8%, 20% and 38% of the camera's speed.
 - **Silhouette kit**: `assets/art/ink/`, from the prompts in `tools/props/kit.mjs`: platform ledges (beam, stone

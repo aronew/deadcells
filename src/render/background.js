@@ -71,19 +71,19 @@ function paintedLayer(img, k) {
   for (const e of cells.values()) if (e.n >= 2 && e.n <= 40) lamps.push({ x: e.x / e.n, y: e.y / e.n, r: Math.min(22, 8 + Math.sqrt(e.n) * 2.4) * (k === 'mid' ? 1 : 1.3), ph: hash2(e.x, e.y, 5) * TAU });
   return { c, lamps };
 }
-// Air between the play and each painted layer. The paintings come sharper and more saturated than the
-// play space, which pulled them in front of it; here each is softened, greyed and sunk into the biome's
-// haze by its distance, so the far layer is a pale soft plane, the middle one a muted shape and the near
-// one a dark, quiet silhouette. Detail and contrast then belong to the play space, as they should.
+// Air between the play and each painted layer. The paintings are made soft and hazy already
+// (tools/backdrop/painted.mjs); this only finishes the job, taking the last edge off each and sinking it
+// a little into the biome's haze by its distance, so the far layer is a pale soft plane, the middle one a
+// muted shape and the near one a dark, quiet silhouette. Detail and contrast belong to the play space.
 const ATMOS = {
-  far: { blur: 2.2, sat: 0.55, con: 0.7, haze: 0.42, dark: 0 },
-  mid: { blur: 1.4, sat: 0.6, con: 0.75, haze: 0.3, dark: 0.15 },
-  near: { blur: 0.8, sat: 0.65, con: 0.8, haze: 0.12, dark: 0.45 },
+  far: { blur: 0.8, sat: 0.85, con: 0.9, haze: 0.16, dark: 0 },
+  mid: { blur: 0.6, sat: 0.85, con: 0.9, haze: 0.12, dark: 0.08 },
+  near: { blur: 0.4, sat: 0.85, con: 0.9, haze: 0.05, dark: 0.25 },
 };
 const HAS_FILTER = typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype;
 function atmosphere(c, p, k, outdoor) {
   // indoors the far layer is only seen through holes in the back wall: keep it deeper and less washed out
-  const A = outdoor || k !== 'far' ? ATMOS[k] : { ...ATMOS.far, haze: 0.18, dark: 0.25, blur: 1.6 }, w = c.width, h = c.height, src = makeCanvas(w, h), sx = src.getContext('2d');
+  const A = outdoor || k !== 'far' ? ATMOS[k] : { ...ATMOS.far, haze: 0.08, dark: 0.2 }, w = c.width, h = c.height, src = makeCanvas(w, h), sx = src.getContext('2d');
   sx.drawImage(c, 0, 0);
   const x = c.getContext('2d');
   x.clearRect(0, 0, w, h);

@@ -23,7 +23,8 @@ LAYER_H = {'far': 400, 'mid': 440, 'near': 480}
 # Each layer is darkened toward the viewer so depth reads far (bright, hazy) > mid > near > the black
 # play area: (how bright the body stays, how bright the lit rims stay).
 LAYER_GRADE = {'far': (1.0, 1.0), 'mid': (0.8, 0.95), 'near': (0.4, 0.85)}
-BIOMES = ['undercroft', 'rookery', 'sump', 'foundry', 'reliquary', 'crown', 'lull', 'founder']
+BIOMES = ['undercroft', 'rookery', 'sump', 'foundry', 'reliquary', 'crown', 'lull', 'founder',
+          'chandlery', 'gallows', 'weir', 'scriptorium', 'gaol', 'bellframe']
 
 
 def save(im, name, lossless=False, q=88):

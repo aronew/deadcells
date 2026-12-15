@@ -187,25 +187,26 @@ export function dressLevel(level, biome, seed = level.seed) {
     }
   }
 
-  // ---- 3b. back-wall holes [m]: combat rooms only, and in the walled-in biomes every second one. Voronoi
-  // points over the room's interior, relaxed 3 times, each carving a ragged opening where the backdrop
-  // shows through. The kit carves 5 cells around w*h*0.02 points; at this game's room sizes that reads as
-  // a sieve, so here a room gets one opening per ~250 cells, each a noisy disc 2-3.5 cells across.
+  // ---- 3b. back-wall holes [m]: combat rooms only, and in the prison-like biomes (visuals.holeEvery 2)
+  // every second one. Voronoi points over the room's interior, relaxed 3 times, each carving a ragged
+  // opening where the painted backdrop shows through. The kit carves 5 cells around w*h*0.02 points; at
+  // this game's room sizes that reads as a sieve, so here a room gets one opening per ~220 cells, each a
+  // noisy disc 2.4-4.6 cells across.
   // Never on doors, ladders, set pieces or within a cell of the rock, so the wall always frames the hole.
   {
     const hr = new ParkMiller(((seed * 104729) ^ 0x401e) >>> 0 || 1);
     let nth = 0;
     for (const r of level.rooms) {
       if (r.role !== 'combat') continue;
-      if (!biome.outdoor && (nth++ & 1)) continue;
-      const n = Math.max(1, Math.round(r.w * r.h / 250));
+      if ((nth++ % (V.holeEvery || 1)) !== 0) continue;
+      const n = Math.max(1, Math.round(r.w * r.h / 220));
       const x0 = (r.x + 2) * T, x1 = (r.x + r.w - 2) * T, y0 = (r.y + 2) * T, y1 = (r.y + r.h - 2) * T;
       if (x1 <= x0 || y1 <= y0) continue;
       const pts = []; for (let i = 0; i < n; i++) pts.push([x0 + hr.next() * (x1 - x0), y0 + hr.next() * (y1 - y0)]);
       lloyd(pts, x0, y0, x1, y1, 3);
       for (const [px, py] of pts) {
-        const cx = Math.floor(px / T), cy = Math.floor(py / T), rad = 1.6 + hr.next() * 1.9, sq = 0.6 + hr.next() * 0.5, cut = [];
-        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const cx = Math.floor(px / T), cy = Math.floor(py / T), rad = 2.4 + hr.next() * 2.2, sq = 0.6 + hr.next() * 0.5, cut = [];
+        for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
           const x = cx + dx, y = cy + dy, v = f(x, y);
           if (Math.hypot(dx, dy / sq) > rad + (N.n2(x * 3, y * 3, 0.9, 1) - 0.5) * 1.6) continue;
           if (!(v & K.BgWall) || (v & (K.NoDeco | K.Door | K.Ladder | K.LadderTop | K.Water | K.Secret))) continue;
