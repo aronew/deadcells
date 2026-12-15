@@ -14,14 +14,9 @@ import { T, EMPTY, SPIKE, BREAKABLE, CRACKED, isSolidTile, isDrawnSolid, isLadde
   F_SECRET, F_LIQUID, F_VINE, F_BACK } from '../world/tiles.js';
 import { CHUNK } from '../world/level.js';
 import { hexToRgb, hash2, mixHex } from '../core/util.js';
-import { art } from './art.js';
+import { art, makeCanvas } from './art.js';
 import { makeRamp, gradeCanvas } from './background.js';
 
-export function makeCanvas(w, h) {
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  return c;
-}
 
 const TAU = Math.PI * 2;
 const INK = '#000000';                 // the silhouette: true black

@@ -4,8 +4,7 @@
 // fog and a soft flicker on the small lamps painted into them. Where a biome has no painted layers, the
 // same three are drawn in code from kits.
 import { mixHex, rgba, hash2, TAU } from '../core/util.js';
-import { makeCanvas } from './terrain.js';
-import { art } from './art.js';
+import { art, makeCanvas } from './art.js';
 
 // A biome with no painted layers of its own borrows another's (its visuals' `art`), regraded harder
 // through its own ramp (`grade`) so it reads as a different place; paint bg/<id>_far|mid|near to replace.

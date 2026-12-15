@@ -8,11 +8,16 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const entry = resolve(root, 'src/main.js');
 const mods = new Map();         // absolute path -> { id, code, deps }
 const order = [];
+const loading = [];             // the chain of modules being loaded, to catch import cycles
 
+// A cycle works in the browser when the value is only used later, but here each module's imports are
+// read the moment it runs, so one half of the cycle would read the other before it exists: refuse it.
 async function load(file) {
+  if (loading.includes(file)) throw new Error('import cycle: ' + [...loading.slice(loading.indexOf(file)), file].map((f) => relative(root, f)).join(' -> '));
   if (mods.has(file)) return;
   const m = { id: 'm' + mods.size, deps: [] };
   mods.set(file, m);
+  loading.push(file);
   let src = await readFile(file, 'utf8');
   if (file === resolve(root, 'src/gen/art.js')) src = await inlineArt(src);
   const imports = [];
@@ -29,6 +34,7 @@ async function load(file) {
   const head = imports.map((im) => `const { ${im.names} } = ${mods.get(im.dep).id};`).join('\n');
   m.code = `// ---- ${relative(root, file)}\nconst ${m.id} = (() => {\n${head}\n${src.trim()}\nreturn { ${names.join(', ')} };\n})();\n`;
   order.push(m);
+  loading.pop();
 }
 
 // The generated art goes into the page as data URIs, so the file still needs no network.

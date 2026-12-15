@@ -8,8 +8,7 @@
 // spans there), and they fade to a ghost while the hero is behind one.
 import { T, isDrawnSolid } from '../world/tiles.js';
 import { hash2, mixHex } from '../core/util.js';
-import { makeCanvas } from './terrain.js';
-import { art } from './art.js';
+import { makeCanvas, art } from './art.js';
 
 const K = 1.45;                 // how much nearer: bigger, and sliding faster, by this much
 const BLUR = 1.4;               // px, out of focus

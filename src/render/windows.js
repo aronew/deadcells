@@ -6,8 +6,7 @@
 // front, which cuts them off where they meet it. Everything is added ('lighter'), in the level's shaft colour.
 import { T } from '../world/tiles.js';
 import { hash2, rgba, hexToRgb } from '../core/util.js';
-import { art } from './art.js';
-import { makeCanvas } from './terrain.js';
+import { art, makeCanvas } from './art.js';
 
 const SHAFT = {
   angle: 0.42,          // from straight down, radians; the sun is on one side of a whole level

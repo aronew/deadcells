@@ -3,9 +3,8 @@
 // to the stand-in figure in rig.js, so sheets can arrive one at a time. The game still draws what the sheets leave
 // out: the scarf's tails, the weapon at the grip marker, the hit flash.
 import { HERO } from '../gen/hero.js';
-import { art } from './art.js';
+import { art, makeCanvas } from './art.js';
 import { drawWeapon, drawShield, drawScarfTails } from './rig.js';
-import { makeCanvas } from './terrain.js';
 import { MOVE } from '../game/tuning.js';
 import { clamp } from '../core/util.js';
 

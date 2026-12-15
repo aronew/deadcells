@@ -8,8 +8,7 @@ import { itemLines, itemTitle, GAME_TITLE } from '../game/game.js';
 import { promptFor } from '../core/input.js';
 import { DIFFICULTY } from '../world/world.js';
 import { VIEW_W, VIEW_H } from '../render/renderer.js';
-import { makeCanvas } from '../render/terrain.js';
-import { art, itemArtKey } from '../render/art.js';
+import { makeCanvas, art, itemArtKey } from '../render/art.js';
 
 const UI_FONT = '"Trebuchet MS", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
 const TITLE_FONT = 'Georgia, "Palatino Linotype", "Times New Roman", serif';

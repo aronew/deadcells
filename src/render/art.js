@@ -13,6 +13,13 @@ export async function loadArt() {
   }));
 }
 
+// A blank canvas (here, with no imports of its own, so every module can share it without a cycle).
+export function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
 export function art(k) { return images.get(k) || null; }
 
 // Draw a sprite anchored at (x, y): ax/ay pick the anchor (0.5, 1 = bottom centre). Scale s.

@@ -3,7 +3,8 @@
 // silhouette and effects. Standing lights glow behind the actors; moving ones over everything.
 import { clamp, lerp, TAU, damp, mixHex, easeOut, easeOut3 } from '../core/util.js';
 import { T, F_LIQUID } from '../world/tiles.js';
-import { makeCanvas, Terrain } from './terrain.js';
+import { Terrain } from './terrain.js';
+import { makeCanvas } from './art.js';
 import { Background } from './background.js';
 import { drawFigure } from './rig.js';
 import { drawHero } from './hero.js';
