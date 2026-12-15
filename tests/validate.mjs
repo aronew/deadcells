@@ -80,6 +80,11 @@ function checkVariant(def, t, id) {
     }
     if (d.dir === 'U') for (const k of [1, 2]) if (t.tiles[t.w + d.pos + k] !== LADDER) err(id, `top door at col ${d.pos} needs a ladder under its middle columns`);
   }
+  // spikes stand on rock (or on more spikes), never in the air
+  for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) if (t.tiles[y * t.w + x] === SPIKE) {
+    const dn = y + 1 < t.h ? t.tiles[(y + 1) * t.w + x] : SOLID;
+    if (!isSolidTile(dn) && dn !== SPIKE) err(id, `spike at ${x},${y} has nothing under it`);
+  }
   for (const m of t.markers) {
     const below = t.tiles[(m.y + 1) * t.w + m.x], above = t.tiles[(m.y - 1) * t.w + m.x];
     const grounded = isSolidTile(below) || isOneWayTile(below);

@@ -420,7 +420,8 @@ export class Terrain {
       if (isOneWayTile(tile)) {
         // a platform is drawn whole from where its run of one-way tiles starts
         let xs = x; while (isOneWayTile(L.tile(xs - 1, y))) xs--;
-        if (!runs.has(xs)) { runs.add(xs); let n = 1; while (isOneWayTile(L.tile(xs + n, y))) n++; this.ledge(t, xs, y, n, ox, oy); }
+        const key = xs + ',' + y;
+        if (!runs.has(key)) { runs.add(key); let n = 1; while (isOneWayTile(L.tile(xs + n, y))) n++; this.ledge(t, xs, y, n, ox, oy); }
       }
       else if (tile === SPIKE) this.spikes(t, x, y, px, py);
       else if (tile === EMPTY && this.solid(x, y + 1) && !(L.flags[i] & F_LIQUID) && (!this.dec || this.dec.floorStamp[i])) this.floorGrowth(t, x, y, px, py, growth);
