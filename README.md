@@ -437,7 +437,8 @@ shadows. Every frame:
   a flat wash over every lit layer.
 - **Calibration**: the kit's art is drawn dark and brought up by its lights; these backdrops are painted already
   lit, and the walls in front of them are not. So the ambient is brought to a luma of 0.38 and each intensity adds
-  half of itself, which leaves the walls in shadow and brings a torch's pool back up to the painting's own colours. The map stops at 1. Each biome can set its own `ambient`,
+  half of itself, which leaves the walls in shadow and brings a torch's pool back up to the painting's own colours.
+  The map stops at 1. Each biome can set its own `ambient`,
   `ambientScale`, `ambientLuma`, `fogScale`, `fog` and `toon` in `VISUALS`.
 
 `npm test` checks the presets against the kit, the falloff and depth offset, that light stops at a wall and
