@@ -21,8 +21,10 @@ export const F_SECRET = 2;           // hidden until discovered
 export const F_LIQUID = 4;           // brine: slows and poisons
 export const F_VINE = 8;             // ladder grown by the Rootcall sigil
 export const F_DARK = 16;            // extra dark (deep interior)
+export const F_NOMOB = 32;           // [m] a no-enemy zone: the generator spawns no enemy here
 
 // Template glyphs. Anything not listed here is a marker that sits on an empty interior cell.
 export const GLYPH_TILE = {
   '#': SOLID, '.': EMPTY, ',': EMPTY, ' ': EMPTY, '=': ONEWAY, 'H': LADDER, '^': SPIKE, '%': BREAKABLE, '_': CRACKED, '~': EMPTY,
+  'x': EMPTY,                         // [m] open floor in a no-enemy zone
 };

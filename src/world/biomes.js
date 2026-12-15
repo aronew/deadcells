@@ -7,8 +7,11 @@
 //   script.rewards      reward rooms; op defaults to branchOrAddBetween (inline 2/3, dead end 1/3)
 //   script.eliteRoom    chance of an elite room; eliteWander the chance of a wandering elite instead
 //   script.density      enemy density (0.55-1.2 in the kit)
-//   roster              rows in order, signature enemy first; qf is the quantity factor; minDifficulty
-//                       keeps a row out below that difficulty step
+//   script.minEnemies   the level's floor on the enemy total (the kit: 32 in the first biome)
+//   roster              rows in order, signature enemy first; qf is the quantity factor. The kit's row
+//                       limits: minDifficulty/maxDifficulty (difficulty steps), maxSpawn, maxPerRoom,
+//                       maxPerPlatform, minDist (cells between platforms holding it), minCombatBefore
+//                       (combat rooms on the way in), spawnChance
 //   depth               the biome's layer in the world graph (world.js); exits lead to the next layer,
 //                       or sideways (side), and may need a sigil (gate) or a difficulty step (minDifficulty)
 // Levels inside a biome are different every run; the world graph between them is fixed (world.js).
@@ -24,7 +27,7 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'treasure', chance: 0.05 },
         { type: 'shop' }, { type: 'vault', count: 2 }, { type: 'cursed', chance: 0.1, minDist: 2 },
       ],
-      eliteRoom: 0.05, density: 0.8,
+      eliteRoom: 0.05, density: 0.8, minEnemies: 32,   // [m] the first biome's floor
     },
     exits: [{ to: 'rookery' }, { to: 'sump', gate: 'rootcall' }],
     secrets: [1, 2], doorChance: 0.5,
@@ -34,7 +37,7 @@ export const BIOMES = {
       { type: 'skitter', qf: 3.8 },
       { type: 'gloomwing', qf: 2 },
       { type: 'spitter', qf: 2 },
-      { type: 'warden', qf: 1.5, maxPerRoom: 1, late: true },
+      { type: 'warden', qf: 1.5, maxPerRoom: 1, minCombatBefore: 2 },
     ],
     elite: 'husk',
     palette: {
@@ -98,7 +101,7 @@ export const BIOMES = {
       { type: 'skitter', qf: 6 },
       { type: 'husk', qf: 4 },
       { type: 'tallow', qf: 4, maxPerRoom: 1 },
-      { type: 'chanter', qf: 2.5, maxPerRoom: 1, late: true },
+      { type: 'chanter', qf: 2.5, maxPerRoom: 1, minDist: 16, minCombatBefore: 2 },
       { type: 'lunger', qf: 2 },
       { type: 'warden', qf: 2, maxPerRoom: 1 },
       { type: 'gloomwing', qf: 2 },
@@ -175,7 +178,7 @@ export const BIOMES = {
     exits: [{ to: 'scriptorium' }, { to: 'weir', minDifficulty: 2 }],
     secrets: [3, 4], doorChance: 0.6,
     roster: [
-      { type: 'chanter', qf: 5, maxPerRoom: 1 },
+      { type: 'chanter', qf: 5, maxPerRoom: 1, minDist: 16 },
       { type: 'skitter', qf: 5 },
       { type: 'warden', qf: 4, maxPerRoom: 2 },
       { type: 'archer', qf: 4, maxPerRoom: 2 },
@@ -215,7 +218,7 @@ export const BIOMES = {
       { type: 'skitter', qf: 3.5 },
       { type: 'archer', qf: 3, maxPerRoom: 2 },
       { type: 'spitter', qf: 2 },
-      { type: 'chanter', qf: 2, maxPerRoom: 1, late: true },
+      { type: 'chanter', qf: 2, maxPerRoom: 1, minDist: 16, minCombatBefore: 2 },
       { type: 'warden', qf: 1.5, maxPerRoom: 1 },
       { type: 'thrall', qf: 1.5, maxPerRoom: 1, minDifficulty: 2 },
     ],
@@ -249,7 +252,7 @@ export const BIOMES = {
       { type: 'husk', qf: 3 },
       { type: 'warden', qf: 2, maxPerRoom: 1 },
       { type: 'skitter', qf: 2 },
-      { type: 'chanter', qf: 1.5, maxPerRoom: 1, minDifficulty: 1 },
+      { type: 'chanter', qf: 1.5, maxPerRoom: 1, minDist: 16, minDifficulty: 1 },
     ],
     elite: 'lunger',
     palette: {
@@ -307,7 +310,7 @@ export const BIOMES = {
     exits: [{ to: 'gaol' }],
     secrets: [3, 4], doorChance: 0.6,
     roster: [
-      { type: 'chanter', qf: 5, maxPerRoom: 1 },
+      { type: 'chanter', qf: 5, maxPerRoom: 1, minDist: 16 },
       { type: 'archer', qf: 4, maxPerRoom: 2 },
       { type: 'warden', qf: 4, maxPerRoom: 2 },
       { type: 'husk', qf: 3 },
@@ -362,7 +365,7 @@ export const BIOMES = {
       { type: 'archer', qf: 5, maxPerRoom: 2 },
       { type: 'lunger', qf: 4 },
       { type: 'warden', qf: 3, maxPerRoom: 1 },
-      { type: 'chanter', qf: 3, maxPerRoom: 1 },
+      { type: 'chanter', qf: 3, maxPerRoom: 1, minDist: 16 },
       { type: 'thrall', qf: 2, maxPerRoom: 1 },
       { type: 'skitter', qf: 2 },
       { type: 'tallow', qf: 1.5, maxPerRoom: 1, minDifficulty: 1 },

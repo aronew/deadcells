@@ -123,9 +123,17 @@ The generator follows the roguevania level kit: hand-made rooms, stitched togeth
    (fewest repeated rooms) wins.
 4. The rooms are merged into one grid with a 15-cell border; unused doors are walled over and secret closets hang
    behind breakable walls.
-5. **Enemies** stand on floor runs of 4+ cells in combat rooms, within budgets per platform, per room and per level
-   set by the biome's density. Each biome's roster lists its signature enemy first. Tiers rise from the entrance to
-   the far end of the level, and a level has either an elite room or, sometimes, a wandering elite.
+5. **Enemies** follow the kit's placement (`src/world/mobs.js`). They stand on floor runs of 4+ cells in combat
+   rooms only; a no-enemy zone (template glyph `x`, here inside a doorway) cuts a run. Each platform holds
+   `max(1, round(width / 6 x (0.6 + 0.4 x density)))`, each room `(2 + 0.55 x platforms + total width / 30) x density`,
+   and the level the sum of its rooms, raised to a floor of 32 in the first biome. Density is 0.55-1.2 plus up to
+   0.1 by difficulty. The roster rows take their share of that total in order, the signature enemy first, so it
+   picks platforms first. Each row is held to its own limits: width and headroom, the room budget still open,
+   per-room and per-platform caps, spacing from its own kind (chanters keep 16 cells apart), a number of combat
+   rooms on the way in, difficulty steps, and for ceiling enemies a ceiling over every column. Wide, empty platforms
+   score best, so enemies spread out; skitters come in packs of 2-3. Tiers rise from the entrance to the far end. A
+   level has either an elite room, whose shrine raises any roster enemy that can be elite, or sometimes a wandering
+   elite 3+ rooms in, plus extra elites at the higher tolls.
 6. One seeded Park–Miller generator drives every choice, so a seed always rebuilds the same level.
 7. A **movement search using the real player physics** proves that the exit, every door and every piece of loot
    can be reached with the abilities you hold, and checks the teleporter rule.

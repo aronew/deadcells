@@ -19,10 +19,10 @@ import { buildTree } from './struct.js';
 import { dressLevel } from './decor.js';
 import { planLoot } from './loot.js';
 import { diffStep, exitsAt } from './world.js';
-import { placeEnemies } from './mobs.js';
+import { placeEnemies, ARCHETYPES } from './mobs.js';
 import {
   T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, SPIKE, BREAKABLE, CRACKED,
-  isSolidTile, isOneWayTile, isLadderTile, F_BACK, F_SECRET, F_LIQUID, F_VINE, GLYPH_TILE,
+  isSolidTile, isOneWayTile, isLadderTile, F_BACK, F_SECRET, F_LIQUID, F_VINE, F_NOMOB, GLYPH_TILE,
 } from './tiles.js';
 import { ROOM_DEFS } from './templates.js';
 
@@ -51,8 +51,9 @@ export function parseTemplate(def, flipped = false) {
         if (!def.open) flags[i] |= F_BACK;
       } else if (c in GLYPH_TILE) {
         tiles[i] = GLYPH_TILE[c];
-        if (c === '.' || c === '=' || c === 'H' || c === '^' || c === '~') flags[i] |= F_BACK;
+        if (c === '.' || c === '=' || c === 'H' || c === '^' || c === '~' || c === 'x') flags[i] |= F_BACK;
         if (c === '~') flags[i] |= F_LIQUID;
+        if (c === 'x') flags[i] |= F_NOMOB;
         if ((c === '=' || c === 'H' || c === '^') && def.open) {
           // platforms/ladders/spikes outdoors take their backdrop from the neighbours
           const l = rows[y][x - 1], r = rows[y][x + 1];
@@ -559,8 +560,13 @@ function populate(biome, level, rng, ctx) {
   const tier = biome.tier;
   // [m] difficulty steps add roster rows, enemy density and elites (world.js)
   const difficulty = ctx.difficulty || 0;
-  const roster = (biome.roster || []).filter((r) => (r.minDifficulty || 0) <= difficulty);
+  const roster = (biome.roster || []).filter((r) => (r.minDifficulty || 0) <= difficulty && difficulty <= (r.maxDifficulty ?? 99));
   let enemyCount = 0;
+  // [m] an elite shrine spawns a random active roster enemy that can be elite
+  const shrineElite = () => {
+    const can = roster.filter((r) => ARCHETYPES[r.type] && ARCHETYPES[r.type].elite);
+    return can.length ? rng.pick(can).type : (biome.elite || (roster[0] && roster[0].type));
+  };
 
   for (const room of level.rooms) {
     const ms = byRoom.get(room.id) || [];
@@ -595,7 +601,7 @@ function populate(biome, level, rng, ctx) {
         case 'G': spawns.push({ type: 'forge', ...p, room: room.id }); break;
         case 'U': spawns.push({ type: 'fountain', ...p, room: room.id }); break;
         case 'B': spawns.push({ type: 'boss', ...p, room: room.id, boss: biome.boss }); break;
-        case 'E': spawns.push({ type: 'enemy', ...p, room: room.id, enemy: biome.elite || (roster[0] && roster[0].type), elite: true, tier: tier + 1 + Math.round((biome.script?.extraTiers || 0) * (room.depth || 0) / Math.max(1, ...level.rooms.map((r) => r.depth || 0))), guardian: biome.guardianSigil || null }); enemyCount++; break;
+        case 'E': spawns.push({ type: 'enemy', ...p, room: room.id, enemy: shrineElite(), elite: true, tier: tier + 1 + Math.round((biome.script?.extraTiers || 0) * (room.depth || 0) / Math.max(1, ...level.rooms.map((r) => r.depth || 0))), guardian: biome.guardianSigil || null }); enemyCount++; break;
         default: break;
       }
     }
@@ -606,16 +612,27 @@ function populate(biome, level, rng, ctx) {
   if (roster.length) {
     const combat = level.rooms.filter((r) => r.role === 'combat');
     const sc = biome.script || {};
+    // [m] combat rooms on the way in from the entrance, for rows gated by minCombatBefore
+    const combatBefore = new Map(), start = level.rooms.find((r) => r.role === 'entrance') || level.rooms[0];
+    const seen = new Set([start.id]), q = [[start, 0]];
+    while (q.length) {
+      const [r, n] = q.shift();
+      combatBefore.set(r, n);
+      const m = n + (r.role === 'combat' ? 1 : 0);
+      for (const d of r.doors) if (!d.secret && !seen.has(d.to)) { seen.add(d.to); q.push([level.rooms[d.to], m]); }
+    }
     const placed = placeEnemies(level, combat, rng, {
       roster, density: (sc.density ?? 1) + diffStep('extraDensity', difficulty), tier, extraTiers: sc.extraTiers ?? 0, // an elite room or a wandering elite, rarely both
       eliteWander: level.rooms.some((r) => r.role === 'elite') ? 0 : (sc.eliteWander ?? 0), extraElites: diffStep('extraElites', difficulty),
+      minTotal: biome.boss || biome.rest ? 0 : sc.minEnemies || 0, combatBefore,
     });
     for (const m of placed.mobs) {
       spawns.push({ type: 'enemy', x: m.x, y: m.y, room: m.room, enemy: m.enemy, elite: m.elite, tier: m.tier, air: !!m.air, ceiling: !!m.ceiling });
       enemyCount++;
     }
     for (const r of combat) r.enemies = placed.mobs.filter((m) => m.room === r.id).length;
-    level.enemyBudget = placed.budget; level.platforms = placed.platforms;
+    level.enemyBudget = placed.budget; level.enemyTotal = placed.total; level.platforms = placed.platforms;
+    level.enemyRooms = combat.map((r) => ({ id: r.id, max: placed.roomMax.get(r) ?? 0, used: placed.roomUsed.get(r) ?? 0 }));
   }
 
   // --- teleporters: the script put a teleporter room within 2 rooms of every room; a cross that

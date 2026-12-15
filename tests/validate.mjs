@@ -11,7 +11,8 @@ import { ITEMS } from '../src/game/items.js';
 import { ENEMY_DEFS } from '../src/game/enemies.js';
 import { MOVE, TICK } from '../src/game/tuning.js';
 import { stepBody, holdPush, trackFall } from '../src/game/kinematics.js';
-import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE } from '../src/world/tiles.js';
+import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE, F_NOMOB } from '../src/world/tiles.js';
+import { ARCHETYPES, MIN_PLATFORM } from '../src/world/mobs.js';
 
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
@@ -159,6 +160,16 @@ console.log('== combat and scaling');
   }
   console.log('  weapon DPS (kit formula): ' + rows.join(', '));
   for (const [id, d] of Object.entries(ENEMY_DEFS)) if (d.hp < 20 || d.hp > 400) err('enemies', `${id}: base life ${d.hp} outside the kit's archetype range`);
+  // rosters (the kit's placement rules): density 0.55-1.2, 6-11 types, the signature enemy first
+  for (const b of Object.values(BIOMES)) {
+    const ro = b.roster || [];
+    if (!ro.length) continue;
+    const dens = b.script?.density;
+    if (!(dens >= 0.55 && dens <= 1.2)) err(b.id, `enemy density ${dens} outside the kit's 0.55-1.2`);
+    if (ro.length < 6 || ro.length > 11) err(b.id, `${ro.length} roster rows (kit 6-11)`);
+    if (ro.some((r) => r.qf > ro[0].qf)) err(b.id, 'the first roster row must be the signature enemy (the biggest qf)');
+    for (const r of ro) if (!ARCHETYPES[r.type]) err(b.id, `roster type ${r.type} has no placement archetype`);
+  }
 }
 
 // movement (the kit's hero envelope): play the real integrator in an empty room and compare with
@@ -245,6 +256,7 @@ if (!only && nLevels > 0) {
       }
       checkDecor(L, tag);
       checkLoot(L, biome, seed, tag);
+      checkPlacement(L, biome, tag);
       // the difficulty step: its exits only, and roster rows that wait for a step stay out below it
       if (!biome.rest && !biome.fixed && L.exits.length !== exitsAt(biome, DIFF).length) err(tag, `${L.exits.length} exits at difficulty ${DIFF}, the graph has ${exitsAt(biome, DIFF).length}`);
       const late = new Set((biome.roster || []).filter((r) => (r.minDifficulty || 0) > DIFF).map((r) => r.type));
@@ -255,6 +267,40 @@ if (!only && nLevels > 0) {
     }
   }
 }
+// Enemy placement (the kit's rules): generated enemies only in combat rooms and never in a no-enemy
+// zone, each room inside its budget (the kit lets the last enemy in while the room is still under it),
+// the per-room and per-platform caps and the distance rule held, wandering elites only 3+ rooms in,
+// and the first biome's floor raising the total.
+function checkPlacement(L, biome, tag) {
+  if (!L.enemyRooms) return;
+  const roomOf = new Map(L.rooms.map((r) => [r.id, r]));
+  const rows = new Map((biome.roster || []).map((r) => [r.type, r]));
+  const gen = L.spawns.filter((sp) => sp.type === 'enemy' && roomOf.get(sp.room)?.role === 'combat');
+  for (const sp of L.spawns) if (sp.type === 'enemy' && !sp.guardian && !['combat', 'elite'].includes(roomOf.get(sp.room)?.role)) err(tag, `${sp.enemy} spawned in a ${roomOf.get(sp.room)?.role} room`);
+  for (const sp of gen) {
+    const cx = Math.floor(sp.x / T), cy = Math.floor((sp.y - 1) / T);
+    if (!sp.air && (L.flags[cy * L.w + cx] & F_NOMOB)) err(tag, `${sp.enemy} in a no-enemy zone at ${cx},${cy}`);
+  }
+  const maxCost = Math.max(...Object.values(ARCHETYPES).map((a) => a.pfCost));
+  for (const r of L.enemyRooms) if (r.used > 0 && r.used >= r.max + maxCost) err(tag, `room ${r.id} used ${r.used} of its ${r.max} budget`);
+  const per = new Map();
+  for (const sp of gen) { const k = sp.room + ':' + sp.enemy; per.set(k, (per.get(k) || 0) + 1); }
+  for (const [k, n] of per) {
+    const type = k.split(':')[1], row = rows.get(type), pack = ARCHETYPES[type]?.pack;
+    if (row && row.maxPerRoom && n > row.maxPerRoom * (pack ? pack[1] - 1 : 1)) err(tag, `${n} ${type} in one room (max ${row.maxPerRoom})`);
+  }
+  for (const [type, row] of rows) if (row.minDist) {
+    const at = gen.filter((sp) => sp.enemy === type);
+    for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
+      const d = Math.hypot(at[i].x - at[j].x, at[i].y - at[j].y) / T;
+      if (d < row.minDist - MIN_PLATFORM && d > 0.5) err(tag, `two ${type} ${d.toFixed(1)} cells apart (min ${row.minDist})`);
+    }
+  }
+  for (const sp of gen) if (sp.elite && (roomOf.get(sp.room).depth || 0) < 3) err(tag, `wandering elite ${sp.enemy} at depth ${roomOf.get(sp.room).depth}`);
+  const floor = biome.script?.minEnemies || 0;
+  if (floor && !biome.boss && L.enemyTotal < floor) err(tag, `enemy total ${L.enemyTotal} under the floor ${floor}`);
+}
+
 // The decor pass (the kit's visuals rules): nothing on doors, ladders, water or excluded cells, nothing
 // overlapping, treasure rooms bare, torches 144 px apart, candles standing on a floor at a ladder's foot.
 function checkDecor(L, tag) {
