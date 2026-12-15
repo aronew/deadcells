@@ -25,6 +25,9 @@ export const DIFFICULTY = {
   extraElites: [0, 0, 0, 1, 2, 2],
   // the rest stop's fountain: 0 intact, 1-2 broken but refills the flask, 3 a small refill, 4+ dry
   fountain: [0, 1, 2, 3, 4, 4],
+  // [m] extra life at high difficulty: elites 0.2-0.6, bosses 0.1-0.7
+  eliteLife: [0, 0, 0.2, 0.3, 0.45, 0.6],
+  bossLife: [0, 0.1, 0.25, 0.4, 0.55, 0.7],
 };
 export const MAX_DIFFICULTY = 5;
 export const diffStep = (table, d) => DIFFICULTY[table][Math.max(0, Math.min(MAX_DIFFICULTY, d | 0))];

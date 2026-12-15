@@ -578,11 +578,11 @@ function populate(biome, level, rng, ctx) {
         case 't': spawns.push({ type: 'torch', x: p.x, y: p.y - T * 0.5, room: room.id }); break;
         case 'k': spawns.push({ type: 'chain', x: p.x, y: p.y - T, room: room.id, len: rng.int(2, 5) }); break;
         case 'w': spawns.push({ type: 'window', ...p, room: room.id }); break;
-        case 'c': spawns.push({ type: 'chest', ...p, room: room.id, level: tier + 1 }); break;
+        case 'c': spawns.push({ type: 'chest', ...p, room: room.id, level: 1 }); break;   // loot.js sets the level
         case 's': spawns.push({ type: 'scroll', ...p, room: room.id }); break;
-        case 'C': spawns.push({ type: 'cursedChest', ...p, room: room.id, level: tier + 1 }); break;
+        case 'C': spawns.push({ type: 'cursedChest', ...p, room: room.id, level: 1 }); break;
         case '$': spawns.push({ type: 'merchant', ...p, room: room.id }); break;
-        case 'm': spawns.push({ type: 'shopItem', ...p, room: room.id, level: tier }); break;
+        case 'm': spawns.push({ type: 'shopItem', ...p, room: room.id, level: 1 }); break;
         // gold spots and hidden gems: loot.js sets what they hold from the level's gold budget
         case 'b': spawns.push({ type: 'brass', ...p, room: room.id, amount: 0 }); break;
         case 'j': spawns.push({ type: 'gem', ...p, room: room.id, amount: 0 }); break;
@@ -595,7 +595,7 @@ function populate(biome, level, rng, ctx) {
         case 'G': spawns.push({ type: 'forge', ...p, room: room.id }); break;
         case 'U': spawns.push({ type: 'fountain', ...p, room: room.id }); break;
         case 'B': spawns.push({ type: 'boss', ...p, room: room.id, boss: biome.boss }); break;
-        case 'E': spawns.push({ type: 'enemy', ...p, room: room.id, enemy: biome.elite || (roster[0] && roster[0].type), elite: true, tier, guardian: biome.guardianSigil || null }); enemyCount++; break;
+        case 'E': spawns.push({ type: 'enemy', ...p, room: room.id, enemy: biome.elite || (roster[0] && roster[0].type), elite: true, tier: tier + 1 + Math.round((biome.script?.extraTiers || 0) * (room.depth || 0) / Math.max(1, ...level.rooms.map((r) => r.depth || 0))), guardian: biome.guardianSigil || null }); enemyCount++; break;
         default: break;
       }
     }
@@ -648,7 +648,7 @@ export function findFloorSpot(level, room, rng, spawns = [], relaxed = false) {
   for (let y = room.y + 2; y < room.y + room.h - 1; y++) for (let x = room.x + m; x < room.x + room.w - m; x++) {
     if (!standableCell(level, x, y) || !standableCell(level, x - 1, y) || !standableCell(level, x + 1, y)) continue;
     const dn = level.tiles[(y + 1) * level.w + x];
-    if (!isSolidTile(dn)) continue;
+    if (!isSolidTile(dn) || dn === CRACKED || dn === BREAKABLE) continue;     // never on a floor the Breaker can open
     if (level.tiles[(y - 2) * level.w + x] !== EMPTY || isLadderTile(level.tiles[y * level.w + x])) continue;
     if (level.flags[y * level.w + x] & (F_LIQUID | F_SECRET)) continue;
     const wx = (x + 0.5) * T, wy = (y + 1) * T;

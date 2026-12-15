@@ -123,7 +123,7 @@ export function placeEnemies(level, rooms, rng, o) {
     rng.shuffle(p.mobs);
     p.mobs.forEach((row, i) => {
       const cx = Math.round(Math.floor(p.left + p.wid / 2) - (n - 1) * sp / 2 + i * sp) + (sp > 2 ? rng.int(-1, 1) : 0);
-      const tier = Math.round((levelTier + extraTiers * (p.room.depth || 0) / maxD) * 10) / 10;
+      const tier = levelTier + Math.round(extraTiers * (p.room.depth || 0) / maxD);   // [m] whole tiers
       const base = { enemy: row.type, room: p.room.id, tier, elite: false, canBeElite: !!row.elite, cx, cy: p.y };
       const px = (cx + 0.5) * T, floorY = (p.y + 1) * T;
       if (row.fly) mobs.push({ ...base, x: px, y: floorY - Math.min(3, p.head - 1) * T, air: true });

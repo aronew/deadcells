@@ -2,7 +2,7 @@
 import { clamp, rnd, TAU, lerp } from '../core/util.js';
 import { T, isSolidTile, isOneWayTile } from '../world/tiles.js';
 import { hitEnemy, blast, hurtPlayer, applyStatus } from './combat.js';
-import { levelMult, adjLevel, ITEMS } from './items.js';
+import { itemMult, adjLevel, ITEMS } from './items.js';
 import { LOOT, goldPickups } from '../world/loot.js';
 import { lineOfSight } from './physics.js';
 import { art, sprite } from '../render/art.js';
@@ -116,7 +116,7 @@ function stepShot(g, s, dt) {
         s.hitSet.add(e);
         const d = Math.abs(e.x - (s.sx ?? s.x));
         const crit = s.critFn ? !!s.critFn({ player: p, enemy: e, move: { reach: 0 }, moveIndex: 0, dist: d, pinned: false }) : false;
-        const res = hitEnemy(g, e, { dmg: s.dmg, crit, dir: Math.sign(s.vx) || 1, kb: s.kb ?? 90, poise: s.poise ?? 18, item: s.item, src: 'ranged', status: s.status, x: s.x, y: s.y, noStop: s.kind === 'slag' || s.kind === 'dart' });
+        const res = hitEnemy(g, e, { dmg: s.dmg, crit, critMul: s.critMul, breachBonus: s.breachBonus, dir: Math.sign(s.vx) || 1, kb: s.kb ?? 90, poise: s.poise ?? 18, item: s.item, src: 'ranged', status: s.status, x: s.x, y: s.y, noStop: s.kind === 'slag' || s.kind === 'dart' });
         if (res.blocked || s.pierce <= 0) { s.dead = true; break; }
         s.pierce--;
       }
@@ -191,7 +191,7 @@ export function updateZones(g, dt) {
       if (z.tick <= 0) {
         z.tick = 0.4;
         if (z.owner === 'player') {
-          const scale = levelMult(z.item ? adjLevel(z.item) : 1) * p.statMult(z.item ? z.item.def.stats : ['cunning']);
+          const scale = (z.item ? itemMult(z.item) : 1) * p.statMult(z.item ? z.item.def.stats : ['cunning']);
           for (const e of g.enemies) if (!e.dead && e.active && Math.abs(e.x - z.x) < z.w / 2 + e.w / 2 && e.y > z.y - 10 && e.y - e.h < z.y + 4) { applyStatus(e, { burn: 1 }, scale); hitEnemy(g, e, { dmg: z.dmg, src: 'dot', item: z.item, color: '#ffb060' }); }
         } else if (Math.abs(p.x - z.x) < z.w / 2 + 2 && p.y > z.y - 8 && p.y < z.y + 8) hurtPlayer(g, { dmg: z.dmg, src: 'dot', status: { burn: 1 }, color: '#ffb060' });
       }

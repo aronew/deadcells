@@ -4,7 +4,8 @@ import { T, isSolidTile, isLadderTile, isOneWayTile, LADDER_TOP, BREAKABLE, CRAC
 import { MOVE } from './tuning.js';
 import { moveBody, boxHitsSolid, ladderCentreX, touchesSpike, rayDist, lineOfSight } from './physics.js';
 import { stepRun, stepGravity, LADDER_JUMP, LIQUID_SLOW } from './kinematics.js';
-import { ITEMS, STATS, RARITY, hasAffix, levelMult, adjLevel, itemCooldown } from './items.js';
+import { ITEMS, STATS, RARITY, hasAffix, itemMult, adjLevel, itemCooldown } from './items.js';
+import { SCALE, heroLife, itemDamageBonus, FLASK, RALLY } from './scaling.js';
 import { hitEnemy, blast, hurtPlayer, newStatus, tickStatus, wallBehind } from './combat.js';
 import { LOOKS, poseIdle, poseRun, poseAir, poseRoll, poseClimb, poseHurt, poseDrink, poseGuard, poseLedge, poseSlam, poseSwing, poseCast, poseThrow, blendPose, swingAngle } from '../render/rig.js';
 
@@ -33,9 +34,9 @@ export class Player {
     this.onGround = false; this.onOneWay = false; this.dropT = 0; this.hitWall = 0;
     this.facing = 1;
     this.state = 'normal'; this.stateT = 0;
-    this.baseHp = 100; this.maxHp = 100; this.hp = 100; this.rally = 0; this.rallyDelay = 0;
+    this.maxHp = 100; this.hp = 100; this.rally = 0; this.rallyGrace = 0; this.flaskCd = 0;
     this.barrier = 0; this.barrierT = 0; this.barrierCd = 0;
-    this.stats = { fervor: 0, cunning: 0, resolve: 0 }; this.hpBonus = 0; this.scrolls = 0;
+    this.stats = { fervor: 0, cunning: 0, resolve: 0 }; this.scrolls = 0;
     this.weapons = [null, null]; this.skills = [null, null];
     this.perks = new Set();
     this.flask = 1; this.flaskMax = 1;
@@ -60,14 +61,22 @@ export class Player {
   }
 
   // ------------------------------------------------------------ numbers
-  statMult(stats) {
+  // [m] a weapon's tier is the higher of its stats' tiers (1 + scrolls read); hero damage x1.15 a tier
+  statTier(stats) {
     let best = 0;
     for (const s of stats) best = Math.max(best, this.stats[s] || 0);
-    return Math.pow(1.13, best);
+    return 1 + best;
+  }
+  statMult(stats) { return SCALE.hero(this.statTier(stats)); }
+  // [m] the plunge, like the kit's trinkets, uses the average of the three tiers and the level's loot level
+  bodyMult() {
+    const st = this.stats, avg = 1 + Math.floor((st.fervor + st.cunning + st.resolve) / 3);
+    return SCALE.hero(avg) * (1 + itemDamageBonus(Math.round(1 + 0.75 * (this.g.biome ? this.g.biome.depth || 0 : 0))));
   }
   recalc() {
     const ratio = this.hp / this.maxHp;
-    let m = this.baseHp * (1 + this.hpBonus);
+    // [m] health: 100 x the three stats' life multipliers, multiplied together (scaling.js)
+    let m = heroLife(this.stats);
     if (this.perks.has('glassbell')) m *= 0.75;
     this.maxHp = Math.round(m);
     this.hp = Math.max(1, Math.round(this.maxHp * ratio));
@@ -79,8 +88,6 @@ export class Player {
   addScroll(stat) {
     this.stats[stat]++;
     this.scrolls++;
-    // each scroll is worth a little less health than the one before
-    this.hpBonus += STATS[stat].hp * Math.pow(0.93, this.scrolls - 1);
     const before = this.maxHp;
     this.recalc();
     this.hp = Math.min(this.maxHp, this.hp + (this.maxHp - before) + Math.round(this.maxHp * 0.1));
@@ -107,15 +114,16 @@ export class Player {
   update(dt) {
     const g = this.g, inp = g.input, L = g.level;
     this.animT += dt; this.stateT += dt; this.jumpT += dt; this.djT += dt; this.plungeT += dt; this.turnT += dt; this.brakeT += dt;
-    for (const k of ['rollCd', 'invuln', 'hurtT', 'bumpT', 'afterRoll', 'riposte', 'critNext', 'rage', 'haste', 'landT', 'castT', 'parryFlash', 'blockFlash', 'mercyT', 'dropT', 'barrierCd', 'comboT']) if (this[k] > 0) this[k] -= dt;
+    for (const k of ['flaskCd', 'rollCd', 'invuln', 'hurtT', 'bumpT', 'afterRoll', 'riposte', 'critNext', 'rage', 'haste', 'landT', 'castT', 'parryFlash', 'blockFlash', 'mercyT', 'dropT', 'barrierCd', 'comboT']) if (this[k] > 0) this[k] -= dt;
     if (this.barrierT > 0) { this.barrierT -= dt; if (this.barrierT <= 0) this.barrier = 0; }
     if (this.dead) { this.deadT += dt; if (this.onGround && this.vy >= 0) this.downT += dt; stepGravity(this, dt); this.vx = approach(this.vx, 0, 600 * dt); moveBody(L, this, dt, L.blockers); return; }
     this.unhit += dt;
     if (this.comboT <= 0) { this.combo = 0; this.comboHits = 0; }
-    // rally: lost health that can still be won back
+    // [m] rally: lost health that can still be won back; after a 0.3 s grace it drains 8% of max life
+    // a second (Tempered halves the drain)
     if (this.rally > 0) {
-      if (this.rallyDelay > 0) this.rallyDelay -= dt;
-      else this.rally = Math.max(0, this.rally - this.maxHp * 0.14 * dt);
+      if (this.rallyGrace > 0) this.rallyGrace -= dt;
+      else this.rally = Math.max(0, this.rally - this.maxHp * RALLY.drain * (this.perks.has('tempered') ? 0.5 : 1) * dt);
     }
     const dot = tickStatus(this, dt, g);
     if (dot > 0) { this.dotAcc = (this.dotAcc || 0) + dot; if (this.dotAcc >= 1) { const d = Math.floor(this.dotAcc); this.dotAcc -= d; this.hp -= d; if (this.hp <= 0) { this.hp = 0; this.die({}); return; } } }
@@ -128,7 +136,7 @@ export class Player {
     const inLiquid = (L.flagAtPx(this.x, this.y - 4) & F_LIQUID) !== 0;
     if (inLiquid) {
       this.liquidT += dt;
-      if (this.liquidT > 0.5) { this.liquidT = 0; hurtPlayer(g, { dmg: 2 + g.run.tier, src: 'dot', status: { poison: 2 + g.run.tier } }); if (Math.random() < 0.6) g.fx.burst(this.x, this.y - 4, 3, { color: g.palette.liquid || '#3fae5a', speed: 60, dir: -1.57, spread: 1, life: 0.4, gravity: 300 }); }
+      if (this.liquidT > 0.5) { this.liquidT = 0; { const k = SCALE.mobDamage(g.run.tier || 1); hurtPlayer(g, { dmg: 3 * k, src: 'dot', status: { poison: 3 * k } }); /* scaled like enemy damage */ } if (Math.random() < 0.6) g.fx.burst(this.x, this.y - 4, 3, { color: g.palette.liquid || '#3fae5a', speed: 60, dir: -1.57, spread: 1, life: 0.4, gravity: 300 }); }
     } else this.liquidT = 0;
 
     switch (this.state) {
@@ -357,8 +365,7 @@ export class Player {
     moveBody(L, this, dt, L.blockers);
     if (this.slamT <= 0 && Math.random() < 0.8) g.fx.part({ x: this.x + rnd(-5, 5), y: this.y - 20, vx: 0, vy: -60, life: 0.18, max: 0.18, size: 2, color: '#bff5ee', gravity: 0, drag: 0, glow: true, shrink: true });
     if (this.onGround) {
-      const mult = this.statMult(['fervor', 'resolve', 'cunning']) * levelMult(Math.max(1, g.run.tier));
-      blast(g, this.x, this.y - 6, 46, 16 * mult, { src: 'skill', status: { stun: 0.8 }, kb: 160, lift: 200, shake: 6 });
+      blast(g, this.x, this.y - 6, 46, 24 * this.bodyMult(), { src: 'skill', status: { stun: 0.8 }, kb: 160, lift: 200, shake: 6 });
       g.fx.ring(this.x, this.y - 2, { r: 46, color: '#bff5ee', life: 0.25, width: 3 });
       g.fx.dust(this.x, this.y, 14); g.fx.debris(this.x, this.y - 2, 8, g.palette.brick);
       g.audio.play('slam');
@@ -377,20 +384,21 @@ export class Player {
   // ------------------------------------------------------------ healing
   startHeal() {
     if (this.flask <= 0 || this.hp >= this.maxHp) { this.g.audio.play('deny'); return; }
-    if (this.state !== 'normal') return;
+    if (this.state !== 'normal' || this.flaskCd > 0) return;
     this.setState('heal'); this.healDone = false;
   }
   tickHeal(dt) {
     const g = this.g;
-    if (!this.healDone && this.stateT >= 0.42) {
-      this.healDone = true; this.flask--;
-      const n = Math.round(this.maxHp * 0.6);
+    // [m] the flask: 0.67 s to drink, then 60% of max life, then 0.5 s before the next
+    if (!this.healDone && this.stateT >= FLASK.cast) {
+      this.healDone = true; this.flask--; this.flaskCd = FLASK.cooldown;
+      const n = Math.round(this.maxHp * FLASK.heal);
       this.heal(n); this.rally = 0; this.st.poison = 0; this.st.bleed = 0;
       g.fx.burst(this.x, this.y - 22, 14, { color: '#58d6c9', speed: 70, life: 0.7, gravity: -120, glow: true });
       g.fx.text(this.x, this.y - 46, '+' + n, { color: '#58d6c9', size: 10 });
       g.audio.play('heal');
     }
-    if (this.stateT >= 0.7) this.setState('normal');
+    if (this.stateT >= FLASK.cast) this.setState('normal');
   }
 
   // ------------------------------------------------------------ attacking
@@ -459,7 +467,7 @@ export class Player {
     }
     if (m.quake && !a.quaked && a.t >= m.hit[1] && this.onGround) {
       a.quaked = true;
-      const mult = levelMult(adjLevel(a.item)) * RARITY[a.item.rarity].mult * this.statMult(a.item.def.stats);
+      const mult = itemMult(a.item) * this.statMult(a.item.def.stats);
       blast(g, this.x + this.facing * m.reach * 0.8, this.y - 4, m.quake, m.dmg * 0.5 * mult, { src: 'skill', item: a.item, kb: 180, lift: 220, shake: 8, status: { stun: 0.5 } });
       g.fx.ring(this.x + this.facing * m.reach * 0.8, this.y - 2, { r: m.quake, color: '#ffe9a8', life: 0.3, width: 3 });
       g.fx.debris(this.x + this.facing * m.reach * 0.8, this.y - 2, 10, g.palette.brick); g.audio.play('slam');
@@ -471,7 +479,7 @@ export class Player {
     const x0 = f > 0 ? this.x - 6 : this.x - m.reach, x1 = f > 0 ? this.x + m.reach : this.x + 6;
     const y0 = this.y - (m.thin ? 30 : 46) + (m.aim ? m.aim * 14 : 0), y1 = this.y + (m.thin ? -8 : 5);
     const item = a.item;
-    const mult = levelMult(adjLevel(item)) * RARITY[item.rarity].mult * this.statMult(item.def.stats);
+    const mult = itemMult(item) * this.statMult(item.def.stats);
     let n = 0;
     for (const e of g.enemies) {
       if (e.dead || a.hitDone.has(e) || !e.active) continue;
@@ -480,7 +488,7 @@ export class Player {
       const dist = Math.abs(e.x - this.x);
       const ctx = { player: this, enemy: e, move: m, moveIndex: a.idx, dist, pinned: wallBehind(g, e, f) };
       const crit = !!item.def.crit(ctx) || this.riposte > 0;
-      const res = hitEnemy(g, e, { dmg: m.dmg * mult, crit, dir: f, kb: m.push ?? (m.heavy ? 230 : m.big ? 190 : 110), lift: m.heavy ? 120 : 0, poise: m.poise, item, src: 'melee', status: m.status, ignoreShield: m.ignoreShield, breach: m.breach, big: m.big, cut: cutAngle(m, a.t, f), finisher: m.big || m.heavy, tint: bladeColour(item).body,
+      const res = hitEnemy(g, e, { dmg: m.dmg * mult, crit, critMul: m.critMul, breachBonus: m.breachBonus, dir: f, kb: m.push ?? (m.heavy ? 230 : m.big ? 190 : 110), lift: m.heavy ? 120 : 0, poise: m.poise, item, src: 'melee', status: m.status, ignoreShield: m.ignoreShield, breach: m.breach, big: m.big, cut: cutAngle(m, a.t, f), finisher: m.big || m.heavy, tint: bladeColour(item).body,
         x: clamp(this.x + f * Math.min(m.reach, dist), e.x - e.w / 2, e.x + e.w / 2), y: clamp(this.y - 22, e.y - e.h, e.y) });
       if (!res.blocked) { n++; if (this.riposte > 0 && crit) this.riposte = 0; }
       else if (!m.heavy) { this.vx = -f * 140; }       // a blocked light blow bounces off
@@ -508,13 +516,13 @@ export class Player {
   fire(a) {
     const g = this.g, m = a.move, s = m.shot, item = a.item;
     item.ammo--; item.regenT = 0;
-    const mult = levelMult(adjLevel(item)) * RARITY[item.rarity].mult * this.statMult(item.def.stats);
+    const mult = itemMult(item) * this.statMult(item.def.stats);
     const n = s.count || 1;
     const ox = this.x + this.facing * 12, oy = this.y - 22;
     for (let i = 0; i < n; i++) {
       const ang = (n > 1 ? (i / (n - 1) - 0.5) * s.spread : 0) + (s.gravity ? -0.05 : 0);
       g.shoot({ x: ox, y: oy, vx: Math.cos(ang) * s.speed * this.facing, vy: Math.sin(ang) * s.speed, gravity: s.gravity, kind: s.kind, owner: 'player', dmg: m.dmg * mult, life: s.life * (0.85 + Math.random() * 0.3),
-        item, status: s.status, pierce: (s.pierce || 0) + (hasAffix(item, 'pierce') ? 3 : 0), kb: s.kb ?? 90, poise: s.poise ?? 18, sx: this.x, critFn: item.def.crit });
+        item, status: s.status, pierce: (s.pierce || 0) + (hasAffix(item, 'pierce') ? 3 : 0), kb: s.kb ?? 90, poise: s.poise ?? 18, sx: this.x, critFn: item.def.crit, critMul: m.critMul, breachBonus: m.breachBonus });
     }
     if (m.recoil) { this.vx = -this.facing * m.recoil; g.fx.addShake(5); g.fx.light(ox, oy, { r: 90, color: '#ffb060', life: 0.12 }); g.fx.burst(ox, oy, 12, { color: '#ffb060', speed: 260, dir: this.facing > 0 ? 0 : Math.PI, spread: 0.8, life: 0.25, glow: true, gravity: 100 }); }
     g.audio.play(s.kind === 'slag' ? 'cannon' : s.kind === 'rime' ? 'cast' : 'bow');
@@ -531,7 +539,7 @@ export class Player {
     if (!item) return;
     if (item.cd > 0) { g.audio.play('deny'); return; }
     const d = item.def, f = this.facing;
-    const mult = levelMult(adjLevel(item)) * RARITY[item.rarity].mult * this.statMult(d.stats);
+    const mult = itemMult(item) * this.statMult(d.stats);
     const dmg = d.dmg * mult;
     item.cd = itemCooldown(item, this);
     this.castT = 0.3; this.castKind = d.use;
@@ -593,11 +601,20 @@ export class Player {
   }
 
   // ------------------------------------------------------------ outcomes
-  onMeleeHit(dmg, e) {
+  // [m] every weapon hit wins back min(damage x 0.12, 20% of max life) of the rally
+  onWeaponHit(dmg) {
     if (this.rally > 0) {
-      const back = Math.min(this.rally, Math.max(2, dmg * 0.12));
+      const back = Math.min(this.rally, dmg * RALLY.regain, this.maxHp * RALLY.regainCap);
       this.rally -= back; this.heal(back);
     }
+  }
+  // [m] a hit after 1.2 s unhurt opens a fresh pool at the life you had before it; a hit inside that
+  // time keeps the open pool. Either way 20% of the blow is gone for good.
+  rallyHit(before, dmg) {
+    const pool = (this.unhit >= RALLY.openAfter ? before : before + this.rally) - dmg * (1 - RALLY.kept);
+    const hp = Math.max(0, this.hp);
+    this.rally = clamp(pool - hp, 0, this.maxHp - hp);
+    this.rallyGrace = RALLY.grace;
   }
   onKill(e, item, src) {
     const g = this.g;
@@ -635,7 +652,7 @@ export class Player {
     else if (this.state === 'climb') { pose = poseClimb(L, this.runPhase); anim = 'climb'; }
     else if (this.state === 'ledge') { pose = poseLedge(L, this.stateT / MOVE.mantleTime); anim = 'ledge'; }
     else if (this.state === 'slam') { pose = poseSlam(L); anim = 'slam'; }
-    else if (this.state === 'heal') { pose = poseDrink(L, this.stateT / 0.7); anim = 'heal'; weapon = null; }
+    else if (this.state === 'heal') { pose = poseDrink(L, this.stateT / FLASK.cast); anim = 'heal'; weapon = null; }
     else if (this.state === 'guard') { pose = poseGuard(L, this.stateT); anim = 'guard'; shield = 'buckler'; }
     else if (this.state === 'attack' && a) {
       pose = poseSwing(L, a.move, a.t, this.onGround); anim = 'atk' + a.idx + a.item.uid;

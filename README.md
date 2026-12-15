@@ -63,9 +63,10 @@ moves by sub-pixels so nothing shimmers.
   rolled; a red one can only be rolled. The roll has invulnerability frames. Hitting back soon after being hurt
   wins part of the lost health back.
 - **Every weapon has its own rule.** The Tide Sabre crits on the last blow of its combo, Gutter Fangs crit from
-  behind, the Pike crits at the tip, the Maul crits staggered enemies, and so on. Ranged weapons refill their
+  behind, the Pike crits enemies pinned to a wall, the Lash at its tip, the Maul crits stunned enemies, and so on. Ranged weapons refill their
   ammunition when you land melee hits.
-- **Builds.** Scrolls raise Fervor, Cunning or Resolve; each item scales with one or two of them. Items have levels,
+- **Builds.** Scrolls raise Fervor, Cunning or Resolve; each item scales with one or two of them, and the three
+  multiply your health, so spreading scrolls keeps you alive (see **How combat scales**). Items have levels,
   four rarities and rolled affixes. Rites (one per rest stop) change how you play for the rest of the life.
 - **Between biomes** you reach the Lull: refill the flask, bank resonance with the Tuner for permanent unlocks
   (the forge's upgrade chances, more flasks, and the gear whose blueprints you have found), take a rite, refine
@@ -139,7 +140,8 @@ The run follows the level kit's world graph (`src/world/world.js`, with each bio
   Second Toll, the Reliquary to the Weir from the Third.
 - **A rest stop on every edge.** The Lull sits between every two levels.
 - **Per-level numbers.** Enemy density stays at 0.55-1.2 and does not climb with depth. Danger comes from the
-  tier instead (1 at the start up to 5.6 at the crown, the kit's depth curve scaled to this game's combat). Loot
+  tier instead: about +3 a depth, from 1 at the start to 27 at the crown, plus 0-7 more toward a level's far end
+  (see **How combat scales**). Loot
   level is 1 + 0.75 a depth, and each biome has either an elite room or wandering elites, rarely both.
 - **Difficulty steps** (the tolls), each opened by beating the crown on the one before:
 
@@ -153,6 +155,57 @@ The run follows the level kit's world graph (`src/world/world.js`, with each bio
 | Last | +3 | 3 | +0.1 | +2 | dry | |
 
   The Tuner sells a fourth flask (the kit's 0-4 charges).
+
+## How combat scales
+
+The numbers follow the level kit's combat rules (`src/game/scaling.js`). `tests/validate.mjs` checks the curves,
+the life tables and every weapon's DPS.
+
+- **One damage formula.** A hit is the move's power x a 0.9-1.1 roll x the item bonus x the hero's tier, then the
+  bonuses (affixes, rites, rage), which add up rather than multiply. A crit is x2 times the move's own crit
+  multiplier: 1.5 for the Pike, Lash, Needle and Rime Sigil, 1.5 then 2 for the Maul, 2 for the Rook Bow. Keen adds
+  0.35 to that multiplier.
+- **Tiers.** Enemies take their level's tier (Undercroft 1, Rookery Heights 3, the Chandlery 7, the Bellfounder 12,
+  the Foundry 14, the Weir 19, the Gaoler 22, the Bellframe 24, the crown 27), plus up to 2-7 more deeper into the
+  level. Your own damage tier is 1 + the scrolls read in the weapon's best stat.
+
+| Tier | Your damage | Enemy damage | Enemy life |
+| --- | --- | --- | --- |
+| 1 | x1 | x1 | x1 |
+| 5 | x1.75 | x4.5 | x2 |
+| 10 | x3.5 | x12.9 | x4.2 |
+| 20 | x14.2 | x58.9 | x14.2 |
+
+- **Health answers enemy damage.** Health is 100 x a multiplier for each stat, and the three multiply. The first
+  scroll adds +0.65 (Fervor), +0.5 (Cunning) or +0.7 (Resolve), and each scroll after adds a little less. Four in each
+  stat gives about 3,700 health; all twelve in one gives about 750. A run hands out about 22 scrolls: at least 3 in
+  every biome and 2 from each boss. With them, a regular enemy's blow costs about 5-15% of your health at every
+  depth.
+- **Items.** Level and quality add damage: +33% at level 3, +67% at 5, +125% at 7, +192% at 11, with each
+  quality upgrade worth two levels. Rarity is worth its affixes only.
+- **Weapons** sit in the kit's archetype bands (its DPS formula, at tier 1):
+
+| Weapon | Kit archetype | DPS |
+| --- | --- | --- |
+| Tide Sabre | starter blade (25 / 30 / 40) | 136 |
+| Gutter Fangs | dual blades | 130 |
+| Verger's Needle | fast blade with a crit opener | 163 |
+| Tallow Cleaver | charged blade | 139 |
+| Bellrope Lash | long reach | 135 |
+| Bargeman's Pike | spear | 209 |
+| Founder's Maul | heavy two-hander (95 / 150) | 201 |
+| Rook Bow, Sparrow Knives, Rime Sigil | bow / thrown | 67-80 |
+| Smelter's Hand-cannon | crossbow | 140 |
+
+- **Enemies** start at the kit's archetype numbers: 100-150 life for most, 30-40 for flyers and swarmers, 200-300 for
+  shielders and brutes, and blows of 10-15 (20 for a brute). An elite has +420 base life and one more tier. Bosses
+  carry 10-70% more life from the Second Toll, and elites 20-60% more from the Third.
+- **Flask, rally, breach.** The flask takes 0.67 s to drink and heals 60%, with 0.5 s before the next. After 1.2 s
+  unhurt, a hit opens a rally pool at your life before it: 80% of each blow can be won back, every weapon hit heals
+  12% of its damage (at most 20% of your health), and the pool drains 8% of your health a second after 0.3 s.
+  Damage dealt while an enemy winds up builds breach (x2 for the Maul, x0.08 on elites); at 100 it is stunned
+  for 1.4 s. Touching an enemy only pushes you. Damage reduction never passes 30%, and a trap never takes more than 30%
+  of your health in one hit.
 
 ## Combat feel
 

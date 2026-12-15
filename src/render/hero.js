@@ -63,7 +63,7 @@ export function heroAnim(p) {
   else if (p.state === 'climb') { name = 'climb'; if (HERO.climb) i = Math.floor((((p.runPhase % TAU) + TAU) % TAU) / TAU * HERO.climb.n) % HERO.climb.n; }
   else if (p.state === 'ledge') { name = 'mantle'; tick = (p.stateT / MOVE.mantleTime) * (HERO.mantle ? total(HERO.mantle) : 1); }
   else if (p.state === 'slam') { if (p.slamT > 0) { name = 'plungeWind'; tick = (0.1 - p.slamT) * 60; } else { name = 'plunge'; tick = p.stateT * 60; } }
-  else if (p.state === 'heal') { name = 'drink'; tick = (p.stateT / 0.7) * (HERO.drink ? total(HERO.drink) : 1); }
+  else if (p.state === 'heal') { name = 'drink'; tick = (p.stateT / 0.67) * (HERO.drink ? total(HERO.drink) : 1); /* the kit's 0.67 s drink */ }
   else if (p.state === 'guard') { name = 'guard'; tick = p.stateT * 60; }
   else if (p.state === 'attack' && a) { name = attackAnim(p, a); if (HERO[name]) tick = attackTick(HERO[name], a.move, a.t); }
   else if (p.hurtT > 0) { name = 'hurt'; tick = (0.28 - p.hurtT) * 60; }

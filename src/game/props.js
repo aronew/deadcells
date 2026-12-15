@@ -350,7 +350,7 @@ const PROP_TYPES = {
     init: (p, s) => { p.w = 13; p.h = 17; p.breakable = true; p.loot = s.loot; p.kindV = (Math.random() * 3) | 0; },
     hit: (p, g, dir) => {
       p.dead = true; g.fx.debris(p.x, p.y - 8, 10, '#6a5a4a'); g.fx.dust(p.x, p.y - 4, 5); g.audio.play('pot');
-      if (p.loot === 'brass') dropBrass(g, p.x, p.y - 6, Math.round(rnd(4, 9) * g.run.tier));
+      if (p.loot === 'brass') dropBrass(g, p.x, p.y - 6, Math.round(rnd(4, 9) * (1 + (g.biome.depth || 0))));
       else if (p.loot === 'food') g.pickups.push({ type: 'food', x: p.x, y: p.y, t: 0 });
     },
     draw: (p, ctx) => {

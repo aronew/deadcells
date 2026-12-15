@@ -12,11 +12,13 @@ import { T, isSolidTile, SPIKE, F_LIQUID } from '../world/tiles.js';
 import { moveBody, lineOfSight, groundBelow, boxHitsSolid } from './physics.js';
 import { hurtPlayer, newStatus, tickStatus, hitEnemy, blast, applyStatus } from './combat.js';
 import { hasAffix } from './items.js';
+import { SCALE, BREACH } from './scaling.js';
+import { diffStep } from '../world/world.js';
 import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, drawFigure, drawGloomwing, drawSkitter, drawSpitter } from '../render/rig.js';
 import { dropBrass, dropResonance, dropFood, dropBlueprint } from './entities.js';
 
-export const hpScale = (tier) => Math.pow(1.42, Math.max(0, tier - 1));
-export const dmgScale = (tier) => Math.pow(1.22, Math.max(0, tier - 1));
+// enemy life and damage follow the kit's tier curves (scaling.js)
+export const hpScale = SCALE.mobLife, dmgScale = SCALE.mobDamage;
 
 // The kit's shared-brain numbers (seconds, and cells turned into pixels).
 export const AI = {
@@ -33,8 +35,7 @@ export const AI = {
   telegraph: 0.32,                               // the "!" before release
   superTail: 0.52, superAfter: 0.2,              // no flinch at the end of a wind-up and just after
   staggerRadius: 25 * T, staggerFactor: 0.6,     // same-type pack stagger
-  breachAt: 100, breachStun: 1.4, breachDecay: 20, eliteBreachMul: 0.08,
-  breachLife: 0.45,                              // port: breach 100 = this share of the mob's life
+  breachAt: BREACH.at, breachStun: BREACH.stun, breachDecay: BREACH.decay, eliteBreachMul: BREACH.elite,
   microStunMax: 0.1,                             // a flinch blocks starting attacks only
   contactPushEvery: 0.3, contactStun: 0.1,
   enrageAt: 0.55, enrageSelfStun: 1, enrageStunOthers: 0.35,
@@ -53,12 +54,13 @@ export function spawnShock(e, g, dmg, speed = 235) {
 }
 
 // ------------------------------------------------------------------ attack data
-const ELITE_QUAKE = { id: 'quake', range: 120, vrange: 28, windup: 0.8, active: 0.1, recover: 0.75, cd: 6.5, w: 0.8, tele: 'r', dmg: 18, reach: 34, a0: -3.0, a1: 1.5, heavy: true,
+export const ELITE_LIFE = 420;   // [m]
+const ELITE_QUAKE = { id: 'quake', range: 120, vrange: 28, windup: 0.8, active: 0.1, recover: 0.75, cd: 6.5, w: 0.8, tele: 'r', dmg: 15, reach: 34, a0: -3.0, a1: 1.5, heavy: true,
   release: (e, g) => spawnShock(e, g, 14 * e.dmgMul) };
 
 function fireBolt(e, g, A) {
   const a = A.aim ?? 0, hand = { x: e.x + e.facing * 10, y: e.y - e.h * 0.62 };
-  g.shoot({ kind: 'bolt', owner: 'enemy', x: hand.x, y: hand.y, vx: Math.cos(a) * 340, vy: Math.sin(a) * 340, gravity: 40, dmg: 11 * e.dmgMul, life: 1.6, attacker: e });
+  g.shoot({ kind: 'bolt', owner: 'enemy', x: hand.x, y: hand.y, vx: Math.cos(a) * 340, vy: Math.sin(a) * 340, gravity: 40, dmg: 12 * e.dmgMul, life: 1.6, attacker: e });
   g.audio.play('bow', 0.6, 0.85);
 }
 // The aim is fixed where the hero stood when the wind-up began: stepping out of the line is the answer.
@@ -69,62 +71,62 @@ function aimTick(e, g, dt, phase, A) {
 
 export const ENEMY_DEFS = {
   husk: {
-    name: 'Drowned Husk', look: 'husk', brain: 'walker', w: 14, h: 32, hp: 58, speed: 58, poise: 22, brass: 5, weapon: 'hook', turn: 0.3, blood: '#8fe0c0',
+    name: 'Drowned Husk', look: 'husk', brain: 'walker', w: 14, h: 32, hp: 120, speed: 58, poise: 22, brass: 5, weapon: 'hook', turn: 0.3, blood: '#8fe0c0',
     attacks: [
-      { id: 'swipe', range: 34, windup: 0.52, active: 0.12, recover: 0.6, cd: 1.3, tele: 'y', dmg: 13, reach: 30, a0: -2.4, a1: 1.0, lunge: 120 },
-      { id: 'flail', range: 30, windup: 0.3, active: 0.1, recover: 0.75, cd: 3.4, w: 0.5, tele: 'y', dmg: 9, reach: 28, a0: 1.2, a1: -1.6, lunge: 60, next: 'flail2' },
-      { id: 'flail2', chainOnly: true, windup: 0.26, active: 0.1, recover: 0.8, tele: 'y', dmg: 11, reach: 30, a0: -2.2, a1: 1.2, lunge: 110 },
+      { id: 'swipe', range: 34, windup: 0.52, active: 0.12, recover: 0.6, cd: 1.3, tele: 'y', dmg: 10, reach: 30, a0: -2.4, a1: 1.0, lunge: 120 },
+      { id: 'flail', range: 30, windup: 0.3, active: 0.1, recover: 0.75, cd: 3.4, w: 0.5, tele: 'y', dmg: 7, reach: 28, a0: 1.2, a1: -1.6, lunge: 60, next: 'flail2' },
+      { id: 'flail2', chainOnly: true, windup: 0.26, active: 0.1, recover: 0.8, tele: 'y', dmg: 8, reach: 30, a0: -2.2, a1: 1.2, lunge: 110 },
     ],
   },
   lunger: {
-    name: 'Gaffer', look: 'lunger', brain: 'walker', w: 13, h: 34, hp: 50, speed: 84, poise: 34, brass: 7, weapon: 'pike', turn: 0.75, keep: 70, blood: '#e0705a',
+    name: 'Gaffer', look: 'lunger', brain: 'walker', w: 13, h: 34, hp: 110, speed: 84, poise: 34, brass: 7, weapon: 'pike', turn: 0.75, keep: 70, blood: '#e0705a',
     attacks: [
-      { id: 'lunge', range: 170, min: 48, vrange: 26, windup: 0.6, active: 0.32, recover: 0.85, cd: 2.2, tele: 'y', dmg: 17, reach: 30, anim: 'thrust', dash: 460, up: 30, kb: 240, slash: false,
+      { id: 'lunge', range: 170, min: 48, vrange: 26, windup: 0.6, active: 0.32, recover: 0.85, cd: 2.2, tele: 'y', dmg: 15, reach: 30, anim: 'thrust', dash: 460, up: 30, kb: 240, slash: false,
         tick: (e, g, dt, ph) => { if (ph === 'active' && Math.random() < 0.7) g.fx.part({ x: e.x - e.facing * 8, y: e.y - rnd(4, 24), vx: -e.facing * 40, vy: 0, life: 0.2, max: 0.2, size: 2, color: '#ffb0a0', gravity: 0, drag: 2, shrink: true }); if (ph === 'active' && e.hitWall) e.atk.t = 99; },
         end: (e) => { e.vx *= 0.2; } },
-      { id: 'jab', range: 44, windup: 0.36, active: 0.1, recover: 0.5, cd: 1.5, tele: 'y', dmg: 10, reach: 40, anim: 'thrust', lunge: 60, up: 30, slash: false },
+      { id: 'jab', range: 44, windup: 0.36, active: 0.1, recover: 0.5, cd: 1.5, tele: 'y', dmg: 8, reach: 40, anim: 'thrust', lunge: 60, up: 30, slash: false },
     ],
   },
   archer: {
-    name: 'Rook-keeper', look: 'archer', brain: 'ranged', w: 13, h: 33, hp: 38, speed: 64, poise: 15, brass: 6, offhand: 'bow', turn: 0.35, vsight: 150, tooClose: 84, far: 290, blood: '#c9a0ff',
+    name: 'Rook-keeper', look: 'archer', brain: 'ranged', w: 13, h: 33, hp: 90, speed: 64, poise: 15, brass: 6, offhand: 'bow', turn: 0.35, vsight: 150, tooClose: 84, far: 290, blood: '#c9a0ff',
     attacks: [{ id: 'shoot', range: 310, vrange: 150, windup: 0.85, active: 0.05, recover: 0.5, cd: 2.5, tele: 'y', anim: 'shoot', bow: true, twoHand: true, aimLine: true, sound: null, tick: aimTick, release: fireBolt }],
   },
   warden: {
-    name: 'Bulwark', look: 'warden', brain: 'walker', w: 17, h: 37, hp: 105, speed: 42, poise: 85, guard: 100, brass: 11, weapon: 'mace', shield: 'tower', turn: 0.45, kbResist: 0.5, blood: '#d8b45a',
+    name: 'Bulwark', look: 'warden', brain: 'walker', w: 17, h: 37, hp: 200, speed: 42, poise: 85, guard: 100, brass: 11, weapon: 'mace', shield: 'tower', turn: 0.45, kbResist: 0.5, blood: '#d8b45a',
     attacks: [
-      { id: 'bash', range: 34, windup: 0.42, active: 0.12, recover: 0.7, cd: 2.0, tele: 'y', dmg: 12, reach: 26, anim: 'thrust', lunge: 190, kb: 300, slash: false, up: 34 },
-      { id: 'crush', range: 46, windup: 0.75, active: 0.14, recover: 0.95, cd: 2.6, tele: 'y', dmg: 23, reach: 40, a0: -2.9, a1: 1.3, heavy: true, lunge: 70 },
+      { id: 'bash', range: 34, windup: 0.42, active: 0.12, recover: 0.7, cd: 2.0, tele: 'y', dmg: 10, reach: 26, anim: 'thrust', lunge: 190, kb: 300, slash: false, up: 34 },
+      { id: 'crush', range: 46, windup: 0.75, active: 0.14, recover: 0.95, cd: 2.6, tele: 'y', dmg: 15, reach: 40, a0: -2.9, a1: 1.3, heavy: true, lunge: 70 },
     ],
   },
   tallow: {
-    name: 'Tallowman', look: 'tallow', brain: 'ranged', w: 17, h: 34, hp: 54, speed: 46, poise: 30, brass: 8, weapon: 'pot', turn: 0.5, vsight: 160, tooClose: 70, far: 230, blood: '#f4e8c0',
+    name: 'Tallowman', look: 'tallow', brain: 'ranged', w: 17, h: 34, hp: 100, speed: 46, poise: 30, brass: 8, weapon: 'pot', turn: 0.5, vsight: 160, tooClose: 70, far: 230, blood: '#f4e8c0',
     attacks: [{ id: 'lob', range: 250, vrange: 170, windup: 0.62, active: 0.05, recover: 0.7, cd: 2.7, tele: 'r', anim: 'throw', sound: 'throw',
       release: (e, g, A) => { const sx = e.x + e.facing * 8, sy = e.y - e.h * 0.9, v = lobVelocity(sx, sy, A.tx, A.ty - 4, 720);
-        g.shoot({ kind: 'firepot', owner: 'enemy', x: sx, y: sy, vx: v.vx, vy: v.vy, gravity: 720, dmg: 13 * e.dmgMul, life: 3, explode: 'enemyfire', arc: true, attacker: e, r: 5 }); } }],
+        g.shoot({ kind: 'firepot', owner: 'enemy', x: sx, y: sy, vx: v.vx, vy: v.vy, gravity: 720, dmg: 15 * e.dmgMul, life: 3, explode: 'enemyfire', arc: true, attacker: e, r: 5 }); } }],
     onDeath: (e, g) => { g.addZone({ type: 'fire', owner: 'enemy', x: e.x, y: e.y, w: 50, life: 2.6, dmg: 4 * e.dmgMul }); g.fx.burst(e.x, e.y - 16, 16, { color: '#ffb060', speed: 140, life: 0.5, glow: true }); },
   },
   chanter: {
-    name: 'Cantor', look: 'chanter', brain: 'ranged', w: 13, h: 36, hp: 46, speed: 40, poise: 20, brass: 10, weapon: 'censer', turn: 0.2, vsight: 170, tooClose: 60, far: 260, blink: true, blood: '#c08aff',
+    name: 'Cantor', look: 'chanter', brain: 'ranged', w: 13, h: 36, hp: 110, speed: 40, poise: 20, brass: 10, weapon: 'censer', turn: 0.2, vsight: 170, tooClose: 60, far: 260, blink: true, blood: '#c08aff',
     attacks: [
       { id: 'sigil', range: 280, vrange: 170, windup: 0.6, active: 0.05, recover: 0.6, cd: 3.0, tele: 'r', anim: 'cast', sound: 'cast',
         release: (e, g, A) => { const n = e.elite ? 3 : 1;
-          for (let i = 0; i < n; i++) g.addZone({ type: 'sigil', x: A.tx + (i - (n - 1) / 2) * 52, y: g.groundAt(A.tx, A.ty - 8), r: 20, h: 96, delay: 0.85 + i * 0.12, life: 2, dmg: 15 * e.dmgMul, attacker: e, color: '#c08aff' }); } },
+          for (let i = 0; i < n; i++) g.addZone({ type: 'sigil', x: A.tx + (i - (n - 1) / 2) * 52, y: g.groundAt(A.tx, A.ty - 8), r: 20, h: 96, delay: 0.85 + i * 0.12, life: 2, dmg: 12 * e.dmgMul, attacker: e, color: '#c08aff' }); } },
       { id: 'wisps', range: 300, vrange: 170, windup: 0.7, active: 0.05, recover: 0.5, cd: 5.5, w: 0.7, tele: 'y', anim: 'cast', sound: 'cast',
-        release: (e, g) => { for (const d of [-0.5, 0.5]) g.shoot({ kind: 'wisp', owner: 'enemy', x: e.x, y: e.y - e.h - 4, vx: e.facing * 70, vy: -90 * (d + 1), homing: 2.0, accel: 60, maxSpeed: 150, dmg: 9 * e.dmgMul, life: 4, attacker: e }); } },
+        release: (e, g) => { for (const d of [-0.5, 0.5]) g.shoot({ kind: 'wisp', owner: 'enemy', x: e.x, y: e.y - e.h - 4, vx: e.facing * 70, vy: -90 * (d + 1), homing: 2.0, accel: 60, maxSpeed: 150, dmg: 8 * e.dmgMul, life: 4, attacker: e }); } },
     ],
   },
   thrall: {
-    name: 'Kiln Thrall', look: 'thrall', brain: 'walker', w: 24, h: 46, hp: 250, speed: 36, poise: 170, superArmor: true, brass: 22, weapon: null, turn: 1.0, kbResist: 0.15, blood: '#ffb060', res: 0.5,
+    name: 'Kiln Thrall', look: 'thrall', brain: 'walker', w: 24, h: 46, hp: 300, speed: 36, poise: 170, superArmor: true, brass: 22, weapon: null, turn: 1.0, kbResist: 0.15, blood: '#ffb060', res: 0.5,
     attacks: [
-      { id: 'slam', range: 60, windup: 0.95, active: 0.12, recover: 1.0, cd: 2.6, tele: 'r', dmg: 26, reach: 46, a0: -3.0, a1: 1.5, heavy: true, twoHand: true, release: (e, g) => spawnShock(e, g, 15 * e.dmgMul) },
+      { id: 'slam', range: 60, windup: 0.95, active: 0.12, recover: 1.0, cd: 2.6, tele: 'r', dmg: 20, reach: 46, a0: -3.0, a1: 1.5, heavy: true, twoHand: true, release: (e, g) => spawnShock(e, g, 12 * e.dmgMul) },
       { id: 'vent', range: 120, min: 24, windup: 0.7, active: 0.5, recover: 0.8, cd: 4.2, tele: 'r', anim: 'cast', sound: 'vent', dmg: 0,
         release: (e, g) => { g.addZone({ type: 'fire', owner: 'enemy', x: e.x + e.facing * 62, y: e.y, w: 104, life: 2.4, dmg: 6 * e.dmgMul }); g.fx.burst(e.x + e.facing * 14, e.y - 26, 26, { color: '#ffb060', speed: 320, dir: e.facing > 0 ? 0.15 : Math.PI - 0.15, spread: 0.5, life: 0.4, glow: true, gravity: 200 });
-          const p = g.player; if (Math.abs(p.x - (e.x + e.facing * 60)) < 60 && Math.abs(p.y - e.y) < 40) hurtPlayer(g, { dmg: 14 * e.dmgMul, x: e.x, attacker: e, unblockable: true, status: { burn: 1 } }); } },
+          const p = g.player; if (Math.abs(p.x - (e.x + e.facing * 60)) < 60 && Math.abs(p.y - e.y) < 40) hurtPlayer(g, { dmg: 12 * e.dmgMul, x: e.x, attacker: e, unblockable: true, status: { burn: 1 } }); } },
     ],
   },
   gloomwing: {
-    name: 'Gloomwing', brain: 'flyer', w: 14, h: 12, hp: 20, speed: 120, poise: 5, brass: 4, flying: true, vsight: 200, allSeeing: true, noBack: true, blood: '#8a70b0',
-    attacks: [{ id: 'swoop', range: 150, vrange: 150, windup: 0.44, active: 0.42, recover: 0.55, cd: 2.2, tele: 'y', dmg: 9, sound: 'screech',
+    name: 'Gloomwing', brain: 'flyer', w: 14, h: 12, hp: 40, speed: 120, poise: 5, brass: 4, flying: true, vsight: 200, allSeeing: true, noBack: true, blood: '#8a70b0',
+    attacks: [{ id: 'swoop', range: 150, vrange: 150, windup: 0.44, active: 0.42, recover: 0.55, cd: 2.2, tele: 'y', dmg: 10, sound: 'screech',
       tick: (e, g, dt, ph, A) => {
         const p = g.player;
         if (ph === 'windup') { e.vx = approach(e.vx, 0, 600 * dt); e.vy = approach(e.vy, -30, 600 * dt); if (!A.dir) { const dx = A.tx - e.x, dy = A.ty - p.h * 0.5 - (e.y - 6), d = Math.hypot(dx, dy) || 1; A.dir = [dx / d, dy / d]; } }
@@ -136,8 +138,8 @@ export const ENEMY_DEFS = {
       } }],
   },
   skitter: {
-    name: 'Skitterling', brain: 'walker', w: 12, h: 9, hp: 14, speed: 118, poise: 4, brass: 2, drops: true, turn: 0.28, keep: 30, noBack: true, blood: '#b0e890', res: 0.06,
-    attacks: [{ id: 'hop', range: 78, vrange: 40, windup: 0.26, active: 0.1, recover: 0.45, cd: 1.3, tele: 'none', dmg: 7, sound: 'hop',
+    name: 'Skitterling', brain: 'walker', w: 12, h: 9, hp: 30, speed: 118, poise: 4, brass: 2, drops: true, turn: 0.28, keep: 30, noBack: true, blood: '#b0e890', res: 0.06,
+    attacks: [{ id: 'hop', range: 78, vrange: 40, windup: 0.26, active: 0.1, recover: 0.45, cd: 1.3, tele: 'none', dmg: 6, sound: 'hop',
       release: (e, g, A) => { e.vx = e.facing * 215; e.vy = -235; e.onGround = false; A.hold = true; },
       tick: (e, g, dt, ph, A) => {
         if (ph !== 'hold' && ph !== 'active') return;
@@ -147,7 +149,7 @@ export const ENEMY_DEFS = {
       } }],
   },
   spitter: {
-    name: 'Brine Polyp', brain: 'ceiling', w: 16, h: 22, hp: 30, speed: 0, poise: 999, brass: 5, flying: true, rooted: true, vsight: 260, allSeeing: true, noBack: true, blood: '#9dff6a',
+    name: 'Brine Polyp', brain: 'ceiling', w: 16, h: 22, hp: 70, speed: 0, poise: 999, brass: 5, flying: true, rooted: true, vsight: 260, allSeeing: true, noBack: true, blood: '#9dff6a',
     attacks: [{ id: 'spit', range: 270, vrange: 280, windup: 0.6, active: 0.05, recover: 0.5, cd: 2.5, tele: 'r', sound: 'spit',
       release: (e, g, A) => { const sx = e.x, sy = e.y - 2, v = lobVelocity(sx, sy, A.tx, A.ty - 6, 620, 0.5, 1.0);
         g.shoot({ kind: 'glob', owner: 'enemy', x: sx, y: sy, vx: v.vx, vy: v.vy, gravity: 620, dmg: 10 * e.dmgMul, life: 3, explode: 'glob', arc: true, attacker: e, r: 4 }); } }],
@@ -242,6 +244,9 @@ function brainCeiling(e, g, dt) {
 const BRAINS = { walker: brainWalker, ranged: brainRanged, flyer: brainFlyer, ceiling: brainCeiling };
 
 // ------------------------------------------------------------------ the enemy
+// Base numbers follow the kit's archetypes at tier 1 (reference/enemies.md): life 100-150 for most,
+// 30-40 for flyers and swarmers, 200-300 for shielders and brutes; strongest hits 10-15 (20 for a
+// brute). All growth after that comes from tiers (scaling.js).
 export class Enemy {
   constructor(g, type, s, defs = ENEMY_DEFS) {
     const def = defs[type];
@@ -254,9 +259,13 @@ export class Enemy {
     this.scale = this.elite ? 1.26 : 1;
     this.w = def.w * this.scale; this.h = def.h * this.scale;
     this.x = s.x; this.y = s.y; this.vx = 0; this.vy = 0; this.onGround = false; this.hitWall = 0;
-    this.maxHp = Math.round(def.hp * hpScale(this.tier) * (this.elite ? 3.6 : 1));
+    // [m] an elite has +420 base life and one more tier (given at placement); at high difficulty elites
+    // and bosses carry extra life on top (world.js)
+    const d = g.run ? g.run.difficulty || 0 : 0;
+    const extra = def.boss ? diffStep('bossLife', d) : this.elite ? diffStep('eliteLife', d) : 0;
+    this.maxHp = Math.round((def.hp + (this.elite ? ELITE_LIFE : 0)) * hpScale(this.tier) * (1 + extra));
     this.hp = this.maxHp;
-    this.dmgMul = dmgScale(this.tier) * (this.elite ? 1.25 : 1);
+    this.dmgMul = dmgScale(this.tier);
     this.facing = Math.random() < 0.5 ? -1 : 1;
     this.st = newStatus();
     this.aggro = false; this.alertT = 0; this.bored = 0;
@@ -326,14 +335,15 @@ export class Enemy {
     return A.released ? A.t - A.a.windup < AI.superAfter : A.a.windup - A.t <= AI.superTail;
   }
   // Damage taken during a wind-up builds breach; at 100 it interrupts with a 1.4 s stun.
-  addBreach(dmg) {
+  // [m] breach += damage x (1 + the strike's breach bonus), x 0.08 on elites
+  addBreach(dmg, bonus = 0) {
     if (!this.windingUp() || this.def.boss || this.dead) return;
-    this.breach += dmg * 100 / (AI.breachLife * this.maxHp) * (this.elite ? AI.eliteBreachMul : 1 - (this.def.breachRes ?? 0));
+    this.breach += Math.round(dmg) * clamp(1 + bonus, 0, 10) * (this.elite ? AI.eliteBreachMul : 1 - (this.def.breachRes ?? 0));
     if (this.breach < AI.breachAt) return;
     const g = this.g;
     this.breach = 0;
     this.stunFor(AI.breachStun);
-    g.fx.slow(0.3, 0.4); g.fx.addShake(5);
+    g.fx.slow(BREACH.slow, 0.4); g.fx.addShake(5);
     g.fx.text(this.x, this.y - this.h - 10, 'BREACH', { color: '#ffd76a', size: 9 });
     g.fx.ring(this.x, this.y - this.h / 2, { r: 34, color: '#ffd76a', life: 0.25, width: 3 });
     g.audio.play('break');

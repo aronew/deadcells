@@ -1,15 +1,16 @@
 // Damage rules shared by everything that can hit or be hit.
 import { clamp, rnd } from '../core/util.js';
 import { T, isSolidTile } from '../world/tiles.js';
-import { RARITY, hasAffix, levelMult, adjLevel } from './items.js';
+import { RARITY, hasAffix, itemMult, adjLevel } from './items.js';
+import { SCALE, CRIT, DEFENCE, rollPower } from './scaling.js';
 
 export const newStatus = () => ({ bleed: 0, bleedT: 0, bleedDps: 0, burn: 0, burnDps: 0, poison: 0, poisonDps: 0, frost: 0, frostT: 0, frozen: 0, thaw: 0, root: 0 });
 
 export function applyStatus(e, status, scale = 1) {
   const st = e.st;
   if (!status) return;
-  if (status.bleed) { st.bleed = Math.min(5, st.bleed + status.bleed); st.bleedT = 4; st.bleedDps = Math.max(st.bleedDps, 3.2 * scale); }
-  if (status.burn) { st.burn = Math.max(st.burn, 3); st.burnDps = Math.max(st.burnDps, 7 * scale); }
+  if (status.bleed) { st.bleed = Math.min(5, st.bleed + status.bleed); st.bleedT = 4; st.bleedDps = Math.max(st.bleedDps, 4.5 * scale); }
+  if (status.burn) { st.burn = Math.max(st.burn, 3); st.burnDps = Math.max(st.burnDps, 10 * scale); }
   if (status.poison) { st.poison = Math.max(st.poison, 3.5); st.poisonDps = Math.max(st.poisonDps, status.poison); }
   if (status.frost && st.thaw <= 0 && !(e.def && e.def.boss && st.frozen <= 0 && status.frost < 2 && st.frost >= 1 && false)) {
     st.frost += status.frost; st.frostT = 3.5;
@@ -58,33 +59,37 @@ export function hitEnemy(g, e, h) {
       return { blocked: true, dmg: 0 };
     }
   }
-  // ---- numbers
-  let dmg = h.dmg;
+  // ---- numbers: the kit's formula (scaling.js). h.dmg arrives as power x item bonus x the hero's tier;
+  // here it gets the 0.9-1.1 roll, the bonuses (which add up) and the crit
+  let dmg = h.src === 'dot' ? h.dmg : rollPower(h.dmg);
   let crit = !!h.crit;
   if (p.critNext > 0 && h.src !== 'dot') { crit = true; if (h.src === 'melee') p.critNext = 0; }
+  let bonus = 0;
   if (item) {
-    if (hasAffix(item, 'brutal')) dmg *= 1.2;
-    if (hasAffix(item, 'vsBleed') && e.st.bleed > 0) dmg *= 1.4;
-    if (hasAffix(item, 'vsBurn') && e.st.burn > 0) dmg *= 1.4;
-    if (hasAffix(item, 'vsFrost') && (e.st.frost > 0 || e.st.frozen > 0)) dmg *= 1.4;
+    if (hasAffix(item, 'brutal')) bonus += 0.2;
+    if (hasAffix(item, 'vsBleed') && e.st.bleed > 0) bonus += 0.4;
+    if (hasAffix(item, 'vsBurn') && e.st.burn > 0) bonus += 0.4;
+    if (hasAffix(item, 'vsFrost') && (e.st.frost > 0 || e.st.frozen > 0)) bonus += 0.4;
   }
   if (h.src !== 'dot') {
-    if (p.perks.has('opening') && e.hp >= e.maxHp) dmg *= 1.6;
-    if (p.perks.has('kindling') && e.st.burn > 0) dmg *= 1.25;
-    if (p.perks.has('glassbell')) dmg *= 1.3;
-    if (p.perks.has('momentum') && h.src === 'melee') dmg *= 1 + Math.min(0.3, p.comboHits * 0.06);
-    if (p.rage > 0) dmg *= 1.25;
+    if (p.perks.has('opening') && e.hp >= e.maxHp) bonus += 0.6;
+    if (p.perks.has('kindling') && e.st.burn > 0) bonus += 0.25;
+    if (p.perks.has('glassbell')) bonus += 0.3;
+    if (p.perks.has('momentum') && h.src === 'melee') bonus += Math.min(0.3, p.comboHits * 0.06);
+    if (p.rage > 0) bonus += 0.25;
   }
-  if (crit) dmg *= hasAffix(item, 'keen') ? 2.35 : 2;
+  dmg *= 1 + bonus;
+  // [m] a crit is x2 times the strike's own multiplier; Keen adds 0.35 to that multiplier
+  if (crit) dmg *= CRIT.base * ((h.critMul || 1) + (hasAffix(item, 'keen') ? 0.35 : 0));
   if (e.st.frozen > 0 && h.src === 'melee') { e.st.frozen = 0; }           // a blow shatters the ice
   dmg = Math.max(1, Math.round(dmg));
   e.hp -= dmg;
   e.flash = h.src === 'dot' ? Math.max(e.flash, 0.3) : 1; e.lastHit = g.time;
   // damage taken is threat; during a wind-up it is also breach
   if (e.def.boss) { if (!e.aggro) e.notice(true); }
-  else { e.addThreat(dmg, 50); if (h.src !== 'dot' || e.windingUp()) e.addBreach(dmg * (h.breach ? 2 : 1)); }
+  else { e.addThreat(dmg, 50); if (h.src !== 'dot' || e.windingUp()) e.addBreach(dmg, h.breachBonus ?? (h.breach ? 1 : 0)); }
   if (!e.def.boss) e.checkEnrage();
-  const scale = levelMult(item ? adjLevel(item) : Math.max(1, g.run.tier)) * p.statMult(item ? item.def.stats : ['cunning']);
+  const scale = (item ? itemMult(item) : 1) * p.statMult(item ? item.def.stats : ['cunning']);
   if (h.status) applyStatus(e, h.status, scale);
   if (item && h.src !== 'dot') {
     if (hasAffix(item, 'addBleed')) applyStatus(e, { bleed: 1 }, scale);
@@ -117,8 +122,8 @@ export function hitEnemy(g, e, h) {
     fx.text(e.x, e.y - e.h - 2, Math.max(1, Math.round(h.shown || dmg)), { color: h.color || '#ff9a7a', size: 7, vy: -40, life: 0.5 });
   }
   // ---- what landing a blow gives back
+  if (h.src === 'melee' || h.src === 'ranged') p.onWeaponHit(dmg);
   if (h.src === 'melee') {
-    p.onMeleeHit(dmg, e);
     for (const w of p.weapons) if (w && w.ammoMax && w.ammo < w.ammoMax) w.ammo++;
     for (const s of p.skills) if (s && s.cd > 0) s.cd = Math.max(0, s.cd - 0.3);
   }
@@ -181,7 +186,7 @@ export function hurtPlayer(g, h) {
       fx.text(p.x, p.y - 46, 'PARRY', { color: '#ffffff', size: 10 });
       if (h.attacker && !h.attacker.dead && !h.ranged && !h.attacker.def.boss) h.attacker.stunFor(1.7);
       if (h.attacker && h.attacker.def.boss && !h.ranged) { h.attacker.poise += 120; }
-      if (hasAffix(shield, 'resound')) blast(g, p.x, p.y - 16, 70, 10 * levelMult(adjLevel(shield)) * p.statMult(['resolve']), { status: { stun: 1.2 }, color: '#ffe9a8', item: shield, kb: 240 });
+      if (hasAffix(shield, 'resound')) blast(g, p.x, p.y - 16, 70, 15 * itemMult(shield) * p.statMult(['resolve']), { status: { stun: 1.2 }, color: '#ffe9a8', item: shield, kb: 240 });
       if (p.perks.has('counterweight')) for (const s of p.skills) if (s) s.cd = Math.max(0, s.cd - 3);
       return 'parry';
     }
@@ -192,24 +197,28 @@ export function hurtPlayer(g, h) {
     fx.sparks(p.x + p.facing * 10, p.y - 20, p.facing > 0 ? 0 : Math.PI, 8, '#dfe8f4'); fx.stop(0.04); fx.addShake(2);
     fx.text(p.x, p.y - 44, dmgB, { color: '#c8d2e0', size: 8 });
     g.audio.play('clang');
-    if (hasAffix(shield, 'thorns') && h.attacker && !h.attacker.dead) hitEnemy(g, h.attacker, { dmg: 12 * levelMult(adjLevel(shield)) * p.statMult(['resolve']), src: 'skill', item: shield, poise: 40 });
+    if (hasAffix(shield, 'thorns') && h.attacker && !h.attacker.dead) hitEnemy(g, h.attacker, { dmg: 18 * itemMult(shield) * p.statMult(['resolve']), src: 'skill', item: shield, poise: 40 });
     if (p.hp <= 0) p.hp = 1;
     return 'block';
   }
   // ---- a clean hit
   let dmg = h.dmg;
-  if (p.perks.has('tempered')) dmg *= 0.85;
+  // [m] damage reduction never passes 30%; a trap never takes more than 30% of max life in one hit
+  const reduce = Math.min(DEFENCE.reduceCap, p.perks.has('tempered') ? 0.15 : 0);
+  dmg *= 1 - reduce;
+  if (h.src === 'hazard') dmg = Math.min(dmg, p.maxHp * DEFENCE.trapCap);
   if (p.curse > 0 && h.src !== 'dot') { dmg = p.hp + p.barrier + 999; fx.text(p.x, p.y - 50, 'THE CURSE TAKES YOU', { color: '#ff5a8a', size: 9, life: 1.4 }); }
   dmg = Math.max(1, Math.round(dmg));
   if (p.barrier > 0) { const a = Math.min(p.barrier, dmg); p.barrier -= a; dmg -= a; }
   // mercy: one blow cannot take you from healthy to dead
   if (dmg >= p.hp && p.hp > p.maxHp * 0.3 && p.mercyT <= 0 && !(p.curse > 0)) { dmg = p.hp - 1; p.mercyT = 30; fx.text(p.x, p.y - 52, 'a breath from death', { color: '#ffd76a', size: 7, life: 1.2 }); }
+  const before = p.hp;
   p.hp -= dmg;
-  if (h.status) applyStatus(p, h.status, 0.45 + 0.2 * g.run.tier);
+  // statuses on the hero scale like enemy damage (bleed and burn bases are sized for the hero's weapons)
+  if (h.status) applyStatus(p, h.status, 0.46 * (h.attacker && h.attacker.dmgMul ? h.attacker.dmgMul : SCALE.mobDamage(g.run.tier || 1)));
   if (h.src === 'dot' && g.time - (p.dotTextT || 0) > 0.5) { p.dotTextT = g.time; fx.text(p.x, p.y - 42, dmg, { color: h.color || '#ff9a7a', size: 7, vy: -36, life: 0.5 }); }
   if (h.src !== 'dot') {
-    p.rally = Math.min(p.maxHp - Math.max(0, p.hp), p.rally + dmg * 0.8);
-    p.rallyDelay = p.perks.has('tempered') ? 1.4 : 0.7;
+    p.rallyHit(before, dmg);
     p.invuln = 0.75; p.hurtT = 0.28; p.comboHits = 0;
     p.vx = dir * (h.kb ?? 190); if (h.lift !== 0) p.vy = Math.min(p.vy, -(h.lift ?? 150));
     p.interrupt();

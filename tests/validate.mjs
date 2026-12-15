@@ -6,6 +6,9 @@ import { BIOMES } from '../src/world/biomes.js';
 import { LOOT as ECON, BIOME_LOOT, priceOf, prettify } from '../src/world/loot.js';
 import { buildReach, gridView } from '../src/world/reach.js';
 import { checkWorld, runLengths, exitsAt, diffStep, MAX_DIFFICULTY } from '../src/world/world.js';
+import { SCALE, lifeMult, heroLife, itemDamageBonus, moveDps, DPS_BANDS } from '../src/game/scaling.js';
+import { ITEMS } from '../src/game/items.js';
+import { ENEMY_DEFS } from '../src/game/enemies.js';
 import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE } from '../src/world/tiles.js';
 
 const args = process.argv.slice(2);
@@ -124,6 +127,31 @@ for (let d = 0; d <= MAX_DIFFICULTY; d++) {
   const runs = runLengths(d), b = runs.map((r) => r.biomes), bosses = new Set(runs.map((r) => r.bosses));
   if (bosses.size !== 1 || !bosses.has(3)) err('world', `difficulty ${d}: a run meets ${[...bosses].join('/')} bosses, the kit has 3`);
   if (d === 0 || d === MAX_DIFFICULTY) console.log(`  difficulty ${d}: ${runs.length} routes, ${Math.min(...b)}-${Math.max(...b)} biomes and 3 bosses each`);
+}
+
+// combat and scaling (the kit's combat rules): the curves, the hero's life tables, the item bonus and
+// every weapon's DPS inside its category's measured band
+console.log('== combat and scaling');
+{
+  const near = (a, b, tol = 0.01) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+  const curve = { 2: [1.15, 1.69, 1.21], 5: [1.749, 4.517, 2.014], 10: [3.518, 12.923, 4.158], 20: [14.232, 58.872, 14.155] };
+  for (const [t, [h, md, ml]] of Object.entries(curve)) {
+    if (!near(SCALE.hero(+t), h) || !near(SCALE.mobDamage(+t), md) || !near(SCALE.mobLife(+t), ml)) err('scaling', `tier ${t} off the kit's curves`);
+  }
+  const life = { 2: [1.65, 1.5, 1.7], 5: [3.485, 2.875, 3.729], 10: [6.162, 4.75, 6.873], 30: [12.088, 7.25, 16.483] };
+  for (const [t, v] of Object.entries(life)) ['fervor', 'cunning', 'resolve'].forEach((st, i) => { if (!near(lifeMult(st, +t), v[i])) err('scaling', `${st} life at tier ${t}: ${lifeMult(st, +t).toFixed(3)} (kit ${v[i]})`); });
+  if (Math.round(heroLife({ fervor: 4, cunning: 4, resolve: 4 })) < 3600 || Math.round(heroLife({ fervor: 11, cunning: 0, resolve: 0 })) > 800) err('scaling', 'spread scrolls must give far more health than stacked ones');
+  [[3, 0.33], [5, 0.67], [7, 1.25], [11, 1.92], [19, 3.75]].forEach(([adj, v]) => { if (!near(itemDamageBonus(adj), v, 0.02)) err('scaling', `item bonus at ${adj}: ${itemDamageBonus(adj).toFixed(2)} (kit ${v})`); });
+  const rows = [];
+  for (const [id, d] of Object.entries(ITEMS)) {
+    if (!d.moves) continue;
+    const cat = d.cat || 'melee', [lo, , hi] = DPS_BANDS[cat], dps = moveDps(d.moves);
+    if (dps < lo || dps > hi) err('weapons', `${id}: ${dps.toFixed(0)} DPS outside the kit's ${cat} band ${lo}-${hi}`);
+    for (const m of d.moves) if (m.hit[0] < 0 || m.hit[1] > m.t || (m.critMul || 1) < 1 || (m.critMul || 1) > 3) err('weapons', `${id}: a move off the kit's frame rules`);
+    rows.push(`${id} ${dps.toFixed(0)}`);
+  }
+  console.log('  weapon DPS (kit formula): ' + rows.join(', '));
+  for (const [id, d] of Object.entries(ENEMY_DEFS)) if (d.hp < 20 || d.hp > 400) err('enemies', `${id}: base life ${d.hp} outside the kit's archetype range`);
 }
 
 console.log('== templates');
@@ -252,6 +280,7 @@ function checkLoot(L, biome, seed, tag) {
   }
   if (E.blueprints.length > (boss ? 1 : 2) || new Set(E.blueprints).size !== E.blueprints.length) err(tag, `blueprints ${E.blueprints.join(',')}`);
   if (E.twoStat > ECON.twoStatMax) err(tag, 'too many two-stat scrolls');
+  if (!boss && !biome.rest && L.spawns.filter((q) => q.type === 'scroll').length < ECON.minScrolls) err(tag, `fewer than ${ECON.minScrolls} scrolls`);
   const again = generateLevel(biome, seed, { sigils: { rootcall: true }, altarMisses: 6, difficulty: DIFF }).loot;
   if (JSON.stringify(again) !== JSON.stringify(E)) err(tag, 'the same seed gave different loot');
 }

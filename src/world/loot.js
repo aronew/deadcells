@@ -40,6 +40,7 @@ export const LOOT = {
   altar: { base: 0.02, perMiss: 0.15, minDepth: 2 },   // [m] not near the entrance
   // scrolls
   twoStatMax: 2, twoStatChance: 0.4,               // [m] 0-2 two-stat scrolls per biome
+  minScrolls: 3,                                   // [m] about 22 a run: 3 a biome and 2 a boss
   pairBias: [100, 10], pairBiasStep: 40,           // [m] pairs without your lowest stat 100 : 10
   // blueprints
   blueprintChance: { always: 1, common: 0.1, uncommon: 0.017, rare: 0.004, legendary: 0.0003 },   // [m]
@@ -208,6 +209,17 @@ export function planLoot(level, biome, seed, ctx = {}) {
       if (c) { spawns.push({ type: 'scroll', x: (c.x + 0.5) * 24, y: (c.y + 1) * 24, room: room.id, bonus: true }); out.bonusScroll = true; break; }
     }
   }
+  // [m] a run carries about 22 scrolls (13 single + 9 two-stat): with two from each boss, a biome needs
+  // at least 3, so a biome whose rooms hold fewer gets the rest on floors in random rooms
+  if (!boss && !biome.rest && ctx.floorSpot) {
+    const rooms = rng.shuffle(level.rooms.filter((r) => r.role === 'combat' || r.role === 'treasure' || r.role === 'vault'));
+    for (const room of rooms) {
+      if (spawns.filter((q) => q.type === 'scroll').length >= LOOT.minScrolls) break;
+      const c = ctx.floorSpot(level, room, rng, spawns);
+      if (c) spawns.push({ type: 'scroll', x: (c.x + 0.5) * 24, y: (c.y + 1) * 24, room: room.id });
+    }
+  }
+  out.scrolls = spawns.filter((q) => q.type === 'scroll').length;
   // scrolls: up to two of the spots hold a two-stat scroll
   for (const s of rng.shuffle(spawns.filter((q) => q.type === 'scroll'))) {
     if (out.twoStat < LOOT.twoStatMax && rng.chance(LOOT.twoStatChance)) { s.two = true; out.twoStat++; }

@@ -6,7 +6,7 @@
 //   script.*Constraint  which side the parent may join a room from (kit constraint names)
 //   script.rewards      reward rooms; op defaults to branchOrAddBetween (inline 2/3, dead end 1/3)
 //   script.eliteRoom    chance of an elite room; eliteWander the chance of a wandering elite instead
-//   script.density      enemy density (0.55-1.2 in the kit); extraTiers the tier gained by the far end
+//   script.density      enemy density (0.55-1.2 in the kit)
 //   roster              rows in order, signature enemy first; qf is the quantity factor; minDifficulty
 //                       keeps a row out below that difficulty step
 //   depth               the biome's layer in the world graph (world.js); exits lead to the next layer,
@@ -24,7 +24,7 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'treasure', chance: 0.05 },
         { type: 'shop' }, { type: 'vault', count: 2 }, { type: 'cursed', chance: 0.1, minDist: 2 },
       ],
-      eliteRoom: 0.05, density: 0.8, extraTiers: 0.5,
+      eliteRoom: 0.05, density: 0.8,
     },
     exits: [{ to: 'rookery' }, { to: 'sump', gate: 'rootcall' }],
     secrets: [1, 2], doorChance: 0.5,
@@ -55,7 +55,7 @@ export const BIOMES = {
         { type: 'treasure', op: 'branchBetween' }, { type: 'vault', count: 2, op: 'branchBetween' },
         { type: 'shop', op: 'branchBetween' }, { type: 'cursed', chance: 0.35, op: 'branchBetween', minDist: 2 },
       ],
-      eliteRoom: 1, density: 0.9, extraTiers: 0.75,
+      eliteRoom: 1, density: 0.9,
     },
     // the kit's one sideways link: the Rookery also opens onto the Sump, its neighbour in the same layer
     exits: [{ to: 'chandlery' }, { to: 'gallows' }, { to: 'sump', side: true }],
@@ -89,7 +89,7 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
         { type: 'cursed', chance: 0.6, minDist: 2 },
       ],
-      eliteRoom: 1, density: 1, extraTiers: 0.75,
+      eliteRoom: 1, density: 1,
     },
     exits: [{ to: 'gallows' }, { to: 'chandlery', minDifficulty: 1 }],
     secrets: [2, 3], doorChance: 0.35,
@@ -138,7 +138,7 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
         { type: 'cursed', chance: 0.5, minDist: 2 },
       ],
-      eliteRoom: 0, eliteWander: 0.75, density: 0.95, extraTiers: 0.75,
+      eliteRoom: 0, eliteWander: 0.75, density: 0.95,
     },
     exits: [{ to: 'weir' }, { to: 'reliquary', side: true }, { to: 'scriptorium', gate: 'rootcall' }],
     secrets: [1, 2], doorChance: 0.4,
@@ -170,7 +170,7 @@ export const BIOMES = {
         { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop', count: 2 },
         { type: 'cursed', chance: 0.8, minDist: 2 },
       ],
-      eliteRoom: 0.8, eliteWander: 0.2, density: 1.05, extraTiers: 0.75,
+      eliteRoom: 0.8, eliteWander: 0.2, density: 1.05,
     },
     exits: [{ to: 'scriptorium' }, { to: 'weir', minDifficulty: 2 }],
     secrets: [3, 4], doorChance: 0.6,
@@ -205,7 +205,7 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop' },
         { type: 'cursed', chance: 0.3, minDist: 2 },
       ],
-      eliteRoom: 0, eliteWander: 0.7, density: 1.1, extraTiers: 0.75,
+      eliteRoom: 0, eliteWander: 0.7, density: 1.1,
     },
     exits: [{ to: 'founder' }],
     secrets: [1, 3], doorChance: 0.5,
@@ -238,7 +238,7 @@ export const BIOMES = {
         { type: 'treasure', op: 'branchBetween' }, { type: 'vault', count: 3, op: 'branchBetween' },
         { type: 'shop', op: 'branchBetween' }, { type: 'cursed', chance: 0.4, op: 'branchBetween', minDist: 2 },
       ],
-      eliteRoom: 0.9, density: 0.7, extraTiers: 0.75,
+      eliteRoom: 0.9, density: 0.7,
     },
     exits: [{ to: 'founder' }],
     secrets: [1, 2], doorChance: 0.4,
@@ -271,7 +271,7 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
         { type: 'cursed', chance: 0.5, minDist: 2 },
       ],
-      eliteRoom: 0, eliteWander: 0.8, density: 0.75, extraTiers: 0.75,
+      eliteRoom: 0, eliteWander: 0.8, density: 0.75,
     },
     exits: [{ to: 'gaol' }],
     secrets: [2, 3], doorChance: 0.4,
@@ -302,7 +302,7 @@ export const BIOMES = {
         { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
         { type: 'cursed', chance: 0.6, minDist: 2 },
       ],
-      eliteRoom: 1, eliteWander: 0.1, density: 1.15, extraTiers: 0.75,
+      eliteRoom: 1, eliteWander: 0.1, density: 1.15,
     },
     exits: [{ to: 'gaol' }],
     secrets: [3, 4], doorChance: 0.6,
@@ -353,7 +353,7 @@ export const BIOMES = {
         { type: 'treasure', minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop' },
         { type: 'cursed', chance: 0.5, minDist: 2 },
       ],
-      eliteRoom: 0, eliteWander: 0.9, density: 0.85, extraTiers: 0.75,
+      eliteRoom: 0, eliteWander: 0.9, density: 0.85,
     },
     exits: [{ to: 'crown' }],
     secrets: [1, 2], doorChance: 0.45,
@@ -413,8 +413,17 @@ export const BIOME_ORDER = Object.keys(BIOMES).filter((id) => !BIOMES[id].rest).
 // Enemy tier by depth. The kit's tiers climb about 3 a depth with a jump at each boss (1, 3-4, 6-7,
 // 11-13, 12-14, 19-20, 21-22, 24, 26-27); here the same shape is scaled onto this game's own curves
 // (enemies.js hpScale/dmgScale), 0.177 of our tier per kit tier, so the Crown sits at 5.6.
-export const TIER_BY_DEPTH = [1, 1.44, 1.97, 2.95, 3.12, 4.27, 4.63, 5.07, 5.6];
-for (const b of Object.values(BIOMES)) b.tier = b.rest ? 0 : TIER_BY_DEPTH[b.depth];
+// [m] enemy tiers, the kit's per-level numbers (data/levels.json): the level's base tier, about +3 a
+// depth, then extra tiers gained from the entrance to the far end (game/scaling.js has the curves)
+export const TIERS = {
+  undercroft: [1, 2], rookery: [3, 4], sump: [4, 3], chandlery: [7, 6], gallows: [6, 7], founder: [12, 0],
+  foundry: [14, 4], reliquary: [13, 5], weir: [19, 4], scriptorium: [20, 4], gaol: [22, 0], bellframe: [24, 3], crown: [27, 0],
+};
+for (const b of Object.values(BIOMES)) {
+  const [tier, extra] = TIERS[b.id] || [1, 0];
+  b.tier = b.rest ? 0 : tier;
+  if (b.script) b.script.extraTiers = extra;
+}
 // The stat scroll a difficulty step adds to a biome [m]: from step 2 ('hard') at depths 1-2, from step
 // 3 ('very hard') deeper; the start biome and the bosses get none.
 for (const b of Object.values(BIOMES)) if (!b.rest && !b.boss && b.depth > 0) b.bonusScrollFrom = b.depth <= 2 ? 2 : 3;

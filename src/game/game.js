@@ -3,6 +3,9 @@ import { RNG, clamp } from '../core/util.js';
 import { T, F_VINE } from '../world/tiles.js';
 import { BIOMES, FIRST_BIOME } from '../world/biomes.js';
 import { DIFFICULTY, MAX_DIFFICULTY, diffStep, exitsAt } from '../world/world.js';
+import { heroLife } from './scaling.js';
+// the hero's health once a scroll of this stat is read (the kit's multiplied life tables)
+const lifeAfter = (p, id) => Math.round(heroLife({ ...p.stats, [id]: p.stats[id] + 1 }) * (p.perks.has('glassbell') ? 0.75 : 1));
 import { generateLevel, growVine } from '../world/levelgen.js';
 import { Level } from '../world/level.js';
 import { Fx } from './fx.js';
@@ -355,7 +358,7 @@ export class Game {
     this.openMenu({ kind: 'cards', title: pr.two ? 'A scroll of two virtues' : 'A scroll of the drowned', sub: pr.two ? 'It can teach one of these two.' : 'Choose what it teaches you.', cancellable: true,
       options: ids.map((id) => {
         const s = STATS[id], scaled = [...p.weapons, ...p.skills].filter((it) => it && it.def.stats.includes(id)).map((it) => it.def.name);
-        return { label: `${s.name}  ${p.stats[id]} > ${p.stats[id] + 1}`, color: s.color, icon: 'icon/scroll_' + id, desc: [s.blurb, `+13% damage for ${s.name} gear`, `+${Math.round(s.hp * Math.pow(0.93, p.scrolls) * 100)}% health`, scaled.length ? 'Empowers: ' + scaled.join(', ') : 'Nothing you carry uses it'],
+        return { label: `${s.name}  ${p.stats[id]} > ${p.stats[id] + 1}`, color: s.color, icon: 'icon/scroll_' + id, desc: [s.blurb, `+15% damage for ${s.name} gear`, `Health ${p.maxHp} > ${lifeAfter(p, id)}`, scaled.length ? 'Empowers: ' + scaled.join(', ') : 'Nothing you carry uses it'],
           action: () => { p.addScroll(id); pr.used = true; this.audio.play('scroll'); this.fx.ring(p.x, p.y - 18, { r: 70, color: s.color, life: 0.5, width: 3 }); this.fx.burst(p.x, p.y - 20, 20, { color: s.color, speed: 120, life: 0.7, glow: true, gravity: -60 }); this.closeMenu(); } };
       }) });
   }
@@ -388,7 +391,7 @@ export class Game {
         ...forgeOpts,
         ...list.map((u) => ({ label: u.name, desc: [u.desc], tag: String(u.cost), disabled: m.resonance < u.cost, itemId: u.item,
           icon: u.item ? 'icon/' + itemArtKey({ def: ITEMS[u.item] }) : /flask/.test(u.id) ? 'icon/flask' : null,
-          action: () => { m.resonance -= u.cost; if (u.item) m.unlocked.push(u.item); else m.upgrades[u.id] = true; if (u.id === 'flask2' || u.id === 'flask3') { p.flaskMax++; p.flask++; } this.saveMeta(); this.audio.play('scroll'); this.menuTuner(); } })),
+          action: () => { m.resonance -= u.cost; if (u.item) m.unlocked.push(u.item); else m.upgrades[u.id] = true; if (u.id === 'flask2' || u.id === 'flask3' || u.id === 'flask4') { p.flaskMax++; p.flask++; } this.saveMeta(); this.audio.play('scroll'); this.menuTuner(); } })),
         { label: list.length || forgeOpts.length ? 'Leave' : hidden ? 'Find more blueprints, then come back. Leave' : 'There is nothing left to teach you. Leave', action: () => this.closeMenu() },
       ] });
     this.menu.sel = Math.min(sel, this.menu.options.length - 1);

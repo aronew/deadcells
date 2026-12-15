@@ -331,7 +331,7 @@ export class Background {
     // weather: lightning bursts of 3-7 flashes every 3-7 s, 0.1-0.3 s apart
     this.storm = this.vis.weather === 'storm' ? { next: 2 + Math.random() * 3, flashes: [], last: 0 } : null;
     this.flash = 0;
-    const seed = biome.id.length * 131 + biome.tier * 17 + 7;
+    const seed = biome.id.length * 131 + (biome.depth + 1) * 17 + 7;
     this.fog = layerCanvas(512, 96, (x) => {
       for (let k = 0; k < 26; k++) {
         const fx = (hash2(k, 11, seed) * 512) | 0, fy = 22 + hash2(k, 12, seed) * 54, r = 30 + hash2(k, 13, seed) * 60;

@@ -1,18 +1,25 @@
 // Gear: weapons, shields and skills. Every weapon has its own move set (frame data) and its own
 // rule for critical hits - that rule is the weapon's identity and tells you how to play it.
+// Powers follow the roguevania kit's weapon archetypes (scaling.js): a fast blade 25-55 a hit, a heavy
+// weapon 100-250 with long charges and x1.5-2 crits, a spear that front-loads its charge; each weapon's
+// DPS (the kit's formula) sits in its category's measured band, and a crit is x2 x the move's critMul.
 import { T } from '../world/tiles.js';
 import { LOOT, priceOf } from '../world/loot.js';
+import { SCALE, itemDamageBonus } from './scaling.js';
 
 export const STATS = {
-  fervor: { name: 'Fervor', color: '#f0604c', hp: 0.07, blurb: 'Blades and fury.' },
-  cunning: { name: 'Cunning', color: '#b684f5', hp: 0.05, blurb: 'Range, traps and tricks.' },
-  resolve: { name: 'Resolve', color: '#6ad08a', hp: 0.12, blurb: 'Weight, shields and staying power.' },
+  // the kit's might, cunning and grit: each scroll raises the stat's tier, which sets the damage of
+  // its gear (x1.15 a tier) and multiplies your health (scaling.js)
+  fervor: { name: 'Fervor', color: '#f0604c', blurb: 'Blades and fury.' },
+  cunning: { name: 'Cunning', color: '#b684f5', blurb: 'Range, traps and tricks.' },
+  resolve: { name: 'Resolve', color: '#6ad08a', blurb: 'Weight, shields and staying power.' },
 };
 export const RARITY = [
-  { id: 'plain', name: 'Plain', color: '#aeb8c6', affixes: 0, mult: 1 },
-  { id: 'fine', name: 'Fine', color: '#58d6c9', affixes: 1, mult: 1.05 },
-  { id: 'rare', name: 'Rare', color: '#b684f5', affixes: 2, mult: 1.1 },
-  { id: 'relic', name: 'Relic', color: '#ffd76a', affixes: 3, mult: 1.2 },
+  // rarity is worth its affixes; damage comes from level and quality alone (the kit's item bonus)
+  { id: 'plain', name: 'Plain', color: '#aeb8c6', affixes: 0 },
+  { id: 'fine', name: 'Fine', color: '#58d6c9', affixes: 1 },
+  { id: 'rare', name: 'Rare', color: '#b684f5', affixes: 2 },
+  { id: 'relic', name: 'Relic', color: '#ffd76a', affixes: 3 },
 ];
 
 const behind = (p, e) => e.facing === Math.sign(e.x - p.x) && !e.def.noBack;
@@ -26,29 +33,29 @@ export const ITEMS = {
     blurb: 'Three clean cuts.', critText: 'The third cut always crits.',
     crit: (c) => c.moveIndex === 2,
     moves: [
-      { t: 0.3, hit: [0.07, 0.15], dmg: 17, reach: 38, a0: -2.2, a1: 0.9, lunge: 80, poise: 25 },
-      { t: 0.3, hit: [0.07, 0.15], dmg: 19, reach: 38, a0: 1.1, a1: -2.0, lunge: 80, poise: 25 },
-      { t: 0.46, hit: [0.14, 0.24], dmg: 30, reach: 44, a0: -2.5, a1: 1.2, lunge: 130, poise: 50, big: true },
+      { t: 0.27, hit: [0.07, 0.15], dmg: 25, reach: 38, a0: -2.2, a1: 0.9, lunge: 80, poise: 25 },
+      { t: 0.27, hit: [0.07, 0.15], dmg: 30, reach: 38, a0: 1.1, a1: -2.0, lunge: 80, poise: 25 },
+      { t: 0.42, hit: [0.14, 0.24], dmg: 40, reach: 44, a0: -2.5, a1: 1.2, lunge: 130, poise: 50, big: true },
     ],
   },
   fangs: {
-    name: 'Gutter Fangs', kind: 'melee', stats: ['fervor', 'cunning'], hold: 'fangs', tier: 1,
+    name: 'Gutter Fangs', kind: 'melee', cat: 'dual', stats: ['fervor', 'cunning'], hold: 'fangs', tier: 1,
     blurb: 'A flurry of short stabs.', critText: 'Crits when you strike from behind.',
     crit: (c) => behind(c.player, c.enemy),
     moves: [
-      { t: 0.19, hit: [0.04, 0.1], dmg: 9, reach: 28, a0: -1.2, a1: 0.7, lunge: 60, poise: 10 },
-      { t: 0.19, hit: [0.04, 0.1], dmg: 9, reach: 28, a0: 0.9, a1: -1.0, lunge: 60, poise: 10 },
-      { t: 0.19, hit: [0.04, 0.1], dmg: 10, reach: 28, a0: -1.2, a1: 0.7, lunge: 60, poise: 10 },
-      { t: 0.36, hit: [0.1, 0.18], dmg: 18, reach: 34, a0: -2.0, a1: 1.3, lunge: 140, poise: 30, big: true },
+      { t: 0.23, hit: [0.04, 0.1], dmg: 22, reach: 28, a0: -1.2, a1: 0.7, lunge: 60, poise: 10 },
+      { t: 0.23, hit: [0.04, 0.1], dmg: 22, reach: 28, a0: 0.9, a1: -1.0, lunge: 60, poise: 10 },
+      { t: 0.23, hit: [0.04, 0.1], dmg: 24, reach: 28, a0: -1.2, a1: 0.7, lunge: 60, poise: 10 },
+      { t: 0.4, hit: [0.1, 0.18], dmg: 40, reach: 34, a0: -2.0, a1: 1.3, lunge: 140, poise: 30, big: true },
     ],
   },
   maul: {
-    name: "Founder's Maul", kind: 'melee', stats: ['resolve'], hold: 'maul', tier: 2,
+    name: "Founder's Maul", kind: 'melee', cat: 'heavy', stats: ['resolve'], hold: 'maul', tier: 2,
     blurb: 'Slow, and it ends arguments. Breaks guards.', critText: 'Crits stunned, frozen or snared enemies.',
     crit: (c) => disabled(c.enemy),
     moves: [
-      { t: 0.62, hit: [0.26, 0.36], dmg: 44, reach: 46, a0: -2.7, a1: 1.3, lunge: 60, poise: 95, heavy: true, twoHand: true, breach: true, big: true },
-      { t: 0.8, hit: [0.36, 0.46], dmg: 66, reach: 50, a0: -3.0, a1: 1.5, lunge: 90, poise: 150, heavy: true, twoHand: true, breach: true, big: true, quake: 64 },
+      { t: 0.62, hit: [0.26, 0.36], dmg: 95, critMul: 1.5, reach: 46, a0: -2.7, a1: 1.3, lunge: 60, poise: 95, heavy: true, twoHand: true, breach: true, big: true },
+      { t: 0.8, hit: [0.36, 0.46], dmg: 150, critMul: 2, reach: 50, a0: -3.0, a1: 1.5, lunge: 90, poise: 150, heavy: true, twoHand: true, breach: true, big: true, quake: 64 },
     ],
   },
   pike: {
@@ -56,9 +63,9 @@ export const ITEMS = {
     blurb: 'Long thrusts that run enemies through.', critText: 'Crits enemies pinned against a wall.',
     crit: (c) => c.pinned,
     moves: [
-      { t: 0.36, hit: [0.12, 0.2], dmg: 20, reach: 64, anim: 'thrust', lunge: 50, poise: 30, thin: true },
-      { t: 0.36, hit: [0.12, 0.2], dmg: 22, reach: 64, anim: 'thrust', lunge: 50, poise: 30, thin: true, aim: -0.25 },
-      { t: 0.52, hit: [0.2, 0.3], dmg: 36, reach: 72, anim: 'thrust', lunge: 190, poise: 60, thin: true, big: true, push: 260 },
+      { t: 0.36, hit: [0.12, 0.2], dmg: 55, critMul: 1.5, reach: 64, anim: 'thrust', lunge: 50, poise: 30, thin: true },
+      { t: 0.36, hit: [0.12, 0.2], dmg: 60, critMul: 1.5, reach: 64, anim: 'thrust', lunge: 50, poise: 30, thin: true, aim: -0.25 },
+      { t: 0.52, hit: [0.2, 0.3], dmg: 90, critMul: 1.5, reach: 72, anim: 'thrust', lunge: 190, poise: 60, thin: true, big: true, push: 260 },
     ],
   },
   lash: {
@@ -66,8 +73,8 @@ export const ITEMS = {
     blurb: 'Reaches across the room and past any shield.', critText: 'Crits at the very tip.',
     crit: (c) => c.dist > c.move.reach * 0.66,
     moves: [
-      { t: 0.46, hit: [0.18, 0.26], dmg: 23, reach: 112, anim: 'whip', a0: -2.2, a1: 0.2, poise: 20, ignoreShield: true, thin: true },
-      { t: 0.5, hit: [0.2, 0.28], dmg: 27, reach: 118, anim: 'whip', a0: -2.6, a1: 0.3, poise: 30, ignoreShield: true, thin: true, big: true },
+      { t: 0.46, hit: [0.18, 0.26], dmg: 50, critMul: 1.5, reach: 112, anim: 'whip', a0: -2.2, a1: 0.2, poise: 20, ignoreShield: true, thin: true },
+      { t: 0.5, hit: [0.2, 0.28], dmg: 58, critMul: 1.5, reach: 118, anim: 'whip', a0: -2.6, a1: 0.3, poise: 30, ignoreShield: true, thin: true, big: true },
     ],
   },
   needle: {
@@ -75,9 +82,9 @@ export const ITEMS = {
     blurb: 'Quick thrusts. Rewards footwork.', critText: 'Crits for a moment after a roll or a parry.',
     crit: (c) => c.player.afterRoll > 0 || c.player.riposte > 0,
     moves: [
-      { t: 0.22, hit: [0.05, 0.11], dmg: 12, reach: 48, anim: 'thrust', lunge: 70, poise: 15, thin: true },
-      { t: 0.22, hit: [0.05, 0.11], dmg: 12, reach: 48, anim: 'thrust', lunge: 70, poise: 15, thin: true, aim: -0.2 },
-      { t: 0.34, hit: [0.09, 0.16], dmg: 20, reach: 54, anim: 'thrust', lunge: 150, poise: 30, thin: true, big: true },
+      { t: 0.22, hit: [0.05, 0.11], dmg: 28, critMul: 1.5, reach: 48, anim: 'thrust', lunge: 70, poise: 15, thin: true },
+      { t: 0.22, hit: [0.05, 0.11], dmg: 28, critMul: 1.5, reach: 48, anim: 'thrust', lunge: 70, poise: 15, thin: true, aim: -0.2 },
+      { t: 0.34, hit: [0.09, 0.16], dmg: 40, critMul: 1.5, reach: 54, anim: 'thrust', lunge: 150, poise: 30, thin: true, big: true },
     ],
   },
   cleaver: {
@@ -85,34 +92,34 @@ export const ITEMS = {
     blurb: 'Opens wounds that keep bleeding.', critText: 'Crits enemies below 40% health.',
     crit: (c) => c.enemy.hp < c.enemy.maxHp * 0.4,
     moves: [
-      { t: 0.38, hit: [0.12, 0.2], dmg: 22, reach: 36, a0: -2.3, a1: 1.1, lunge: 70, poise: 40, status: { bleed: 1 } },
-      { t: 0.5, hit: [0.18, 0.28], dmg: 31, reach: 38, a0: -2.8, a1: 1.3, lunge: 110, poise: 60, status: { bleed: 2 }, big: true },
+      { t: 0.38, hit: [0.12, 0.2], dmg: 42, reach: 36, a0: -2.3, a1: 1.1, lunge: 70, poise: 40, status: { bleed: 1 } },
+      { t: 0.5, hit: [0.18, 0.28], dmg: 55, reach: 38, a0: -2.8, a1: 1.3, lunge: 110, poise: 60, status: { bleed: 2 }, big: true },
     ],
   },
   // ------------------------------------------------------------ ranged (ammo comes back when you land melee hits)
   bow: {
-    name: 'Rook Bow', kind: 'ranged', stats: ['cunning'], hold: 'bow', tier: 0, ammo: 6,
+    name: 'Rook Bow', kind: 'ranged', cat: 'bow', stats: ['cunning'], hold: 'bow', tier: 0, ammo: 6,
     blurb: 'A patient weapon.', critText: 'Crits from more than six tiles away.',
     crit: (c) => c.dist > T * 6,
-    moves: [{ t: 0.42, hit: [0.2, 0.2], dmg: 26, anim: 'shoot', bow: true, twoHand: true, shot: { kind: 'arrow', speed: 540, gravity: 220, life: 1.4 } }],
+    moves: [{ t: 0.42, hit: [0.2, 0.2], dmg: 32, critMul: 2, anim: 'shoot', bow: true, twoHand: true, shot: { kind: 'arrow', speed: 540, gravity: 220, life: 1.4 } }],
   },
   knives: {
-    name: 'Sparrow Knives', kind: 'ranged', stats: ['cunning', 'fervor'], hold: 'knives', tier: 1, ammo: 8,
+    name: 'Sparrow Knives', kind: 'ranged', cat: 'bow', stats: ['cunning', 'fervor'], hold: 'knives', tier: 1, ammo: 8,
     blurb: 'Fast, light, and they open veins.', critText: 'Crits bleeding enemies.',
     crit: (c) => c.enemy.st.bleed > 0,
-    moves: [{ t: 0.2, hit: [0.06, 0.06], dmg: 11, anim: 'shoot', shot: { kind: 'knife', speed: 480, gravity: 120, life: 0.9, status: { bleed: 1 } } }],
+    moves: [{ t: 0.2, hit: [0.06, 0.06], dmg: 16, anim: 'shoot', shot: { kind: 'knife', speed: 480, gravity: 120, life: 0.9, status: { bleed: 1 } } }],
   },
   cannon: {
-    name: "Smelter's Hand-cannon", kind: 'ranged', stats: ['cunning', 'resolve'], hold: 'cannon', tier: 2, ammo: 3,
+    name: "Smelter's Hand-cannon", kind: 'ranged', cat: 'crossbow', stats: ['cunning', 'resolve'], hold: 'cannon', tier: 2, ammo: 3,
     blurb: 'A fistful of hot slag. Kicks like a mule.', critText: 'Crits at point-blank range.',
     crit: (c) => c.dist < 44,
-    moves: [{ t: 0.6, hit: [0.12, 0.12], dmg: 10, anim: 'shoot', recoil: 210, shot: { kind: 'slag', speed: 520, gravity: 0, life: 0.26, count: 6, spread: 0.42, kb: 260, poise: 30 } }],
+    moves: [{ t: 0.6, hit: [0.12, 0.12], dmg: 14, anim: 'shoot', recoil: 210, shot: { kind: 'slag', speed: 520, gravity: 0, life: 0.26, count: 6, spread: 0.42, kb: 260, poise: 30 } }],
   },
   rime: {
-    name: 'Rime Sigil', kind: 'ranged', stats: ['cunning'], hold: 'rime', tier: 2, ammo: 5,
+    name: 'Rime Sigil', kind: 'ranged', cat: 'bow', stats: ['cunning'], hold: 'rime', tier: 2, ammo: 5,
     blurb: 'A bolt of cold that slows, then freezes.', critText: 'Crits frozen enemies.',
     crit: (c) => c.enemy.st.frozen > 0,
-    moves: [{ t: 0.36, hit: [0.14, 0.14], dmg: 15, anim: 'shoot', shot: { kind: 'rime', speed: 400, gravity: 0, life: 1.1, status: { frost: 1 }, pierce: 1 } }],
+    moves: [{ t: 0.36, hit: [0.14, 0.14], dmg: 24, critMul: 1.5, anim: 'shoot', shot: { kind: 'rime', speed: 400, gravity: 0, life: 1.1, status: { frost: 1 }, pierce: 1 } }],
   },
   // ------------------------------------------------------------ shield
   buckler: {
@@ -122,19 +129,19 @@ export const ITEMS = {
   },
   // ------------------------------------------------------------ skills (cooldowns; melee hits shorten them)
   firepot: {
-    name: 'Wax Firepot', kind: 'skill', shop: 'grenade', stats: ['cunning', 'fervor'], tier: 0, cd: 9, dmg: 26,
+    name: 'Wax Firepot', kind: 'skill', shop: 'grenade', stats: ['cunning', 'fervor'], tier: 0, cd: 9, dmg: 38,
     blurb: 'Lobbed pot. Bursts, burns, and leaves the floor alight.', use: 'firepot',
   },
   rimeflask: {
-    name: 'Rime Flask', kind: 'skill', shop: 'grenade', stats: ['cunning'], tier: 1, cd: 11, dmg: 8,
+    name: 'Rime Flask', kind: 'skill', shop: 'grenade', stats: ['cunning'], tier: 1, cd: 11, dmg: 12,
     blurb: 'Freezes everything in the blast solid.', use: 'rimeflask',
   },
   snare: {
-    name: 'Jaw Snare', kind: 'skill', shop: 'trap', stats: ['resolve', 'cunning'], tier: 0, cd: 8, dmg: 30,
+    name: 'Jaw Snare', kind: 'skill', shop: 'trap', stats: ['resolve', 'cunning'], tier: 0, cd: 8, dmg: 44,
     blurb: 'Set it down. The first thing to step in is held and bled.', use: 'snare',
   },
   totem: {
-    name: 'Chime Totem', kind: 'skill', shop: 'trap', stats: ['cunning'], tier: 2, cd: 14, dmg: 9,
+    name: 'Chime Totem', kind: 'skill', shop: 'trap', stats: ['cunning'], tier: 2, cd: 14, dmg: 13,
     blurb: 'Plants a chime that spits darts at whatever comes near.', use: 'totem',
   },
   ghoststep: {
@@ -142,7 +149,7 @@ export const ITEMS = {
     blurb: 'Vanish and reappear behind your prey. Your next hit crits.', use: 'ghoststep',
   },
   knell: {
-    name: 'Knell', kind: 'skill', stats: ['resolve'], tier: 1, cd: 12, dmg: 18,
+    name: 'Knell', kind: 'skill', stats: ['resolve'], tier: 1, cd: 12, dmg: 26,
     blurb: 'One toll. Everything near you is thrown back, stunned and disarmed of its shots.', use: 'knell',
   },
 };
@@ -151,7 +158,7 @@ for (const id in ITEMS) ITEMS[id].id = id;
 // cost: the affix's impact on the shop price; the kit measures -0.3 to +1.5, median 0.3 [m]
 export const AFFIXES = {
   brutal: { text: '+20% damage', cost: 0.5, for: ['melee', 'ranged', 'skill'] },
-  keen: { text: '+35% critical damage', cost: 0.4, for: ['melee', 'ranged'] },
+  keen: { text: 'Critical hits deal 35% more', cost: 0.4, for: ['melee', 'ranged'] },
   vsBleed: { text: '+40% damage to bleeding enemies', cost: 0.2, for: ['melee', 'ranged', 'skill'] },
   vsBurn: { text: '+40% damage to burning enemies', cost: 0.2, for: ['melee', 'ranged', 'skill'] },
   vsFrost: { text: '+40% damage to chilled enemies', cost: 0.2, for: ['melee', 'ranged', 'skill'] },
@@ -171,7 +178,8 @@ export const AFFIXES = {
 };
 
 let UID = 1;
-export const levelMult = (lvl) => Math.pow(1.1, lvl - 1);
+// [m] an item's damage multiplier: 1 + the kit's item damage bonus at its adjusted level
+export const itemMult = (item) => 1 + itemDamageBonus(adjLevel(item));
 // Quality: each upgrade (the forge, a cursed chest) is worth 2 item levels in combat [m].
 export const adjLevel = (item) => (item ? item.level + LOOT.qualityLevels * (item.quality || 0) : 1);
 // What a shop asks: prettify(base x (1 + affix costs) + 100 x (level - 1)) [m]
@@ -200,11 +208,12 @@ export function itemCooldown(item, player) {
   return cd;
 }
 
-// Shown on the item card: damage of the opening move at the player's current stats.
+// Shown on the item card: damage of the opening move at the player's current stats (before the
+// kit's 0.9-1.1 roll).
 export function itemPower(item, player) {
   const d = item.def;
   const base = d.moves ? d.moves[0].dmg * (d.moves[0].shot && d.moves[0].shot.count ? d.moves[0].shot.count : 1) : (d.dmg || 0);
-  return Math.round(base * levelMult(adjLevel(item)) * RARITY[item.rarity].mult * (player ? player.statMult(d.stats) : 1) * (hasAffix(item, 'brutal') ? 1.2 : 1));
+  return Math.round(base * itemMult(item) * (player ? player.statMult(d.stats) : 1) * (1 + (hasAffix(item, 'brutal') ? 0.2 : 0)));
 }
 
 export const KINDS = { weapon: ['melee', 'ranged', 'shield'], skill: ['skill'], any: ['melee', 'ranged', 'shield', 'skill'] };
