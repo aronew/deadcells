@@ -6,7 +6,7 @@
 // zone furniture, then junk -> wall stamps and ceiling stamps -> vegetation, smoke, water, cliff glow ->
 // lights and decor entities (torches, candles) -> critters. Big pieces claim cells first by setting flags;
 // junk takes what is left; edge growth goes last. Every placement checks the flags of every cell it covers.
-import { T, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_BACK, F_SECRET, F_LIQUID } from './tiles.js';
+import { T, SPIKE, isSolidTile, isDrawnSolid, isOneWayTile, isLadderTile, F_BACK, F_SECRET, F_LIQUID } from './tiles.js';
 import { ParkMiller } from '../core/util.js';
 
 // ---- the kit's cell flags (the useful ones)
@@ -99,7 +99,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   const f = (x, y) => (inside(x, y) ? F[id(x, y)] : K.Collision);
   const set = (x, y, b) => { if (inside(x, y)) F[id(x, y)] |= b; };
   const tile = (x, y) => (inside(x, y) ? level.tiles[id(x, y)] : 1);
-  const solid = (x, y) => isSolidTile(tile(x, y));
+  const solid = (x, y) => isDrawnSolid(tile(x, y));
   const standOn = (x, y) => solid(x, y) || isOneWayTile(tile(x, y));
   const room = (x, y) => (inside(x, y) ? level.rooms[level.roomAt[id(x, y)]] : null);
   const out = {
@@ -111,14 +111,15 @@ export function dressLevel(level, biome, seed = level.seed) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = id(x, y), t = level.tiles[i], fl = level.flags[i];
     let b = 0;
-    if (isSolidTile(t)) b |= K.Collision;
+    if (isDrawnSolid(t)) b |= K.Collision;
+    else if (isSolidTile(t)) b |= K.NoDeco;          // roll gaps and invisible walls: drawn as open air, never dressed
     if (isOneWayTile(t)) b |= K.OneWay;
     if (isLadderTile(t)) b |= K.Ladder;
     if (t === 4) b |= K.LadderTop;
     if (t === SPIKE) b |= K.Spike | K.NoDeco;
     if (fl & F_LIQUID) b |= K.Water;
     if (fl & F_SECRET) b |= K.Secret | K.NoDeco;
-    if (!isSolidTile(t)) {
+    if (!isDrawnSolid(t)) {
       if ((fl & F_BACK) && level.roomAt[i] >= 0) b |= K.BgWall;
       if (solid(x, y + 1)) b |= K.OnGround; else if (isOneWayTile(tile(x, y + 1))) b |= K.OnOneWay;
       if (solid(x, y - 1)) b |= K.Ceiling;
@@ -339,7 +340,7 @@ export function dressLevel(level, biome, seed = level.seed) {
       if (rng.chance(VG.leaves) && !(f(x, y - 1) & K.NoDeco)) out.leaves.push({ x, y, n: rng.int(VG.leavesPer[0], VG.leavesPer[1]), seed: rng.int(0, 9999) });
       continue;
     }
-    if (!isSolidTile(t) || (level.flags[id(x, y)] & F_SECRET)) continue;
+    if (!isDrawnSolid(t) || (level.flags[id(x, y)] & F_SECRET)) continue;
     const up = f(x, y - 1), dn = f(x, y + 1);
     if (!(up & (K.Collision | K.NoDeco | K.Water | K.Ladder | K.Door)) && room(x, y - 1) && rng.chance(VG.foliage)) {
       out.veg.push({ kind: 'foliage', key: rng.pick(kit.foliage), x: (x + 0.5) * T + (rng.next() - 0.5) * 8, y: y * T, scale: VG.size[0] + rng.next() * (VG.size[1] - VG.size[0]), rot: (rng.next() * 2 - 1) * VG.rot, flip: rng.chance(0.5) });

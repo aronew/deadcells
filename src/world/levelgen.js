@@ -21,14 +21,17 @@ import { planLoot } from './loot.js';
 import { diffStep, exitsAt } from './world.js';
 import { placeEnemies, ARCHETYPES } from './mobs.js';
 import {
-  T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, SPIKE, BREAKABLE, CRACKED,
+  T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, SPIKE, BREAKABLE, CRACKED, ROLLGAP, INVISIBLE,
   isSolidTile, isOneWayTile, isLadderTile, F_BACK, F_SECRET, F_LIQUID, F_VINE, F_NOMOB, GLYPH_TILE,
 } from './tiles.js';
 import { ROOM_DEFS } from './templates.js';
 
 const OPP = { L: 'R', R: 'L', U: 'D', D: 'U' };
 const DOOR_GLYPH = { '<': 'L', '>': 'R', A: 'U', V: 'D' };
-export const DOOR_SIZE = 4;
+export const DOOR_SIZE = 5;            // [m] the kit's standard opening: side doors 5 tall (80%), shafts 5 wide (72%)
+export const MIN_LINK = 3, MAX_ROLL_GAP = 4;
+// the ladder columns of a shaft that many cells wide: the middle one (or the middle two)
+export const ladderCols = (size) => (size % 2 ? [size >> 1] : [size / 2 - 1, size / 2]);
 
 // ------------------------------------------------------------------ templates
 export function parseTemplate(def, flipped = false) {
@@ -51,7 +54,7 @@ export function parseTemplate(def, flipped = false) {
         if (!def.open) flags[i] |= F_BACK;
       } else if (c in GLYPH_TILE) {
         tiles[i] = GLYPH_TILE[c];
-        if (c === '.' || c === '=' || c === 'H' || c === '^' || c === '~' || c === 'x') flags[i] |= F_BACK;
+        if (c === '.' || c === '=' || c === 'H' || c === '^' || c === '~' || c === 'x' || c === 'r' || c === 'i') flags[i] |= F_BACK;
         if (c === '~') flags[i] |= F_LIQUID;
         if (c === 'x') flags[i] |= F_NOMOB;
         if ((c === '=' || c === 'H' || c === '^') && def.open) {
@@ -76,15 +79,23 @@ export function parseTemplate(def, flipped = false) {
       }
     }
   }
-  // doors: contiguous runs on each border
+  // links: contiguous runs on each border. Two links join only when their sizes match; a side link
+  // anchors on its bottom cell (the one on the floor), a top or bottom link on its left cell.
+  // kind [m]: 'enter' takes the room's parent, 'exit' its children, 'either' both. Set per side in
+  // def.links ({ L: 'enter', R: 'exit' }, or 'L0' for the first door on a side); entrances only lead
+  // out and exits only lead in.
+  const kindOf = (dir, n) => {
+    const side = flipped && (dir === 'L' || dir === 'R') ? OPP[dir] : dir, L = def.links || {};
+    return L[side + n] || L[side] || (def.kind === 'entrance' ? 'exit' : def.kind === 'exit' ? 'enter' : 'either');
+  };
   const run = (len, get, dir) => {
-    let s = -1;
+    let s = -1, n = 0;
     for (let k = 0; k <= len; k++) {
       const on = k < len && DOOR_GLYPH[get(k)] === dir;
       if (on && s < 0) s = k;
       if (!on && s >= 0) {
-        if (k - s !== DOOR_SIZE) throw new Error(`template ${def.id}: ${dir} door of size ${k - s} (must be ${DOOR_SIZE})`);
-        doors.push({ dir, pos: s });
+        if (k - s < MIN_LINK) throw new Error(`template ${def.id}: ${dir} link of size ${k - s} (at least ${MIN_LINK})`);
+        doors.push({ dir, pos: s, size: k - s, kind: kindOf(dir, n++) });
         s = -1;
       }
     }
@@ -98,6 +109,22 @@ export function parseTemplate(def, flipped = false) {
     if (c in DOOR_GLYPH) {
       const ok = (c === '<' && x === 0) || (c === '>' && x === w - 1) || (c === 'A' && y === 0) || (c === 'V' && y === h - 1);
       if (!ok) throw new Error(`template ${def.id}: door glyph ${c} off the border at ${x},${y}`);
+    }
+  }
+  // the loader's refusals [m]: no ladder on the top or bottom row; a 1-tall gap between solid cells
+  // must be marked as a roll gap; a roll gap is 1 tall, in a wall, with air at both ends, short
+  // enough for one roll
+  const g = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? '#' : rows[y][x]);
+  const hard = (c) => c === '#' || c === '%' || c === '_' || c === 'i' || c === '-';
+  for (let x = 0; x < w; x++) if (rows[0][x] === 'H' || rows[h - 1][x] === 'H') throw new Error(`template ${def.id}: ladder on the ${rows[0][x] === 'H' ? 'top' : 'bottom'} row at column ${x}`);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const c = rows[y][x];
+    if (c === 'r') {
+      if (!hard(g(x, y - 1)) || !hard(g(x, y + 1))) throw new Error(`template ${def.id}: roll gap at ${x},${y} needs solid above and below`);
+      if (g(x - 1, y) !== 'r' && g(x + 1, y) !== 'r' && (hard(g(x - 1, y)) || hard(g(x + 1, y)))) throw new Error(`template ${def.id}: roll gap at ${x},${y} is walled at an end`);
+      if (g(x - 1, y) !== 'r') { let k = 0; while (g(x + k, y) === 'r') k++; if (k > MAX_ROLL_GAP) throw new Error(`template ${def.id}: roll gap at ${x},${y} is ${k} wide (one roll crosses ${MAX_ROLL_GAP})`); if (hard(g(x - 1, y)) || hard(g(x + k, y))) throw new Error(`template ${def.id}: roll gap at ${x},${y} is walled at an end`); }
+    } else if (tiles[y * w + x] === EMPTY && !(c in DOOR_GLYPH) && hard(g(x, y - 1)) && hard(g(x, y + 1))) {
+      throw new Error(`template ${def.id}: 1-tall gap at ${x},${y} (mark it 'r' if it is a roll gap)`);
     }
   }
   // random blocks: each 4-connected run of '+' (add) or '-' (del) cells is one block, applied with 50%
@@ -120,7 +147,8 @@ export function parseTemplate(def, flipped = false) {
   }
   return {
     id: def.id + (flipped ? '~' : ''), base: def.id, flipped, kind: def.kind, w, h, tiles, flags, markers, doors, blocks,
-    open: !!def.open, weight: def.weight ?? 1, biomes: def.biomes || null, gate: def.gate || null,
+    outs: doors.filter((d) => d.kind !== 'enter').length,
+    open: !!def.open, weight: def.weight ?? 1, generated: !!def.generated, biomes: def.biomes || null, gate: def.gate || null,
     outdoorOnly: !!def.outdoorOnly, bossOnly: !!def.bossOnly, rows,
   };
 }
@@ -284,8 +312,8 @@ function tryMap(biome, nodes, pools, rng) {
 
   // root
   const root = nodes[0];
-  const rootPool = pools[0].filter((t) => t.doors.length >= root.children.length
-    && root.children.every((c) => t.doors.some((d) => CONSTRAINT[nodes[c].constraint](d.dir))));
+  const rootPool = pools[0].filter((t) => t.doors.filter((d) => d.kind !== 'enter').length >= root.children.length
+    && root.children.every((c) => t.doors.some((d) => d.kind !== 'enter' && CONSTRAINT[nodes[c].constraint](d.dir))));
   if (!rootPool.length) return null;
   const rt = rng.pick(rootPool);
   put({ node: 0, tpl: rt, x: 0, y: 0, w: rt.w, h: rt.h, use: rt.doors.map(() => -1), entry: -1, pdoor: -1 });
@@ -296,12 +324,15 @@ function tryMap(biome, nodes, pools, rng) {
     const want = OPP[pd.dir], pw = doorWorld(P, pd);
     const cands = [];
     for (const t of pools[cid]) {
-      if (t.doors.length < node.children.length + 1) continue;
+      if (t.outs < node.children.length) continue;
       t.doors.forEach((cd, ci) => {
-        if (cd.dir !== want) return;
+        // the child comes in through an enter (or either) link of the parent's link's size
+        if (cd.dir !== want || cd.size !== pd.size || cd.kind === 'exit') return;
+        if (t.outs - (cd.kind === 'either' ? 1 : 0) < node.children.length) return;
         let x, y;
-        if (pd.dir === 'R') { x = P.x + P.w; y = pw.y - cd.pos; }
-        else if (pd.dir === 'L') { x = P.x - t.w; y = pw.y - cd.pos; }
+        // side links line up on their bottom cells, top and bottom links on their left cells
+        if (pd.dir === 'R') { x = P.x + P.w; y = pw.y + pd.size - 1 - (cd.pos + cd.size - 1); }
+        else if (pd.dir === 'L') { x = P.x - t.w; y = pw.y + pd.size - 1 - (cd.pos + cd.size - 1); }
         else if (pd.dir === 'D') { x = pw.x - cd.pos; y = P.y + P.h; }
         else { x = pw.x - cd.pos; y = P.y - t.h; }
         const r = { node: cid, tpl: t, x, y, w: t.w, h: t.h };
@@ -330,7 +361,7 @@ function tryMap(biome, nodes, pools, rng) {
   while (q.length) {
     const id = q.shift(), node = nodes[id], P = rooms[id];
     if (!node.children.length) continue;
-    const freeDoors = P.tpl.doors.map((_, i) => i).filter((i) => P.use[i] === -1);
+    const freeDoors = P.tpl.doors.map((_, i) => i).filter((i) => P.use[i] === -1 && P.tpl.doors[i].kind !== 'enter');
     const combos = rng.shuffle(exitCombos(freeDoors, node.children.length));
     let ok = false;
     for (const combo of combos) {
@@ -405,14 +436,14 @@ function compile(biome, nodes, rooms, rng, opts) {
   };
   const sealDoor = (r, d) => {
     const p = doorWorld(r, d);
-    for (let k = 0; k < DOOR_SIZE; k++) {
+    for (let k = 0; k < d.size; k++) {
       const cx = p.x + (d.dir === 'U' || d.dir === 'D' ? k : 0), cy = p.y + (d.dir === 'L' || d.dir === 'R' ? k : 0);
       if (r.tpl.open && (d.dir === 'L' || d.dir === 'R')) continue;      // open sides stay open air
       tiles[idx(cx, cy)] = SOLID; flags[idx(cx, cy)] = 0;
     }
     if (d.dir === 'U') {
       // the ladder that served this door goes too
-      for (let k = 1; k <= 2; k++) for (let cy = p.y + 1; cy < r.y + r.h; cy++) {
+      for (const k of ladderCols(d.size)) for (let cy = p.y + 1; cy < r.y + r.h; cy++) {
         const i = idx(p.x + k, cy);
         if (tiles[i] === LADDER) tiles[i] = EMPTY; else break;
       }
@@ -420,12 +451,12 @@ function compile(biome, nodes, rooms, rng, opts) {
   };
   const openDoor = (r, d) => {
     const p = doorWorld(r, d);
-    if (d.dir === 'D') {
-      const row = [ONEWAY, LADDER_TOP, LADDER_TOP, ONEWAY];
-      for (let k = 0; k < 4; k++) { tiles[idx(p.x + k, p.y)] = row[k]; flags[idx(p.x + k, p.y)] |= F_BACK; }
-    } else if (d.dir === 'U') {
-      const row = [EMPTY, LADDER, LADDER, EMPTY];
-      for (let k = 0; k < 4; k++) { tiles[idx(p.x + k, p.y)] = row[k]; flags[idx(p.x + k, p.y)] |= F_BACK; }
+    if (d.dir !== 'D' && d.dir !== 'U') return;
+    const lad = ladderCols(d.size);
+    for (let k = 0; k < d.size; k++) {
+      const on = lad.includes(k);
+      tiles[idx(p.x + k, p.y)] = d.dir === 'D' ? (on ? LADDER_TOP : ONEWAY) : (on ? LADDER : EMPTY);
+      flags[idx(p.x + k, p.y)] |= F_BACK;
     }
   };
 
@@ -456,7 +487,7 @@ function compile(biome, nodes, rooms, rng, opts) {
       const other = r.use[di];
       if (other === -1 || nodes[r.node].parent !== other) return;       // record from the child side only
       const p = doorWorld(r, d);
-      level.links.push({ a: remap.get(other), b: ri, dir: OPP[d.dir], x: p.x, y: p.y, vertical: d.dir === 'U' || d.dir === 'D' });
+      level.links.push({ a: remap.get(other), b: ri, dir: OPP[d.dir], x: p.x, y: p.y, size: d.size, vertical: d.dir === 'U' || d.dir === 'D' });
     });
   });
 
@@ -470,11 +501,11 @@ function compile(biome, nodes, rooms, rng, opts) {
     for (let di = 0; di < r.tpl.doors.length && wantSecrets > 0; di++) {
       const d = r.tpl.doors[di];
       if (r.use[di] !== -1 || (d.dir !== 'L' && d.dir !== 'R')) continue;
-      const opts2 = rng.shuffle(closets.filter((t) => t.doors[0].dir === OPP[d.dir]));
+      const opts2 = rng.shuffle(closets.filter((t) => t.doors[0].dir === OPP[d.dir] && t.doors[0].size === d.size));
       for (const t of opts2) {
         const cd = t.doors[0];
         const pw = doorWorld(r, d);
-        const c = { x: d.dir === 'R' ? r.x + r.w : r.x - t.w, y: pw.y - cd.pos, w: t.w, h: t.h, tpl: t };
+        const c = { x: d.dir === 'R' ? r.x + r.w : r.x - t.w, y: pw.y + d.size - 1 - (cd.pos + cd.size - 1), w: t.w, h: t.h, tpl: t };
         if (c.x < 2 || c.y < 2 || c.x + c.w > W - 2 || c.y + c.h > H - 2) continue;
         if (occupied.some((o) => rectsHit(c, o))) continue;
         // in outdoor levels closets must stay underground
@@ -486,7 +517,7 @@ function compile(biome, nodes, rooms, rng, opts) {
           tiles[i] = t.tiles[y * t.w + x]; flags[i] = t.flags[y * t.w + x] | F_SECRET; roomAt[i] = si;
         }
         // the doorway: the host side becomes a breakable wall, the closet side stays open
-        for (let k = 0; k < DOOR_SIZE; k++) { const i = idx(pw.x, pw.y + k); tiles[i] = BREAKABLE; flags[i] = F_BACK; }
+        for (let k = 0; k < d.size; k++) { const i = idx(pw.x, pw.y + k); tiles[i] = BREAKABLE; flags[i] = F_BACK; }
         level.rooms.push({ id: si, tpl: t.id, base: t.base, kind: 'secret', role: 'secret', main: false, depth: nodes[r.node].depth + 1,
           x: c.x, y: c.y, w: c.w, h: c.h, open: false, doors: [{ dir: OPP[d.dir], x: c.x + (d.dir === 'R' ? 0 : c.w - 1), y: pw.y, to: ri }], exit: -1, gate: null, secret: true, visited: false });
         level.rooms[ri].doors.push({ dir: d.dir, x: pw.x, y: pw.y, to: si, secret: true });
@@ -595,7 +626,7 @@ function populate(biome, level, rng, ctx) {
         // breakable props hold no gold: every coin comes out of the budget
         case 'o': spawns.push({ type: 'urn', ...p, room: room.id, loot: rng.weighted([{ v: 'none', w: 3 }, { v: 'food', w: 1.4 }]).v }); break;
         case 'F': spawns.push({ type: 'food', ...p, room: room.id }); break;
-        case 'r': spawns.push({ type: 'root', ...p, room: room.id, cx: m.x, cy: m.y }); break;
+        case 'R': spawns.push({ type: 'root', ...p, room: room.id, cx: m.x, cy: m.y }); break;
         case 'N': spawns.push({ type: 'tuner', ...p, room: room.id }); break;
         case 'Q': spawns.push({ type: 'riteAltar', ...p, room: room.id }); break;
         case 'G': spawns.push({ type: 'forge', ...p, room: room.id }); break;
@@ -652,7 +683,7 @@ function populate(biome, level, rng, ctx) {
     if (!bossDoor && !rng.chance(biome.doorChance ?? 0.45)) continue;
     // the seam between the two rooms
     const seamX = (l.dir === 'R' ? l.x : l.x + 1) * T;
-    spawns.push({ type: bossDoor ? 'bossDoor' : 'door', x: seamX, y: (l.y + DOOR_SIZE) * T, room: l.b, roomA: l.a });
+    spawns.push({ type: bossDoor ? 'bossDoor' : 'door', x: seamX, y: (l.y + l.size) * T, room: l.b, roomA: l.a });
   }
   level.spawns = spawns;
   level.enemyCount = enemyCount;
@@ -729,7 +760,7 @@ export function growVine(level, s) {
 }
 
 export function levelToAscii(level) {
-  const G = { [EMPTY]: ' ', [SOLID]: '#', [ONEWAY]: '=', [LADDER]: 'H', [LADDER_TOP]: 'T', [SPIKE]: '^', [BREAKABLE]: '%', [CRACKED]: '_' };
+  const G = { [EMPTY]: ' ', [SOLID]: '#', [ONEWAY]: '=', [LADDER]: 'H', [LADDER_TOP]: 'T', [SPIKE]: '^', [BREAKABLE]: '%', [CRACKED]: '_', [ROLLGAP]: 'r', [INVISIBLE]: 'i' };
   const rows = [];
   for (let y = 0; y < level.h; y++) {
     let s = '';

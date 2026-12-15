@@ -115,9 +115,9 @@ The generator follows the roguevania level kit: hand-made rooms, stitched togeth
    of entrance, crossing and exits (a gated exit is its own gate), combat rooms spread along it, and reward rooms
    (chest, scroll vault, shop, cursed chest) placed inline two times in three and on a dead end one time in three.
    Then an optional elite room, and teleporters, so that no room is ever more than 2 rooms from one.
-3. Rooms come from **77 hand-drawn templates** (`src/world/templates.js`) with a door contract, mirrored for
-   variety. Some combat rooms carry **random blocks** (`+` solid that may appear, `-` solid that may vanish), each
-   applied with 50%. The **stitcher** places the tree breadth first: each room tries combinations of its free doors
+3. Rooms come from **77 hand-drawn templates** (`src/world/templates.js`) and **80 generated combat rooms**
+   (`src/world/templates_gen.js`, see below), all under one door contract and mirrored for variety. Combat rooms
+   carry **random blocks** (`+` solid that may appear, `-` solid that may vanish), each applied with 50%. The **stitcher** places the tree breadth first: each room tries combinations of its free doors
    for its children, each child takes a template whose door faces its parent's, no two rooms overlap, and each
    reuse of a template costs 200 points. A dead end restarts the map, up to 2048 tries, and the best of 5 maps
    (fewest repeated rooms) wins.
@@ -144,6 +144,40 @@ npm test
 
 runs the template checks (every room with its random blocks all off and all on) and generates levels for every
 biome through that proof. `node tests/gen.mjs all` builds 60 levels per biome and prints room and enemy counts.
+
+## How rooms are drawn
+
+Rooms follow the kit's template rules (`reference/room-templates.md`, `reference/room-atlas.md`).
+
+- **Cells.** Each glyph is one 24 px cell: rock `#`, air `.`, one-way `=`, ladder `H`, spikes `^`, and two cells
+  that are solid but special. A **roll gap** `r` is a 1-tall passage at the foot of a thin wall: walking, standing
+  and jumping are blocked there, and only the dodge roll carries the hero through (enemies never follow). An
+  **invisible wall** `i` is solid and never drawn. The loader refuses a 1-tall slot between rock that is not marked
+  as a roll gap, a roll gap wider than one roll crosses (4 cells) or walled at an end, and a ladder on the top or
+  bottom row.
+- **Links.** A side door is 5 cells tall and stands on a floor that runs straight in through it; a top or bottom
+  shaft is 5 cells wide with the ladder in its middle column. Two links join only when their sizes match. A side
+  link anchors on its bottom cell, a top or bottom link on its left cell. Each link has a kind: `enter` takes the
+  room's parent, `exit` its children, `either` both (set per door in a template's `links`; entrances only lead out
+  and exits only lead in). Doors no room uses are walled over.
+- **Proof.** `src/world/roomcheck.js` checks every template the same way, hand-drawn or generated: every link
+  reaches every other link with the real movement physics (rolls through roll gaps included), with all random
+  blocks off and with all of them on; no pit traps the hero; markers stand on floors; spikes sit on rock.
+- **The generated library.** `node tools/roomgen.mjs --seed 7 --count 48 --span 32` builds original combat rooms
+  to the kit's measured Combat numbers (`src/world/atlas.js`): 48 indoor halls and shafts for every biome, and 32
+  open-air spans (sky above, no roof, no top links) for the outdoor biomes. It stacks storeys 5-9 rows apart with a rock mass on top,
+  builds each upper floor from rock runs and one-way runs with gaps, puts ladders through some gaps and one-way or
+  rock steps in the rest, picks a measured link combination (LR, BLRT, BT, LRT...) with kinds 36/32/32
+  exit/enter/either, cuts roll gaps into about 42% of rooms, and scatters about 3 add blocks and the odd del block.
+  Each room is kept only if it passes the proof (80 kept of 93 built). Sizes are stratified over the library so
+  it follows the atlas: the rooms measure 28/37/49 wide and 21/30/36 tall (p25/p50/p75; the kit's are 28/37/50 and
+  21/30/36), 44% carry a roll gap, and the link kinds come out 33/31/36 exit/enter/either. Every biome now has
+  43-74 combat templates (the kit asks for 40+). The rooms are frozen into the source, so the game never runs the
+  generator, and the same seed rebuilds the same file.
+- **The atlas check.** `npm test` measures the library the way the kit measured its rooms (size, air share,
+  one-ways, ladders, floor runs, headroom, add blocks, roll-gap share) and fails if a combat median leaves the
+  kit's p10..p90 band. It lists special rooms that sit outside their band as notes, because the kit keeps those
+  small and fixed.
 
 ## How the world is laid out
 
@@ -484,7 +518,8 @@ data in `tools/hero/motion.mjs`; `node tools/hero/build-book.mjs` rebuilds the p
 index.html            page shell and touch-control styles
 src/main.js           boot, fixed 60 Hz loop, scaling, touch controls
 src/core/             input (keyboard, gamepad, touch), audio (synthesised), utilities
-src/world/            tiles, room templates, biomes, level generator, loot plan, decor, reachability proof
+src/world/            tiles, room templates (hand-drawn and generated), room atlas and room check, biomes,
+                      level generator, loot plan, decor, reachability proof
 src/game/             player, combat, enemies, bosses, items, props, physics
 src/render/           terrain bake, lighting, backgrounds, art loader, character rigs, the drawn hero
 src/gen/art.js        list of the processed images (written by tools/process_art.py)
@@ -493,7 +528,8 @@ assets/art/           processed backdrops, doors, props, pickups, icons, interfa
 assets/hero/          the hero's references, motion timing, and the Sol sheets (sol/)
 docs/hero-book.html   the hero's motion book (written by tools/hero/build-book.mjs)
 src/ui/hud.js         HUD, menus, map, title and end screens
-tools/                dev server, single-file bundler, art processor, backdrop and prop prompts, hero book
+tools/                dev server, single-file bundler, combat-room generator, art processor, backdrop and prop
+                      prompts, hero book
 tests/                generator validation
 ```
 

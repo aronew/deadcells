@@ -113,6 +113,7 @@ export class Player {
     if (this.state === 'roll' && s !== 'roll') { this.h = MOVE.bodyH; this.rollCd = MOVE.rollCooldown; this.afterRoll = 0.9; }
     if (this.state === 'slam' && s !== 'slam') this.ignoreOneWay = false;
     this.state = s; this.stateT = 0;
+    this.rollThrough = s === 'roll';       // [m] only the dodge roll passes a roll-only gap
   }
 
   // ------------------------------------------------------------ per tick

@@ -1,10 +1,12 @@
 // Proves every room template (and a sample of whole generated levels) with the real movement
 // physics:  node tests/validate.mjs [--levels N] [--only id]
 import { ROOM_DEFS } from '../src/world/templates.js';
-import { parseTemplate, applyBlocks, generateLevel, growVine, DOOR_SIZE } from '../src/world/levelgen.js';
+import { parseTemplate, applyBlocks, generateLevel, growVine, DOOR_SIZE, ladderCols } from '../src/world/levelgen.js';
 import { BIOMES } from '../src/world/biomes.js';
 import { LOOT as ECON, BIOME_LOOT, priceOf, prettify } from '../src/world/loot.js';
 import { buildReach, gridView } from '../src/world/reach.js';
+import { checkRoom } from '../src/world/roomcheck.js';
+import { atlasReport } from '../src/world/atlas.js';
 import { checkWorld, runLengths, exitsAt, diffStep, MAX_DIFFICULTY } from '../src/world/world.js';
 import { SCALE, lifeMult, heroLife, itemDamageBonus, moveDps, DPS_BANDS } from '../src/game/scaling.js';
 import { ITEMS } from '../src/game/items.js';
@@ -24,111 +26,7 @@ let errors = 0, warnings = 0;
 const err = (id, msg) => { errors++; console.log(`  ERROR ${id}: ${msg}`); };
 const warn = (id, msg) => { warnings++; console.log(`  warn  ${id}: ${msg}`); };
 
-const MUST_REACH = 'PXTcsC$mEBNQGU12';
-const LOOT = 'bjoF';
-
-function openGrid(t, { vines = false, broken = false, cracked = false } = {}) {
-  const tiles = Uint8Array.from(t.tiles), flags = Uint8Array.from(t.flags);
-  const W = t.w;
-  for (const d of t.doors) {
-    if (d.dir === 'D') [ONEWAY, LADDER_TOP, LADDER_TOP, ONEWAY].forEach((v, k) => { tiles[(t.h - 1) * W + d.pos + k] = v; });
-    if (d.dir === 'U') [EMPTY, LADDER, LADDER, EMPTY].forEach((v, k) => { tiles[d.pos + k] = v; });
-  }
-  if (vines) for (const m of t.markers) if (m.g === 'r') { let y = m.y; while (y > 0 && !isSolidTile(tiles[y * W + m.x])) { if (tiles[y * W + m.x] === EMPTY) tiles[y * W + m.x] = LADDER; y--; } }
-  for (let i = 0; i < tiles.length; i++) {
-    if (broken && tiles[i] === BREAKABLE) tiles[i] = EMPTY;
-    if (cracked && tiles[i] === CRACKED) tiles[i] = EMPTY;
-  }
-  // ladder tops beside floors
-  for (let y = 1; y < t.h - 1; y++) for (let x = 1; x < W - 1; x++) {
-    const i = y * W + x;
-    if (tiles[i] !== LADDER || isLadderTile(tiles[i - W]) || isSolidTile(tiles[i - W])) continue;
-    let a = x, b = x;
-    while (tiles[y * W + a - 1] === LADDER) a--;
-    while (tiles[y * W + b + 1] === LADDER) b++;
-    const l = tiles[y * W + a - 1], r = tiles[y * W + b + 1];
-    if (isSolidTile(l) || isSolidTile(r) || isOneWayTile(l) || isOneWayTile(r)) for (let k = a; k <= b; k++) tiles[y * W + k] = LADDER_TOP;
-  }
-  return gridView(t.w, t.h, tiles, flags);
-}
-
-function doorNodes(t, d) {
-  if (d.dir === 'L') return [{ x: 0, y: d.pos + 3 }];
-  if (d.dir === 'R') return [{ x: t.w - 1, y: d.pos + 3 }];
-  if (d.dir === 'U') return [{ x: d.pos + 1, y: 0, hang: true }, { x: d.pos + 2, y: 0, hang: true }];
-  return [{ x: d.pos + 1, y: t.h - 2 }, { x: d.pos + 2, y: t.h - 2 }, { x: d.pos, y: t.h - 2 }, { x: d.pos + 3, y: t.h - 2 }];
-}
-const reached = (R, nodes) => nodes.some((n) => (n.hang ? R.canHangAt(n.x, n.y) : R.canStandAt(n.x, n.y)));
-
-// The kit's rule for random blocks: the room must work with every block off and with every block on.
-function checkTemplate(def) {
-  let base;
-  try { base = parseTemplate(def); } catch (e) { err(def.id, e.message); return; }
-  if (!base.blocks.length) return checkVariant(def, base, def.id);
-  const busy = new Set();
-  for (const m of base.markers) busy.add(m.y * base.w + m.x);
-  for (const b of base.blocks) for (const i of b.cells) {
-    if (busy.has(i)) err(def.id, `random block covers a marker at ${i % base.w},${(i / base.w) | 0}`);
-    const x = i % base.w, y = (i / base.w) | 0;
-    if (x === 0 || y === 0 || x === base.w - 1 || y === base.h - 1) err(def.id, `random block on the border at ${x},${y}`);
-  }
-  checkVariant(def, applyBlocks(base, () => false), def.id + '[blocks off]');
-  return checkVariant(def, applyBlocks(base, () => true), def.id + '[blocks on]');
-}
-
-function checkVariant(def, t, id) {
-  // structural rules
-  for (const d of t.doors) {
-    if (d.dir === 'L' || d.dir === 'R') {
-      const x = d.dir === 'L' ? 0 : t.w - 1;
-      if (!isSolidTile(t.tiles[(d.pos + DOOR_SIZE) * t.w + x])) err(id, `${d.dir} door at row ${d.pos} has no floor under it`);
-    }
-    if (d.dir === 'U') for (const k of [1, 2]) if (t.tiles[t.w + d.pos + k] !== LADDER) err(id, `top door at col ${d.pos} needs a ladder under its middle columns`);
-  }
-  // spikes stand on rock (or on more spikes), never in the air
-  for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) if (t.tiles[y * t.w + x] === SPIKE) {
-    const dn = y + 1 < t.h ? t.tiles[(y + 1) * t.w + x] : SOLID;
-    if (!isSolidTile(dn) && dn !== SPIKE) err(id, `spike at ${x},${y} has nothing under it`);
-  }
-  for (const m of t.markers) {
-    const below = t.tiles[(m.y + 1) * t.w + m.x], above = t.tiles[(m.y - 1) * t.w + m.x];
-    const grounded = isSolidTile(below) || isOneWayTile(below);
-    if ('PXTcsC$mEBNQGU12bjoFehagr'.includes(m.g) && !grounded) err(id, `marker ${m.g} at ${m.x},${m.y} is not on a floor`);
-    if (m.g === 'i' && !isSolidTile(above)) err(id, `spitter marker at ${m.x},${m.y} needs a ceiling above`);
-    if (m.g === 'f' && grounded) warn(id, `flyer marker at ${m.x},${m.y} sits on the floor`);
-    if ('XcsC'.includes(m.g) && isSolidTile(t.tiles[(m.y - 1) * t.w + m.x])) err(id, `marker ${m.g} at ${m.x},${m.y} has no headroom`);
-  }
-  const gate = def.gate || null;
-  const abil = { vines: gate === 'rootcall', cracked: gate === 'breaker' };
-  const g = openGrid(t, abil);
-  const P = t.markers.find((m) => m.g === 'P');
-  const doors = t.doors.map((d) => doorNodes(t, d));
-  const starts = doors.length ? doors : [[{ x: P.x, y: P.y }]];
-  let first = null;
-  const all = [];
-  starts.forEach((s, si) => {
-    const R = buildReach(g, s);
-    if (!first) first = R;
-    all.push(R);
-    doors.forEach((dn, di) => { if (di !== si && !reached(R, dn)) err(id, `door ${t.doors[di].dir}@${t.doors[di].pos} unreachable from door ${t.doors[si] ? t.doors[si].dir + '@' + t.doors[si].pos : 'P'}`); });
-    for (const m of t.markers) if (MUST_REACH.includes(m.g) && !R.touches(m.x, m.y)) err(id, `marker ${m.g} at ${m.x},${m.y} unreachable from ${t.doors[si] ? t.doors[si].dir + '@' + t.doors[si].pos : 'P'}`);
-    // no pits you cannot leave
-    const goals = doors.length ? doors.flat() : [{ x: P.x, y: P.y }];
-    const stuck = R.canReturn(goals).filter((n) => !n.hang);
-    if (stuck.length) err(id, `can get stuck at ${stuck.slice(0, 4).map((n) => n.x + ',' + n.y).join(' ')} (${stuck.length} cells) entering by ${t.doors[si] ? t.doors[si].dir + '@' + t.doors[si].pos : 'P'}`);
-  });
-  // a gated exit must really be gated
-  if (gate) {
-    const R0 = buildReach(openGrid(t), starts[0]);
-    for (const m of t.markers) if (m.g === 'X' && R0.touches(m.x, m.y)) err(id, `gated exit is reachable without the ${gate} sigil`);
-  }
-  // loot, including pockets behind breakable walls and under cracked floors (a Breaker bonus)
-  const R2 = buildReach(openGrid(t, { ...abil, broken: true, cracked: true }), starts.flat());
-  for (const m of t.markers) if (LOOT.includes(m.g) && !R2.touches(m.x, m.y)) err(id, `loot ${m.g} at ${m.x},${m.y} unreachable`);
-  const stuck2 = R2.canReturn(doors.length ? doors.flat() : [{ x: P.x, y: P.y }]).filter((n) => !n.hang);
-  if (stuck2.length) err(id, `secret pocket traps the player at ${stuck2.slice(0, 3).map((n) => n.x + ',' + n.y).join(' ')}`);
-  return first.nodes.size;
-}
+const checkTemplate = (def) => checkRoom(def, { err, warn });
 
 // the world graph (the kit's world rules): layers, exits, locks, an open way into every biome
 console.log('== world graph');
@@ -242,6 +140,42 @@ console.log('== templates');
 let t0 = Date.now(), count = 0;
 for (const def of ROOM_DEFS) { if (only && def.id !== only) continue; checkTemplate(def); count++; }
 console.log(`${count} templates checked in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+
+// the library against the kit's room atlas. Combat rooms must sit inside the measured p10..p90 on every
+// metric; the special rooms are reported (the kit keeps them small and fixed, and measured only a few).
+if (!only) {
+  console.log('== room atlas (ours p25/p50/p75 | kit p25/p50/p75)');
+  const fmt = (v) => (v == null ? '-' : +(+v).toFixed(2));
+  const gen = ROOM_DEFS.filter((d) => d.generated);
+  for (const [label, defs, strict] of [['combat, generated', gen, true], ['every room', ROOM_DEFS, false]]) {
+    let off = [];
+    for (const r of atlasReport(defs)) {
+      if (r.type !== 'Combat' && strict) continue;
+      if (r.share) { if (r.type === 'Combat') console.log(`  ${label.padEnd(18)} ${r.type} roll-gap rooms ${(r.ours[1] * 100).toFixed(0)}% (kit ${(r.kit[0] * 100).toFixed(0)}%)`); continue; }
+      if (r.type === 'Combat') console.log(`  ${label.padEnd(18)} ${r.type} ${r.key.padEnd(9)} ${r.ours.map(fmt).join('/').padEnd(16)} | ${r.kit.slice(1, 4).join('/')}${r.out ? '  <- outside p10..p90' : ''}`);
+      if (r.out) off.push(r);
+    }
+    for (const r of off) {
+      if (r.type === 'Combat') err('atlas', `${label}: combat ${r.key} median ${fmt(r.ours[1])} is outside the kit's p10..p90 ${r.kit[0]}..${r.kit[4]}`);
+      else console.log(`  note  ${r.type} (${r.n}) ${r.key} median ${fmt(r.ours[1])}, kit p10..p90 ${r.kit[0]}..${r.kit[4]}`);
+    }
+  }
+  // [kit] 40+ combat templates a biome: indoor combat nodes draw halls, shafts and arenas; an outdoor
+  // biome's combat nodes draw open-air spans
+  const perBiome = [];
+  for (const b of Object.values(BIOMES)) {
+    if (b.boss || !b.script) continue;
+    const kinds = b.outdoor ? ['span'] : ['hall', 'shaft', 'arena'];
+    const n = ROOM_DEFS.filter((d) => kinds.includes(d.kind) && (!d.biomes || d.biomes.includes(b.id)) && !d.gate).length;
+    perBiome.push(`${b.id} ${n}`);
+    if (n < 40) err('atlas', `${b.id}: ${n} combat templates; the kit asks for 40+ a biome`);
+  }
+  console.log(`  combat templates a biome: ${perBiome.join(', ')}`);
+  const kinds = { exit: 0, enter: 0, either: 0 };
+  for (const d of gen) for (const k of Object.values(d.links || {})) kinds[k]++;
+  const tot = kinds.exit + kinds.enter + kinds.either;
+  console.log(`  link kinds of generated rooms: exit ${(kinds.exit / tot * 100).toFixed(0)}% / enter ${(kinds.enter / tot * 100).toFixed(0)}% / either ${(kinds.either / tot * 100).toFixed(0)}% (kit 36/32/32)`);
+}
 
 if (!only && nLevels > 0) {
   console.log('== whole levels');

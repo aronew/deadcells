@@ -1,7 +1,7 @@
 // Everything drawn over the world at full display resolution: bars, slots, minimap, prompts,
 // floating numbers, menus and the title / death / victory screens.
 import { clamp, lerp, TAU, easeOut, mixHex } from '../core/util.js';
-import { T, isSolidTile, isLadderTile, isOneWayTile } from '../world/tiles.js';
+import { T, isSolidTile, isDrawnSolid, isLadderTile, isOneWayTile } from '../world/tiles.js';
 import { RARITY, STATS, RITES } from '../game/items.js';
 import { drawItemIcon } from '../game/props.js';
 import { itemLines, itemTitle, GAME_TITLE } from '../game/game.js';
@@ -231,7 +231,7 @@ export class Hud {
       const i = y * L.w + x;
       if (!L.explored[i]) continue;
       const t = L.tiles[i]; let c = null;
-      if (isSolidTile(t)) { if (!isSolidTile(L.tile(x, y - 1)) || !isSolidTile(L.tile(x, y + 1)) || !isSolidTile(L.tile(x - 1, y)) || !isSolidTile(L.tile(x + 1, y))) c = edge; }
+      if (isDrawnSolid(t)) { if (!isDrawnSolid(L.tile(x, y - 1)) || !isDrawnSolid(L.tile(x, y + 1)) || !isDrawnSolid(L.tile(x - 1, y)) || !isDrawnSolid(L.tile(x + 1, y))) c = edge; }
       else if (isLadderTile(t) || isOneWayTile(t)) c = plat; else c = open;
       if (!c) continue;
       d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = c === edge ? 235 : c === plat ? 255 : 170;

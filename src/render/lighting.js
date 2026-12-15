@@ -11,7 +11,7 @@
 // lit, so the lights bring the art back up to how it was painted rather than past it. Front walls
 // stay unlit; characters are toon-lit (renderer).
 // Every static light's mask is cut once and cached; only the hero's own light is cut each frame.
-import { T, isSolidTile, isOneWayTile, F_SECRET, F_BACK, F_DARK } from '../world/tiles.js';
+import { T, isSolidTile, isDrawnSolid, isOneWayTile, F_SECRET, F_BACK, F_DARK } from '../world/tiles.js';
 import { hexToRgb, mixHex, hash2 } from '../core/util.js';
 
 export const LIGHT = {
@@ -41,7 +41,8 @@ export const luma = (hex) => { const [r, g, b] = hexToRgb(hex); return (0.299 * 
 const BIN = 192;
 export function shadowSegments(L) {
   const W = L.w, H = L.h, s = [];
-  const rock = (x, y) => x < 0 || y < 0 || x >= W || y >= H || isSolidTile(L.tiles[y * W + x]) || !!(L.flags[y * W + x] & F_SECRET);
+  // only drawn walls cast (the kit's lighting tests the drawn bit)
+  const rock = (x, y) => x < 0 || y < 0 || x >= W || y >= H || isDrawnSolid(L.tiles[y * W + x]) || !!(L.flags[y * W + x] & F_SECRET);
   const oneway = (x, y) => x >= 0 && y >= 0 && x < W && y < H && !rock(x, y) && isOneWayTile(L.tiles[y * W + x]);
   const run = (n, test, emit) => { let a = -1; for (let i = 0; i <= n; i++) { const ok = i < n && test(i); if (ok && a < 0) a = i; if (!ok && a >= 0) { emit(a, i); a = -1; } } };
   for (let y = 0; y < H; y++) {

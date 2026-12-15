@@ -1,7 +1,7 @@
 // Movement-search reachability. Plays the real controller physics over a tile grid and builds
 // a graph of every place the hero can stand or hang, so templates and whole levels can be
 // proven traversable (and free of pits you cannot climb out of).
-import { T, SOLID, SPIKE, LADDER_TOP, isSolidTile, isOneWayTile, isLadderTile, F_LIQUID } from './tiles.js';
+import { T, SOLID, SPIKE, LADDER_TOP, ROLLGAP, isSolidTile, isOneWayTile, isLadderTile, F_LIQUID } from './tiles.js';
 import { MOVE, TICK } from '../game/tuning.js';
 import { ladderCentreX, boxHitsSolid, findLedge } from '../game/physics.js';
 import { stepBody, holdPush, trackFall, LIQUID_SLOW } from '../game/kinematics.js';
@@ -114,6 +114,14 @@ export function buildReach(g, starts, opts = {}) {
     if (kind === STAND) {
       const x = (cx + 0.5) * T, y = (cy + 1) * T;
       for (const ox of [-1, 1]) if (canStand(g, cx + ox, cy)) add(n, id(cx + ox, cy, STAND));
+      // [m] a roll-only gap at floor level: the dodge roll carries the hero sideways through it
+      for (const ox of [-1, 1]) {
+        if (g.tile(cx + ox, cy) !== ROLLGAP) continue;
+        let k = cx + ox; while (g.tile(k, cy) === ROLLGAP && Math.abs(k - cx) <= 6) k += ox;
+        if (Math.abs(k - cx) * T > MOVE.rollAccel / (1 - MOVE.frictionX) * MOVE.rollTime) continue;
+        if (canStand(g, k, cy)) add(n, id(k, cy, STAND));
+        else if (!isSolidTile(g.tile(k, cy))) simulate(n, (k + 0.5) * T, y, 0, false, { jump: false, dir: 0, frac: 1, hold: 0, dj: -1, dir2: 0 }, true);
+      }
       if (isLadderTile(g.tile(cx, cy))) add(n, id(cx, cy, HANG));
       else if (isLadderTile(g.tile(cx, cy - 1))) add(n, id(cx, cy - 1, HANG));
       if (g.tile(cx, cy + 1) === LADDER_TOP) add(n, id(cx, cy + 1, HANG));

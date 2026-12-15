@@ -10,7 +10,7 @@
 // floors and roots, chains, cages and banners hanging from ceilings, a shade lighter than the rock so
 // they read as just behind the play. Behind the play space nothing else is drawn: only a soft shade
 // near the rock, so the painted backdrop shows through. Chunks are baked lazily and cached.
-import { T, EMPTY, SPIKE, BREAKABLE, CRACKED, isSolidTile, isLadderTile, isOneWayTile,
+import { T, EMPTY, SPIKE, BREAKABLE, CRACKED, isSolidTile, isDrawnSolid, isLadderTile, isOneWayTile,
   F_SECRET, F_LIQUID, F_VINE } from '../world/tiles.js';
 import { CHUNK } from '../world/level.js';
 import { hexToRgb, hash2, mixHex } from '../core/util.js';
@@ -145,7 +145,7 @@ export class Terrain {
     const L = this.level;
     if (x < 0 || y < 0 || x >= L.w || y >= L.h) return true;
     const i = y * L.w + x;
-    return isSolidTile(L.tiles[i]) || (L.flags[i] & F_SECRET) !== 0;
+    return isDrawnSolid(L.tiles[i]) || (L.flags[i] & F_SECRET) !== 0;   // invisible walls and roll gaps are not drawn
   }
   open(x, y) { return !this.solid(x, y); }
 

@@ -10,8 +10,12 @@ export const LADDER_TOP = 4;         // ladder cell that is also a one-way platf
 export const SPIKE = 5;              // floor hazard
 export const BREAKABLE = 6;          // cracked wall, solid until struck
 export const CRACKED = 7;            // cracked floor, solid until ground-slammed (needs the Breaker sigil)
+export const ROLLGAP = 8;            // [m] roll-only gap ('r'): blocks walking, standing and jumping; only the dodge roll passes
+export const INVISIBLE = 9;          // [m] invisible wall ('i'): solid, never drawn (irregular room outlines, hidden seams)
 
-export const isSolidTile = (t) => t === SOLID || t === BREAKABLE || t === CRACKED;
+export const isSolidTile = (t) => t === SOLID || t === BREAKABLE || t === CRACKED || t === ROLLGAP || t === INVISIBLE;
+// solid and drawn: the kit's "drawn wall" bit, which terrain art, decor and lighting test
+export const isDrawnSolid = (t) => t === SOLID || t === BREAKABLE || t === CRACKED;
 export const isOneWayTile = (t) => t === ONEWAY || t === LADDER_TOP;
 export const isLadderTile = (t) => t === LADDER || t === LADDER_TOP;
 
@@ -27,4 +31,5 @@ export const F_NOMOB = 32;           // [m] a no-enemy zone: the generator spawn
 export const GLYPH_TILE = {
   '#': SOLID, '.': EMPTY, ',': EMPTY, ' ': EMPTY, '=': ONEWAY, 'H': LADDER, '^': SPIKE, '%': BREAKABLE, '_': CRACKED, '~': EMPTY,
   'x': EMPTY,                         // [m] open floor in a no-enemy zone
+  'r': ROLLGAP, 'i': INVISIBLE,       // [m] the kit's collision codes 5 and 4
 };

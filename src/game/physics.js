@@ -1,6 +1,6 @@
 // Axis-separated AABB movement against the tile grid. Pure functions over a "grid view"
 // ({w,h,tile(x,y)}), so the game and the offline level validator share the same code.
-import { T, isSolidTile, isOneWayTile, isLadderTile, SPIKE } from '../world/tiles.js';
+import { T, isSolidTile, isOneWayTile, isLadderTile, SPIKE, ROLLGAP } from '../world/tiles.js';
 
 // Body: {x (centre), y (feet), w, h, vx, vy, bx (knockback), onGround, dropY, hitWall, hitCeil, ignoreOneWay}
 // dropY: the feet height a drop through a one-way platform started at; one-ways are ignored until
@@ -9,18 +9,19 @@ import { T, isSolidTile, isOneWayTile, isLadderTile, SPIKE } from '../world/tile
 
 export const DROP_DEPTH = 2 * T;
 
-function solidAt(grid, cx, cy) { return isSolidTile(grid.tile(cx, cy)); }
+// roll: the body is dodge-rolling, so roll-only gaps let it through
+function solidAt(grid, cx, cy, roll = false) { const t = grid.tile(cx, cy); return t === ROLLGAP ? !roll : isSolidTile(t); }
 
-export function boxHitsSolid(grid, x0, y0, x1, y1, blockers) {
+export function boxHitsSolid(grid, x0, y0, x1, y1, blockers, roll = false) {
   const cx0 = Math.floor(x0 / T), cx1 = Math.floor((x1 - 0.001) / T);
   const cy0 = Math.floor(y0 / T), cy1 = Math.floor((y1 - 0.001) / T);
-  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) if (solidAt(grid, cx, cy)) return true;
+  for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) if (solidAt(grid, cx, cy, roll)) return true;
   if (blockers) for (const b of blockers) if (!b.open && x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0) return true;
   return false;
 }
 
 export function moveBody(grid, b, dt, blockers) {
-  const hw = b.w / 2;
+  const hw = b.w / 2, R = !!b.rollThrough;
   b.hitWall = 0; b.hitCeil = false;
   const wasGround = b.onGround;
   // ---- horizontal
@@ -29,7 +30,7 @@ export function moveBody(grid, b, dt, blockers) {
     let nx = b.x + dx;
     const y0 = b.y - b.h, y1 = b.y, dir = dx > 0 ? 1 : -1;
     let hit = false;
-    if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1)) {
+    if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1, null, R)) {
       // slide up to the tile edge
       hit = true;
       if (dir > 0) {
@@ -48,12 +49,12 @@ export function moveBody(grid, b, dt, blockers) {
     }
     if (hit) {
       // multi-cell overlap: fall back to a few shrinking steps
-      if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1, blockers)) {
+      if (boxHitsSolid(grid, nx - hw, y0, nx + hw, y1, blockers, R)) {
         nx = b.x;
         let step = dx;
         for (let i = 0; i < 5; i++) {
           step *= 0.5;
-          if (!boxHitsSolid(grid, nx + step - hw, y0, nx + step + hw, y1, blockers)) nx += step;
+          if (!boxHitsSolid(grid, nx + step - hw, y0, nx + step + hw, y1, blockers, R)) nx += step;
         }
       }
       b.hitWall = dir; b.vx = 0; b.bx = 0;
@@ -69,11 +70,11 @@ export function moveBody(grid, b, dt, blockers) {
     const x0 = b.x - hw, x1 = b.x + hw;
     if (dy > 0) {
       let landed = false;
-      if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) {
+      if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers, R)) {
         // snap feet to the top of the first solid row crossed
         const row = Math.floor(ny / T);
         let top = row * T;
-        if (boxHitsSolid(grid, x0, top - b.h, x1, top, blockers)) {
+        if (boxHitsSolid(grid, x0, top - b.h, x1, top, blockers, R)) {
           // blocker (door) rather than a tile row: step back
           top = b.y;
         }
@@ -96,20 +97,20 @@ export function moveBody(grid, b, dt, blockers) {
       if (b.dropY != null && (landed || b.y > b.dropY + DROP_DEPTH)) b.dropY = null;
     } else {
       // clipped a ceiling corner by a few pixels: slip around it instead of losing the jump
-      if (b.cornerNudge && boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) {
+      if (b.cornerNudge && boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers, R)) {
         const pref = b.vx < 0 ? -1 : 1;
         for (let s = 1; s <= 5; s++) {
           let done = false;
           for (const d of [pref * s, -pref * s]) {
-            if (!boxHitsSolid(grid, x0 + d, ny - b.h, x1 + d, ny, blockers) && !boxHitsSolid(grid, x0 + d, b.y - b.h, x1 + d, b.y, blockers)) { b.x += d; b.y = ny; done = true; break; }
+            if (!boxHitsSolid(grid, x0 + d, ny - b.h, x1 + d, ny, blockers, R) && !boxHitsSolid(grid, x0 + d, b.y - b.h, x1 + d, b.y, blockers, R)) { b.x += d; b.y = ny; done = true; break; }
           }
           if (done) return b;
         }
       }
-      if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) {
+      if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers, R)) {
         const row = Math.floor((ny - b.h) / T);
         ny = (row + 1) * T + b.h + 0.001;
-        if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) ny = b.y;
+        if (boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers, R)) ny = b.y;
         b.vy = 0; b.hitCeil = true;
       }
       b.y = ny;
