@@ -327,7 +327,7 @@ order, and big pieces claim their cells before small ones fill in what is left:
   woken and orange-red after, the fountain bright until you drink, elites carrying a red light, and the hero his
   own. Torches keep 144 px apart; a quarter of the lights flicker.
 - **Critters**, harmless and black: rats on indoor floors, crows on outdoor ones (they take off when you come
-  close), and bat nests in big open spaces. The Belfry Crown gets **lightning** that flashes over the backdrop.
+  close), and bat nests in big open spaces. The Belfry Crown gets **lightning**: bursts of 3-7 flashes every 3-7 s.
 - The painted backdrops slide at the kit's scroll factors (far 0.12, middle 0.45, near 0.8) and are colour graded
   through a ramp made from the biome's palette. The kit grades backgrounds at full strength; these backdrops are
   fully painted, so the ramp is blended at 0.35 to keep their colour.
@@ -336,6 +336,60 @@ Each biome's numbers (floor and wall junk density, vegetation, grass, stamps, ju
 `VISUALS` at the end of `src/world/biomes.js`, inside the kit's measured ranges. `npm test` checks that no piece
 sits on a door, ladder, water or kept-clear cell, that none overlap, that treasure rooms stay bare, that torches
 keep their spacing and that candles stand on a floor.
+
+## How levels are lit
+
+`src/render/lighting.js` follows the kit's lighting rules: a dark scene lit by point lights, with the rock casting
+shadows. Every frame:
+
+- **The light map** starts from the biome's **ambient** light (`rgb/255 x ambientScale`, 1.3 by default) wherever
+  there is a back wall; out in the open (the Rookery's skyline) the sky is left unlit. Every light is added on
+  top: `intensity x falloff`, where the falloff is flat out to half the radius and then fades in a straight line
+  to the edge (the kit's decayStart 0.5, decayPower 1). A light sits 0.4 deep, so it hangs 66 px in front of the
+  back walls (depth 1.0) and lights them a little more softly than the props (0.36) beside it.
+- **Shadows**: every rock face that faces a light blocks it, and one-way platforms cast from a quarter-cell below
+  their top, so a torch lights its own room and not the one behind the wall. Standing lights cut their shadow
+  mask once and keep it; the hero's light is cut every frame.
+- **What gets lit**: the back walls (painted backdrop and the dressing behind the play) and the props are
+  multiplied by the map. The rock in front stays a black silhouette. **Depth fog** (`depth x fogScale x (1 - light
+  x noise)`) hangs over the back walls at full weight and over the props at 0.36; lit areas cut through it, and
+  a slowly drifting noise breaks it up.
+- **Characters** are not graded or fogged; they get the kit's **two-band toon shading** instead. An actor in a
+  light keeps its colours, with a dark band (33% of the biome's toon shadow colour) on the side away from the
+  brightest light. An actor out of every light sits wholly in the dark band.
+- **The lights**, at the kit's radius and intensity:
+
+  | Light | Radius / intensity |
+  |---|---|
+  | Torch | 160 px / 2 |
+  | Swinging lantern | 200 px / 1.8 |
+  | Candle at a ladder's foot | 115 px / 4 |
+  | Forge brazier | 200 px / 2 |
+  | Treasure fill (6 cells up) | 160 px / 0.8 |
+  | Hero | 250 px / 1 |
+  | Exit (destination's colour) | 140 px / 1.5 |
+  | Teleporter | 200 px / 0.7 blue, then 240 px / 4 orange-red once woken |
+  | Elite shrine | 160 px / 2 |
+  | Fountain | 250 px / 2, then 200 px / 0.5 once drunk |
+  | Legendary altar (gold, flickering) | 160 px / 2.2 |
+  | Elites (red) | 240 px / 1.8 |
+  | Glowing enemies | 5 cells / 1 |
+  | Shots | 5 cells / 1.2 |
+  | Brass drops | 100 px / 6 |
+  | Gems | 11 cells |
+
+  Lights that ride on actors follow them with a lerp that quickens with speed, and fade x0.97 a frame when the
+  actor dies. A quarter of the decor lights flicker by the kit's formula (`base + (cos(t x 0.05 + phase) + 1) x
+  0.05 + noise x 0.06 + 0.16`, phase = the light's index, so neighbours are a radian apart). A lightning flash is
+  a flat wash over every lit layer.
+- **Calibration**: the kit's art is drawn dark and brought up by its lights; these backdrops are painted already
+  lit. So the ambient is set to half brightness and each intensity adds a third of itself, which brings a torch's
+  pool back up to the painting's own colours. The map stops at 1. Each biome can set its own `ambient`,
+  `ambientScale`, `ambientLuma`, `fogScale`, `fog` and `toon` in `VISUALS`.
+
+`npm test` checks the presets against the kit, the falloff and depth offset, that light stops at a wall and
+falls under a one-way, and, on every built level: a highlight 1.5 cells under each cliff edge, treasure torches
+4 up and within 7 cells, candles 96 px apart, no light inside rock, and that a quarter of the decor lights flicker.
 
 ## How enemies think
 

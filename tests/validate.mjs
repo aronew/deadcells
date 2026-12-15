@@ -13,6 +13,8 @@ import { MOVE, TICK } from '../src/game/tuning.js';
 import { stepBody, holdPush, trackFall } from '../src/game/kinematics.js';
 import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE, F_NOMOB } from '../src/world/tiles.js';
 import { ARCHETYPES, MIN_PLATFORM } from '../src/world/mobs.js';
+import { LIGHT, falloff, zOffset, shadowSegments, occluded, lightAt } from '../src/render/lighting.js';
+import { KIT as DECOR } from '../src/world/decor.js';
 
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
@@ -207,6 +209,35 @@ console.log('== movement');
   console.log(`  apex ${full.apex.toFixed(2)} / tap ${tap.apex.toFixed(2)} / double ${dbl.apex.toFixed(2)} cells, airtime ${full.air.toFixed(3)} s, running jump ${run.across.toFixed(2)} cells`);
 }
 
+// The kit's lighting: the presets, the point-light falloff, the depth offset, and shadows that stop at
+// rock and fall under one-ways.
+console.log('== lighting');
+{
+  const KIT_PRESETS = { torch: [160, 2], lantern: [200, 1.8], candle: [115, 4], brazier: [200, 2], fill: [160, 0.8], hero: [250, 1],
+    elite: [240, 1.8], exit: [140, 1.5], teleport: [200, 0.7], teleportOn: [240, 4], eliteShrine: [160, 2], fountain: [250, 2],
+    fountainEmpty: [200, 0.5], currency: [100, 6], legendary: [160, 2.2] };
+  for (const [k, [r, i]] of Object.entries(KIT_PRESETS)) { const P = DECOR.light[k]; if (!P || P.r !== r || P.i !== i) err('lighting', `preset ${k} is ${P?.r}/${P?.i}, the kit says ${r}/${i}`); }
+  if (DECOR.flickerShare !== 0.25 || DECOR.candleSpacing !== 96 || DECOR.decorLightSpacing < 144 || DECOR.decorLightSpacing > 240) err('lighting', 'flicker share, candle or decor-light spacing off the kit');
+  if (LIGHT.projectile.r !== 5 * T || LIGHT.projectile.i !== 1.2 || LIGHT.entity.r !== 5 * T || LIGHT.entity.i !== 1 || LIGHT.deathFade !== 0.97) err('lighting', 'entity / projectile lights off the kit');
+  const f = [falloff(0, 100), falloff(50, 100), falloff(75, 100), falloff(100, 100)];
+  if (f[0] !== 1 || f[1] !== 1 || Math.abs(f[2] - 0.5) > 1e-9 || f[3] !== 0) err('lighting', `falloff ${f.join(' ')}, the kit's decayStart 0.5 / power 1 gives 1 1 0.5 0`);
+  if (Math.abs(zOffset(0.4, 1.0) - 66) > 1e-9 || zOffset(0.4, 0.36) !== 0) err('lighting', 'a light at depth 0.4 sits 66 px in front of the back walls');
+  // a 12 x 8 room: floor, a wall at x = 6, a one-way at (2, 4)
+  const W = 12, H = 8, tiles = new Uint8Array(W * H), flags = new Uint8Array(W * H);
+  for (let x = 0; x < W; x++) tiles[7 * W + x] = SOLID;
+  for (let y = 1; y < 7; y++) tiles[y * W + 6] = SOLID;
+  tiles[4 * W + 2] = ONEWAY;
+  const S = shadowSegments({ w: W, h: H, tiles, flags }), c = (v) => (v + 0.5) * T;
+  if (!occluded(S, c(3), c(3), c(9), c(3))) err('lighting', 'light passes through a wall');
+  if (occluded(S, c(3), c(3), c(4), c(5))) err('lighting', 'light blocked in open air');
+  if (!occluded(S, c(2), c(2), c(2), c(6))) err('lighting', 'a one-way casts no shadow');
+  if (occluded(S, c(2), c(2), c(2), 4 * T + 3)) err('lighting', 'a one-way casts from its top (the kit: 0.25 cells down)');
+  const lit = lightAt(S, [{ x: c(3), y: c(3), r: 400, i: 2, luma: 1 }], c(9), c(3), 0.5), open = lightAt(S, [{ x: c(3), y: c(3), r: 400, i: 2, luma: 1 }], c(4), c(3), 0.5);
+  if (lit.sum !== 0.5 || !(open.sum > 0.5)) err('lighting', 'lightAt ignores the shadow');
+  console.log(`  ${S.n} casters in the test room; falloff ${f.map((v) => v.toFixed(2)).join(' ')}; back-wall offset ${zOffset()} px`);
+}
+const flickerTally = { on: 0, all: 0 };
+
 console.log('== templates');
 let t0 = Date.now(), count = 0;
 for (const def of ROOM_DEFS) { if (only && def.id !== only) continue; checkTemplate(def); count++; }
@@ -257,6 +288,7 @@ if (!only && nLevels > 0) {
       checkDecor(L, tag);
       checkLoot(L, biome, seed, tag);
       checkPlacement(L, biome, tag);
+      checkLighting(L, tag);
       // the difficulty step: its exits only, and roster rows that wait for a step stay out below it
       if (!biome.rest && !biome.fixed && L.exits.length !== exitsAt(biome, DIFF).length) err(tag, `${L.exits.length} exits at difficulty ${DIFF}, the graph has ${exitsAt(biome, DIFF).length}`);
       const late = new Set((biome.roster || []).filter((r) => (r.minDifficulty || 0) > DIFF).map((r) => r.type));
@@ -303,6 +335,30 @@ function checkPlacement(L, biome, tag) {
 
 // The decor pass (the kit's visuals rules): nothing on doors, ladders, water or excluded cells, nothing
 // overlapping, treasure rooms bare, torches 144 px apart, candles standing on a floor at a ladder's foot.
+// The kit's light placement: a highlight under every cliff edge, treasure torches 7 cells out and 4 up,
+// candles 96 px apart, no light point inside rock, a quarter of the decor lights flickering.
+function checkLighting(L, tag) {
+  const D = L.decor; if (!D) return;
+  const rock = (px, py) => isSolidTile(L.tiles[Math.floor(py / T) * L.w + Math.floor(px / T)]);
+  for (const l of D.lights) {
+    if (!(l.i > 0)) err(tag, `${l.why} light has no intensity`);
+    if (l.why !== 'cliff edge' && l.why !== 'overhang' && rock(l.x, l.y)) err(tag, `${l.why} light inside rock at ${l.x},${l.y}`);
+    if (l.why !== 'water') { flickerTally.all++; if (l.flicker) flickerTally.on++; }
+  }
+  const cliffs = D.lights.filter((l) => l.why === 'cliff edge');
+  for (const l of cliffs) if (Math.abs((l.y / T) % 1 - 0.5) > 1e-6) err(tag, `cliff highlight not 1.5 cells down at ${l.x},${l.y}`);
+  const candles = L.spawns.filter((s) => s.type === 'candle');
+  for (let i = 0; i < candles.length; i++) for (let j = i + 1; j < candles.length; j++) if (Math.hypot(candles[i].x - candles[j].x, candles[i].y - candles[j].y) < 96) err(tag, 'two candles closer than 96 px');
+  for (const r of L.rooms.filter((r) => r.role === 'treasure')) {
+    const chest = L.spawns.find((s) => s.room === r.id && (s.type === 'chest' || s.type === 'cursedChest')); if (!chest) continue;
+    const cy = Math.floor((chest.y - 1) / T);
+    for (const t of L.spawns.filter((s) => s.type === 'torch' && s.kit === 'treasure' && s.room === r.id)) {
+      if (Math.floor(t.y / T) !== cy - 4 || Math.abs(t.x - chest.x) > 7.5 * T) err(tag, `treasure torch at ${t.x},${t.y} is not 4 up and within 7 cells`);
+    }
+    if (!D.lights.some((l) => l.why === 'treasure fill' && l.y >= chest.y - 6 * T && l.y < chest.y)) err(tag, 'treasure room without its fill (6 cells up, or as high as the room allows)');
+  }
+}
+
 function checkDecor(L, tag) {
   const D = L.decor;
   if (!D) { err(tag, 'no decor'); return; }
@@ -376,5 +432,10 @@ function checkLoot(L, biome, seed, tag) {
 if (priceOf(1750, 0.6, 5) !== 3200) err('prices', `priceOf(1750, 0.6, 5) = ${priceOf(1750, 0.6, 5)}`);
 if (prettify(7.2) !== 8 || prettify(347) !== 350 || prettify(3226) !== 3250 || prettify(6240) !== 6200) err('prices', 'prettify off the kit rule');
 
+if (flickerTally.all) {
+  const share = flickerTally.on / flickerTally.all;
+  console.log(`== lighting over the levels: ${(share * 100).toFixed(1)}% of ${flickerTally.all} decor lights flicker (kit 25%)`);
+  if (flickerTally.all > 200 && Math.abs(share - 0.25) > 0.05) err('lighting', `flicker share ${share.toFixed(3)}`);
+}
 console.log(errors ? `FAILED: ${errors} errors, ${warnings} warnings` : `OK (${warnings} warnings)`);
 process.exit(errors ? 1 : 0);

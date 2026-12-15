@@ -1,6 +1,6 @@
 // Fixtures of the level: things you open, read, buy, break, walk through or just admire.
 import { clamp, rnd, TAU, lerp, rgba, mixHex } from '../core/util.js';
-import { KIT, lightAlpha, flicker } from '../world/decor.js';
+import { KIT, flicker } from '../world/decor.js';
 import { T } from '../world/tiles.js';
 import { BIOMES } from '../world/biomes.js';
 import { diffStep } from '../world/world.js';
@@ -130,7 +130,7 @@ const PROP_TYPES = {
     },
     light: (p) => {
       if (p.hang > 0) { const a = Math.sin(p.t * 1.4 + p.phase) * 0.09, len = p.hang + 12; p.fx = p.x - Math.sin(a) * len; p.fy = p.y - 8 - (1 - Math.cos(a)) * len; }
-      return { x: p.fx, y: p.fy, r: p.preset.r, color: p.color, a: lightAlpha(p.hang > 0 ? p.preset.i : flicker(p.preset.i, p.t, p.phase)) };
+      return { x: p.fx, y: p.fy, r: p.preset.r, color: p.color, i: p.hang > 0 ? p.preset.i : flicker(p.preset.i, p.t, p.phase), cast: true };
     },
   },
   // Candles at a ladder's foot (the kit: 96 px apart): a few stubs on a dish, 115 px, intensity 4, flickering.
@@ -147,7 +147,7 @@ const PROP_TYPES = {
       }
       glowDisc(ctx, x, y - 10, 4, mixHex(g.palette.torch, '#ffffff', 0.3), 0.2);
     },
-    light: (p, g) => ({ x: p.x, y: p.y - 10, r: KIT.light.candle.r, color: g.palette.torch, a: lightAlpha(flicker(KIT.light.candle.i, p.t, p.phase)) * 0.75 }),
+    light: (p, g) => ({ x: p.x, y: p.y - 10, r: KIT.light.candle.r, color: g.palette.torch, i: flicker(KIT.light.candle.i, p.t, p.phase), cast: true }),
   },
   // A black chain hanging into the room, swaying a little, with a hook on the end.
   chain: {
@@ -226,7 +226,7 @@ const PROP_TYPES = {
     prompt: (p, g) => (p.on && g.props.filter((q) => q.type === 'teleporter' && q.on).length > 1 ? 'Travel' : null),
     interact: (p, g) => g.openTeleport(p),
     // the kit: a dim blue 200 px, 0.7 while unused; orange-red 240 px, 4 once woken
-    light: (p) => (p.on ? { x: p.x, y: p.y - 29, r: KIT.light.teleportOn.r, color: '#ff6a3a', a: lightAlpha(KIT.light.teleportOn.i) * 0.7 } : { x: p.x, y: p.y - 29, r: KIT.light.teleport.r, color: '#5a8aff', a: lightAlpha(KIT.light.teleport.i) }),
+    light: (p) => (p.on ? { x: p.x, y: p.y - 29, r: KIT.light.teleportOn.r, color: '#ff6a3a', i: KIT.light.teleportOn.i, cast: true } : { x: p.x, y: p.y - 29, r: KIT.light.teleport.r, color: '#5a8aff', i: KIT.light.teleport.i, cast: true }),
   },
   exit: {
     init: (p, s, g) => { p.exit = s.exit; p.h = 52; p.w = 34; p.icon = 'exit'; p.dest = s.dest; p.color = s.dest && BIOMES[s.dest] ? BIOMES[s.dest].palette.accent : '#ffd76a'; },
@@ -259,7 +259,7 @@ const PROP_TYPES = {
     prompt: (p, g) => (p.exit.locked ? null : p.sealed ? 'Sealed' : 'Enter ' + g.destName(p.dest)),
     interact: (p, g) => g.takeExit(p),
     // tinted by the destination's colour, 140 px, 1.5
-    light: (p) => (p.exit.locked || p.sealed ? null : { x: p.x, y: p.y - 22, r: KIT.light.exit.r, color: p.color, a: lightAlpha(KIT.light.exit.i) }),
+    light: (p) => (p.exit.locked || p.sealed ? null : { x: p.x, y: p.y - 22, r: KIT.light.exit.r, color: p.color, i: KIT.light.exit.i, cast: true }),
   },
   door: {
     init: (p, s, g) => {
@@ -396,7 +396,7 @@ const PROP_TYPES = {
     },
     prompt: (p) => (p.opened ? null : p.cursed ? 'Open the cursed chest' : 'Open'),
     interact: (p, g) => g.openChest(p),
-    light: (p) => (p.opened ? null : { x: p.x, y: p.y - 8, r: 46, color: p.cursed ? '#ff5a8a' : '#e0a83a', a: 0.5 }),
+    light: (p) => (p.opened ? null : { x: p.x, y: p.y - 8, r: 46, color: p.cursed ? '#ff5a8a' : '#e0a83a', i: 1 }),
   },
   scroll: {
     init: (p) => { p.w = 18; p.h = 30; p.used = false; p.icon = 'scroll'; },
@@ -422,7 +422,7 @@ const PROP_TYPES = {
     },
     prompt: (p) => (p.used ? null : 'Read the scroll'),
     interact: (p, g) => g.menuScroll(p),
-    light: (p) => (p.used ? null : { x: p.x, y: p.y - 26, r: 58, color: '#ffe9a8', a: 0.75 }),
+    light: (p) => (p.used ? null : { x: p.x, y: p.y - 26, r: 58, color: '#ffe9a8', i: 1.4 }),
   },
   item: {
     init: (p, s) => { p.item = s.item; p.price = s.price || 0; p.stand = !!s.stand; p.w = 20; p.h = 26; p.vy = s.pop ? -220 : 0; p.vx = s.pop ? rnd(-50, 50) : 0; p.floor = s.y; p.y = s.pop ? s.y - 8 : s.y; p.icon = p.price ? 'shop' : null; },
@@ -442,7 +442,8 @@ const PROP_TYPES = {
     },
     prompt: (p, g) => (p.price ? `Buy · ${p.price.toLocaleString('en-US')} brass` : p.stand ? 'Take from the altar' : 'Take'),
     interact: (p, g) => g.takeItem(p),
-    light: (p) => ({ x: p.x, y: p.y - (p.price || p.stand ? 30 : 15), r: (p.stand ? KIT.light.rare.r * 0.6 : 40) + p.item.rarity * 8, color: RARITY[p.item.rarity].color, a: 0.5 }),
+    // the legendary altar: gold, flickering, 160 px, 2.2
+    light: (p) => (p.stand ? { x: p.x, y: p.y - 30, r: KIT.light.legendary.r, color: '#ffd76a', i: flicker(KIT.light.legendary.i, p.t, p.x * 0.01), cast: true } : { x: p.x, y: p.y - (p.price ? 30 : 15), r: 40 + p.item.rarity * 8, color: RARITY[p.item.rarity].color, i: 0.8 }),
   },
   merchant: {
     init: (p) => { p.facing = 1; p.w = 60; p.h = 50; p.line = 0; },
@@ -457,7 +458,7 @@ const PROP_TYPES = {
       }
       npc(ctx, p, 'merchant');
     },
-    light: (p) => ({ x: p.x, y: p.y - 46, r: KIT.light.shop.r, color: '#ffb060', a: lightAlpha(KIT.light.shop.i) + 0.15 }),
+    light: (p) => ({ x: p.x, y: p.y - 46, r: KIT.light.shop.r, color: '#ffb060', i: KIT.light.shop.i, cast: true }),
     prompt: () => 'Talk',
     interact: (p, g) => { const lines = ['"Brass spends the same on either side of the grave."', '"Everything here washed up. Like you."', '"No refunds. No resurrections. Well - one of those."', '"The bell tolls, the shelves refill. Do not ask."']; g.toast(lines[p.line++ % lines.length]); },
   },
@@ -486,7 +487,7 @@ const PROP_TYPES = {
     },
     prompt: () => 'Speak with the Tuner',
     interact: (p, g) => g.menuTuner(p),
-    light: (p) => ({ x: p.x, y: p.y - 30, r: 60, color: '#58d6c9', a: 0.5 }),
+    light: (p) => ({ x: p.x, y: p.y - 30, r: 60, color: '#58d6c9', i: 0.8 }),
   },
   riteAltar: {
     init: (p) => { p.w = 26; p.h = 30; p.used = false; },
@@ -504,7 +505,7 @@ const PROP_TYPES = {
     },
     prompt: (p) => (p.used ? null : 'Choose a rite'),
     interact: (p, g) => g.menuRites(p),
-    light: (p) => (p.used ? null : { x: p.x, y: p.y - 36, r: 64, color: '#b684f5', a: 0.7 }),
+    light: (p) => (p.used ? null : { x: p.x, y: p.y - 36, r: 64, color: '#b684f5', i: 1.2 }),
   },
   forge: {
     init: (p) => { p.w = 30; p.h = 26; },
@@ -518,7 +519,7 @@ const PROP_TYPES = {
     },
     prompt: () => 'Temper your gear',
     interact: (p, g) => g.menuForge(p),
-    light: (p) => ({ x: p.x - 6, y: p.y - 10, r: KIT.light.brazier.r, color: '#ff8a3a', a: lightAlpha(KIT.light.brazier.i) * 0.85 }),
+    light: (p) => ({ x: p.x - 6, y: p.y - 10, r: KIT.light.brazier.r, color: '#ff8a3a', i: KIT.light.brazier.i, cast: true }),
   },
   fountain: {
     init: (p) => { p.w = 30; p.h = 26; p.used = false; },
@@ -544,7 +545,7 @@ const PROP_TYPES = {
       g.toast(lock >= 3 ? 'A trickle: one draught.' : lock ? 'The basin is cracked, but your flask is full again.' : 'Your flask is full again.');
     },
     // full: 250 px, 2; drunk dry: 200 px, 0.5
-    light: (p) => (p.used ? { x: p.x, y: p.y - 12, r: KIT.light.fountainEmpty.r, color: '#58d6c9', a: lightAlpha(KIT.light.fountainEmpty.i) } : { x: p.x, y: p.y - 12, r: KIT.light.fountain.r, color: '#58d6c9', a: lightAlpha(KIT.light.fountain.i) * 0.85 }),
+    light: (p) => (p.used ? { x: p.x, y: p.y - 12, r: KIT.light.fountainEmpty.r, color: '#58d6c9', i: KIT.light.fountainEmpty.i, cast: true } : { x: p.x, y: p.y - 12, r: KIT.light.fountain.r, color: '#58d6c9', i: KIT.light.fountain.i, cast: true }),
   },
   sigil: {
     init: (p, s) => { p.sigil = s.sigil; p.w = 20; p.h = 30; p.icon = 'sigil'; },

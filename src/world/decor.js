@@ -31,9 +31,9 @@ export const KIT = {
   corners: { min: 3, big: 6, scan: 8 },
   light: {
     torch: { r: 160, i: 2 }, lantern: { r: 200, i: 1.8 }, candle: { r: 115, i: 4 }, brazier: { r: 200, i: 2 }, fill: { r: 160, i: 0.8 },
-    hero: { r: 250, i: 1 }, highlight: { r: 72, i: 1 }, elite: { r: 240, i: 1.8 }, exit: { r: 140, i: 1.5 },
+    hero: { r: 250, i: 1 }, highlight: { r: 72, i: 1, depth: 0.9 }, elite: { r: 240, i: 1.8 }, exit: { r: 140, i: 1.5 },
     teleport: { r: 200, i: 0.7 }, teleportOn: { r: 240, i: 4 }, eliteShrine: { r: 160, i: 2 }, shop: { r: 160, i: 0.8 },
-    fountain: { r: 250, i: 2 }, fountainEmpty: { r: 200, i: 0.5 }, currency: { r: 100, i: 6 }, rare: { r: 200, i: 7 },
+    fountain: { r: 250, i: 2 }, fountainEmpty: { r: 200, i: 0.5 }, currency: { r: 100, i: 6 }, rare: { r: 200, i: 7 }, legendary: { r: 160, i: 2.2 },
   },
   flickerShare: 0.25, decorLightSpacing: 144, candleSpacing: 96,
 };
@@ -170,7 +170,9 @@ export function dressLevel(level, biome, seed = level.seed) {
           while (tx !== cx && (!inside(tx, ty) || solid(tx, ty) || room(tx, ty) !== r)) tx -= Math.sign(d);
           if (tx !== cx) newSpawns.push({ type: 'torch', x: (tx + 0.5) * T, y: (ty + 0.5) * T, room: r.id, kit: 'treasure' });
         }
-        out.lights.push({ x: chest.x, y: chest.y - 6 * T, ...lightOf('fill', pal.torch), why: 'treasure fill' });
+        // the fill hangs 6 cells up, or as high as the room's air allows
+        let fy = cy - 5; while (fy < cy && solid(cx, fy)) fy++;
+        out.lights.push({ x: chest.x, y: fy === cy - 5 ? chest.y - 6 * T : (fy + 0.5) * T, ...lightOf('fill', pal.torch), why: 'treasure fill' });
       }
     }
     if (r.role === 'elite') {
@@ -365,7 +367,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   for (let y = 1; y < H; y++) for (let x = 0; x < W; x++) {
     if ((f(x, y) & K.Water) && !(f(x, y - 1) & K.Water)) {
       out.water.push({ x, y });
-      if ((x & 1) === 0) out.lights.push({ x: (x + 0.5) * T, y: y * T + 6, r: 44, a: 0.32, color: pal.liquid || pal.glow, why: 'water' });
+      if ((x & 1) === 0) out.lights.push({ x: (x + 0.5) * T, y: y * T + 6, r: 44, i: 0.5, a: 0.32, depth: 0.9, color: pal.liquid || pal.glow, why: 'water' });
     }
   }
   // a highlight at every cliff-edge cell, 1.5 cells down, so drop-offs read
@@ -454,7 +456,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   return out;
 }
 
-function lightOf(preset, color) { const P = KIT.light[preset]; return { r: P.r, a: lightAlpha(P.i), color: color || '#ffffff' }; }
+function lightOf(preset, color) { const P = KIT.light[preset]; return { r: P.r, i: P.i, a: lightAlpha(P.i), color: color || '#ffffff', ...(P.depth ? { depth: P.depth } : {}) }; }
 
 // Lloyd relaxation in a rectangle: each point moves to the centroid of its Voronoi cell, found on a 4-px grid.
 function lloyd(pts, x0, y0, x1, y1, steps) {

@@ -459,7 +459,8 @@ export class Background {
     for (const f of S.flashes) { f.at -= dt; if (f.at <= 0) a = Math.max(a, f.power * Math.max(0, 1 + f.at / f.fade)); }
     S.flashes = S.flashes.filter((f) => f.at > -f.fade);
     this.flash = a;
-    if (a <= 0.01) return;
+    // with the kit's lighting the flash is a flat wash in the light map (depth -1), not drawn here
+    if (a <= 0.01 || this.flashToLight) return;
     ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.45;
     ctx.fillStyle = mixHex(this.pal.sky[2], '#ffffff', 0.6); ctx.fillRect(0, 0, this.vw, this.vh);
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;

@@ -10,7 +10,8 @@ import { drawHero } from './hero.js';
 import { drawProjectile, drawZone, drawTrap, drawPickup } from '../game/entities.js';
 import { Ambience } from '../game/fx.js';
 import { Critters } from './critters.js';
-import { KIT, lightAlpha, flicker } from '../world/decor.js';
+import { KIT, flicker } from '../world/decor.js';
+import { Lighting, LIGHT, lightAt, luma } from './lighting.js';
 
 export const VIEW_W = 640;
 export const VIEW_H = 360;
@@ -59,7 +60,12 @@ export class Renderer {
     const v = this.vignette.getContext('2d'), g = v.createRadialGradient(RW / 2, RH / 2, RH * 0.46, RW / 2, RH / 2, RW * 0.7);
     g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.4)');
     v.fillStyle = g; v.fillRect(0, 0, RW, RH);
-    this.lights = [];
+    this.lights = [];                 // flashes of the effects, screened over everything (glow)
+    this.lighting = new Lighting(RW, RH, 3);   // the light map at a third of the buffer: soft, cheap
+    this.propsCv = makeCanvas(RW, RH); this.pctx = this.propsCv.getContext('2d'); this.pctx.imageSmoothingEnabled = false;
+    this.actCv = makeCanvas(RW, RH); this.actx = this.actCv.getContext('2d'); this.actx.imageSmoothingEnabled = false;
+    this.entLights = new Map();       // entity -> the light that follows it (and fades when it dies)
+    this.cast = []; this.frameLights = [];
   }
   setLevel(g) {
     const pal = g.palette;
@@ -74,6 +80,9 @@ export class Renderer {
     this.water = D ? D.water : [];
     this.smokeTex = makeSmoke(mixHex(pal.haze, '#ffffff', 0.35));
     this.critters = new Critters(D);
+    this.lighting.setLevel(g.level, g.level.biomeDef);
+    this.bg.flashToLight = true;
+    this.entLights.clear();
     this.snap(g);
   }
   target(g) {
@@ -125,58 +134,66 @@ export class Renderer {
     const vis = (o) => o.x > x0 && o.x < x1 && o.y > y0 && o.y < y1 + 40;
     this.lights.length = 0;
 
+    // ---- every light of the frame first: the light map is built before anything it lights is drawn
+    const LS = this.collectLights(g, x0, y0, x1, y1, vis);
+    this.lighting.build(LS, ox, oy, this.bg.flash, time);
+
+    // ---- the back walls (backdrop and the dressing behind the play), lit and fogged at depth 1.0
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     this.bg.draw(ctx, ox, oy, time, L.pxH, L.pxW);
     this.terrain.draw(ctx, 'back', ox, oy, RW, RH);
+    this.lighting.applyBack(ctx);
 
-    // lamps and other standing lights warm the space behind everything; the terrain in front of
-    // them stays a clean silhouette
-    for (const pr of g.props) {
-      if (pr.dead || pr.x < x0 - 120 || pr.x > x1 + 120 || pr.y < y0 - 120 || pr.y > y1 + 160 || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
-      const li = pr.light(g); if (li) this.light(li.x, li.y, li.r, li.color, li.a);
-    }
-    for (const z of g.zones) if (z.type === 'fire') this.light(z.x, z.y - 6, z.w * 1.3, '#ff9a4a', 0.7);
-    // the decor lights; a quarter of them flicker by the kit's formula, phases one radian apart
-    for (let gy = Math.floor((oy - 160) / 256); gy <= Math.floor((oy + RH + 160) / 256); gy++) for (let gx = Math.floor((ox - 160) / 256); gx <= Math.floor((ox + RW + 160) / 256); gx++) {
-      const ls = this.decLights.get(gx + ',' + gy); if (!ls) continue;
-      for (const l of ls) {
-        if (l.x < x0 - l.r || l.x > x1 + l.r || l.y < y0 - l.r || l.y > y1 + l.r) continue;
-        if (l.elite && !g.enemies.some((e) => e.elite && !e.dead && e.room === l.room)) continue;
-        this.light(l.x, l.y, l.r, l.color, l.flicker ? l.a * (1 + ((Math.cos(time * 3 + l.phase) + 1) * 0.05 + Math.random() * 0.06)) : l.a);
-      }
-    }
-    this.glow(ctx, ox, oy, 0.78);
-
-    ctx.save(); ctx.translate(-ox, -oy);
+    // ---- props: lit, fogged at depth 0.36
+    // (only the part of the screen that holds them is composited)
+    const pc = this.pctx, box = [1e9, 1e9, -1e9, -1e9];
+    const grow = (x, y, w, h) => { if (x < box[0]) box[0] = x; if (y < box[1]) box[1] = y; if (x + w > box[2]) box[2] = x + w; if (y + h > box[3]) box[3] = y + h; };
+    pc.setTransform(1, 0, 0, 1, 0, 0); pc.clearRect(0, 0, RW, RH); pc.translate(-ox, -oy);
     for (const pr of g.props) {
       if (pr.dead || !vis(pr) || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
-      pr.draw(ctx, g);
+      pr.draw(pc, g); grow(pr.x - 70, pr.y - 110, 140, 130);
     }
-    for (const z of g.zones) drawZone(ctx, z, time);
-    for (const tr of g.traps) drawTrap(ctx, tr, time);
-    // pickups glow: currency 100 px, gold 11 cells
-    for (const c of g.pickups) { if (!vis(c) || L.hiddenAtPx(c.x, c.y - 4)) continue; drawPickup(ctx, c, time); if (c.type === 'res') this.light(c.x, c.y, KIT.light.currency.r, '#58d6c9', 0.45); else if (c.type === 'gem') this.light(c.x, c.y - 8, 11 * T, '#ffd76a', 0.5); }
+    for (const z of g.zones) { drawZone(pc, z, time); grow(z.x - z.w / 2 - 40, z.y - (z.h || 0) - 60, z.w + 80, (z.h || 0) + 90); }
+    for (const tr of g.traps) { drawTrap(pc, tr, time); grow(tr.x - 60, tr.y - 80, 120, 120); }
+    for (const c of g.pickups) { if (!vis(c) || L.hiddenAtPx(c.x, c.y - 4)) continue; drawPickup(pc, c, time); grow(c.x - 30, c.y - 40, 60, 60); }
+    pc.globalAlpha = 1; pc.globalCompositeOperation = 'source-over';
+    if (box[2] > box[0]) this.lighting.applyLayer(ctx, this.propsCv, LIGHT.layer.props, [box[0] - ox, box[1] - oy, box[2] - box[0], box[3] - box[1]]);
+
+    // ---- characters: toon-lit, not graded or fogged
+    const ac = this.actx;
+    ac.setTransform(1, 0, 0, 1, 0, 0); ac.clearRect(0, 0, RW, RH); ac.translate(-ox, -oy);
+    const cast = this.cast; cast.length = 0;
     const jolt = fx.hitstop > 0 ? ((this.frame = (this.frame || 0) + 1) & 2 ? 1 : -1) : 0;
     for (const e of g.enemies) {
       if (!vis(e)) continue;
-      if (jolt && time - e.lastHit < 0.05) { ctx.translate(jolt, 0); e.draw(ctx, g); ctx.translate(-jolt, 0); }
-      else e.draw(ctx, g);
-      // the kit: elites carry a red light, 240 px, 1.8
-      if (e.elite && !e.dead) this.light(e.x, e.y - e.h / 2, KIT.light.elite.r, e.guardian ? '#58d6c9' : '#ff3a2a', lightAlpha(KIT.light.elite.i) * 0.6);
-      else if (e.def.boss && !e.dead) this.light(e.x, e.y - e.h / 2, 150, e.type === 'founder' ? '#ff8a3a' : e.type === 'gaoler' ? '#ffd27a' : '#9ec0ff', e.enraged ? 0.9 : 0.6);
-      else if ((e.type === 'thrall' || e.type === 'tallow') && !e.dead) this.light(e.x, e.y - e.h * 0.8, 54, '#ffb060', 0.6);
+      if (jolt && time - e.lastHit < 0.05) { ac.translate(jolt, 0); e.draw(ac, g); ac.translate(-jolt, 0); }
+      else e.draw(ac, g);
+      if (!e.dead) cast.push(e);
     }
     if (!g.hidePlayer) {
-      // the hero's own light: 250 px, intensity 1
-      if (!p.dead) this.light(p.x, p.y - 20, KIT.light.hero.r, mixHex(g.palette.torch, '#ffffff', 0.5), 0.35);
       const f = p.figure();
-      if (!drawHero(ctx, p, f)) drawFigure(ctx, f);
-      if (p.critNext > 0 || p.riposte > 0) { ctx.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ctx.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ctx.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ctx.globalAlpha = 1; }
-      if (p.barrier > 0) { ctx.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ctx.strokeStyle = '#c8d2e0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(p.x, p.y - 18, 13, 22, 0, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; }
+      if (!drawHero(ac, p, f)) drawFigure(ac, f);
+      if (!p.dead) cast.push(p);
+      if (p.critNext > 0 || p.riposte > 0) { ac.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ac.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ac.globalAlpha = 1; }
+      if (p.barrier > 0) { ac.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ac.strokeStyle = '#c8d2e0'; ac.lineWidth = 1.5; ac.beginPath(); ac.ellipse(p.x, p.y - 18, 13, 22, 0, 0, TAU); ac.stroke(); ac.globalAlpha = 1; }
       if (p.curse > 0 && Math.random() < 0.3) fx.part({ x: p.x + (Math.random() - 0.5) * 12, y: p.y - Math.random() * 34, vx: 0, vy: -24, life: 0.6, max: 0.6, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
     }
-    for (const s of g.projectiles) { if (!vis(s)) continue; drawProjectile(ctx, s); if (s.glow) this.light(s.x, s.y, s.glow, s.color, 0.8); }
+    this.toonBands(ac, cast, LS);
+    ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    {
+      // only the part of the screen the actors cover, with room for their swings
+      let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
+      for (const e of g.enemies) if (vis(e)) { bx0 = Math.min(bx0, e.x - e.w / 2 - 120); bx1 = Math.max(bx1, e.x + e.w / 2 + 120); by0 = Math.min(by0, e.y - e.h - 120); by1 = Math.max(by1, e.y + 60); }
+      if (!g.hidePlayer) { bx0 = Math.min(bx0, p.x - 140); bx1 = Math.max(bx1, p.x + 140); by0 = Math.min(by0, p.y - 150); by1 = Math.max(by1, p.y + 60); }
+      const sx = clamp(Math.floor(bx0 - ox), 0, RW), sy = clamp(Math.floor(by0 - oy), 0, RH), ex = clamp(Math.ceil(bx1 - ox), 0, RW), ey = clamp(Math.ceil(by1 - oy), 0, RH);
+      if (ex > sx && ey > sy) ctx.drawImage(this.actCv, sx, sy, ex - sx, ey - sy, sx, sy, ex - sx, ey - sy);
+    }
+
+    // ---- shots: they carry their own light, so they are drawn as they are
+    ctx.save(); ctx.translate(-ox, -oy);
+    for (const s of g.projectiles) { if (!vis(s)) continue; drawProjectile(ctx, s); }
     ctx.restore();
 
     // ---- drifting motes: in the air, so the rock in front hides them
@@ -265,6 +282,80 @@ export class Renderer {
     if (fx.screenFlash > 0) { ctx.globalAlpha = clamp(fx.screenFlash, 0, 1); ctx.fillStyle = fx.screenFlashColor; ctx.fillRect(0, 0, RW, RH); ctx.globalAlpha = 1; }
     this.zoom = zoom;
     for (let i = 0; i < moved.length; i += 3) { moved[i].x = moved[i + 1]; moved[i].y = moved[i + 2]; }
+  }
+
+  // The frame's lights, in the kit's terms: { x, y, r (px), i (intensity), color, depth?, cast?, key? }.
+  // Standing lights cast shadows and keep their cut mask (key); the hero's is cut every frame.
+  collectLights(g, x0, y0, x1, y1, vis) {
+    const L = g.level, LS = this.frameLights, time = g.time, p = g.player;
+    LS.length = 0;
+    const push = (l) => { l.luma = luma(l.color); LS.push(l); };
+    for (const pr of g.props) {
+      if (pr.dead || pr.x < x0 - 300 || pr.x > x1 + 300 || pr.y < y0 - 300 || pr.y > y1 + 300 || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
+      const li = pr.light(g); if (!li) continue;
+      push({ x: li.x, y: li.y, r: li.r, i: li.i ?? 1, color: li.color, cast: !!li.cast, key: li.cast ? pr : undefined, depth: li.depth });
+    }
+    for (const z of g.zones) if (z.type === 'fire') push({ x: z.x, y: z.y - 6, r: z.w * 1.3, i: 1.4, color: '#ff9a4a' });
+    // the decor lights; a quarter of them flicker by the kit's formula, phases one radian apart
+    const ox = this.ox, oy = this.oy;
+    for (let gy = Math.floor((oy - 300) / 256); gy <= Math.floor((oy + RH + 300) / 256); gy++) for (let gx = Math.floor((ox - 300) / 256); gx <= Math.floor((ox + RW + 300) / 256); gx++) {
+      const ls = this.decLights.get(gx + ',' + gy); if (!ls) continue;
+      for (const l of ls) {
+        if (l.x < x0 - l.r || l.x > x1 + l.r || l.y < y0 - l.r || l.y > y1 + l.r || L.hiddenAtPx(l.x, l.y)) continue;
+        if (l.elite && !g.enemies.some((e) => e.elite && !e.dead && e.room === l.room)) continue;
+        const base = l.i ?? 1;
+        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: l.color, depth: l.depth, cast: true, key: l });
+      }
+    }
+    // pickups glow: currency 100 px / 6, gold 11 cells
+    for (const c of g.pickups) {
+      if (!vis(c) || L.hiddenAtPx(c.x, c.y - 4)) continue;
+      if (c.type === 'res') push({ x: c.x, y: c.y, r: KIT.light.currency.r, i: KIT.light.currency.i, color: '#58d6c9' });
+      else if (c.type === 'gem') push({ x: c.x, y: c.y - 8, r: 11 * T, i: 1, color: '#ffd76a' });
+    }
+    // lights that ride on actors follow with a speed-scaled lerp and fade x0.97 a frame once it dies
+    const want = (e, x, y, r, i, color, cast) => {
+      let st = this.entLights.get(e);
+      if (!st) { st = { x, y, a: 1 }; this.entLights.set(e, st); }
+      const k = clamp(0.3 + Math.hypot(e.vx || 0, e.vy || 0) / 400, 0.3, 1);
+      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.seen = this.frameNo;
+    };
+    this.frameNo = (this.frameNo || 0) + 1;
+    for (const e of g.enemies) {
+      if (e.dead || !vis(e)) continue;
+      // the kit: elites carry a red light, 240 px, 1.8
+      if (e.elite) want(e, e.x, e.y - e.h / 2, KIT.light.elite.r, KIT.light.elite.i, e.guardian ? '#58d6c9' : '#ff3a2a');
+      else if (e.def.boss) want(e, e.x, e.y - e.h / 2, 150, e.enraged ? 1.6 : 1, e.type === 'founder' ? '#ff8a3a' : e.type === 'gaoler' ? '#ffd27a' : '#9ec0ff');
+      else if (e.type === 'thrall' || e.type === 'tallow') want(e, e.x, e.y - e.h * 0.8, LIGHT.entity.r, LIGHT.entity.i, '#ffb060');
+    }
+    // the hero's own light: 250 px, intensity 1, shadows cut every frame
+    if (!g.hidePlayer && !p.dead) want(p, p.x, p.y - 20, KIT.light.hero.r, KIT.light.hero.i, mixHex(g.palette.torch, '#ffffff', 0.5), true);
+    for (const [e, st] of this.entLights) {
+      if (st.seen !== this.frameNo) { st.a *= LIGHT.deathFade; if (st.a < 0.02) { this.entLights.delete(e); continue; } }
+      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast });
+    }
+    // shots: 5 cells, 1.2
+    for (const s of g.projectiles) if (s.glow && vis(s)) push({ x: s.x, y: s.y, r: LIGHT.projectile.r, i: LIGHT.projectile.i, color: s.color });
+    for (const l of g.fx.lights) push({ x: l.x, y: l.y, r: l.r * 1.5, i: 2 * l.a * (l.life / l.max), color: l.color });
+    return LS;
+  }
+
+  // Two-band cel shading: an actor in the open light stays as painted, with the dark band (33% of
+  // the toon shadow colour) over the side away from its key light; an actor out of the light sits
+  // wholly in the dark band.
+  toonBands(ac, cast, LS) {
+    const lg = this.lighting, toon = lg.toon;
+    ac.globalCompositeOperation = 'source-atop';
+    for (const e of cast) {
+      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = lightAt(lg.S, LS, e.x, cy, amb);
+      const pad = 14, bx = e.x - e.w / 2 - pad, by = e.y - e.h - pad, bw = e.w + pad * 2, bh = e.h + pad + 4;
+      if (amb >= 0.95 && q.key < 0.25) continue;            // out in the open: daylight, no band
+      if (q.key < 0.25) { ac.globalAlpha = LIGHT.celDark; ac.fillStyle = toon; ac.fillRect(bx, by, bw, bh); continue; }
+      const dir = q.dir || 1, gr = ac.createLinearGradient(e.x + dir * bw / 2, 0, e.x - dir * bw / 2, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0)'); gr.addColorStop(0.58, toon); gr.addColorStop(1, toon);
+      ac.globalAlpha = LIGHT.celDark; ac.fillStyle = gr; ac.fillRect(bx, by, bw, bh);
+    }
+    ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
   }
 
   // Screens the collected lights over what has been drawn so far, then forgets them.
