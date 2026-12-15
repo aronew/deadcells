@@ -247,7 +247,7 @@ export class Renderer {
     if (this.critters) this.critters.draw(ctx, time, x0, y0, x1, y1);
     ctx.restore();
 
-    // ---- the rock in front of it all: pure black, unlit
+    // ---- the rock in front of it all: coloured when baked, unlit
     this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
     this.terrain.prewarm(ox, oy, RW, RH);
     this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);

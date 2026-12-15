@@ -20,9 +20,10 @@ export const LIGHT = {
   ambientScale: 1.3, fogScale: 0.35,                  // [m] ambientScale median 1.3; fogScale median 0.5, 0-0.9
   entity: { r: 5 * T, i: 1 }, projectile: { r: 5 * T, i: 1.2 },
   deathFade: 0.97, oneWayDrop: 0.25, celDark: 0.33, fogDrift: 0.08,
-  // calibration for painted layers that are drawn already lit at 1: the ambient (rgb x ambientScale)
-  // is brought to this brightness, and a kit intensity adds this share of itself to the map
-  ambientLuma: 0.5, gain: 0.35,
+  // calibration: the ambient (rgb x ambientScale) is brought to this brightness, low enough that the
+  // back walls sit in shadow and every lamp throws a pool of light on them; a kit intensity adds this
+  // share of itself to the map
+  ambientLuma: 0.38, gain: 0.5,
 };
 
 // ---- pure helpers (also used by the tests)

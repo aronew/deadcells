@@ -1,17 +1,16 @@
 // The dressing (what stands, hangs, grows and is scattered where) is decided once per level by
 // src/world/decor.js, following the roguevania kit's visuals rules; this file only draws it.
-// Terrain rendering: a pure black silhouette with organic edges, in front of saturated backdrops.
-// The solid tiles are turned into a soft field (the tile mask blurred), and the edge is where that
-// field crosses one half, pushed in and out by noise: walls and ceilings wobble like hewn rock,
-// convex corners round off, floors stay almost level so feet sit where the collision is. Grass,
-// roots, stalactites, moss and pebbles grow out of the edges, all of the same black. Platforms,
-// ladders and the larger dressing come from a painted silhouette kit (tools/props/kit.mjs): decks of
-// planks, beams, stone or iron grating by biome; gravestones, bones, statues and rubble standing on
-// floors and roots, chains, cages and banners hanging from ceilings, a shade lighter than the rock so
-// they read as just behind the play. Behind the play space nothing else is drawn: only a soft shade
-// near the rock, so the painted backdrop shows through. Chunks are baked lazily and cached.
+// Terrain rendering. In front of the play: the rock, its outline baked from the tile grid (the solid tiles
+// blurred into a soft field, the edge where that field crosses one half, pushed in and out by noise: walls
+// and ceilings wobble like hewn rock, convex corners round off, floors stay almost level so feet sit where
+// the collision is), then coloured once: a dark core in the biome's deep colour, stone courses near its
+// faces, a pale worn edge and a lit lip on every top. Grass, roots, stalactites and moss grow out of the
+// edges in a dark plant shade; platforms, braces and spikes are dark timber. Behind the play: a masonry back
+// wall on every back-wall cell, with the decor pass's holes left open, then a soft shade near the rock and
+// the dressing (stamps, wall junk, furniture, what hangs from ceilings) a shade darker than the wall, and
+// ladders and vines. Chunks are baked lazily and cached.
 import { T, EMPTY, SPIKE, BREAKABLE, CRACKED, isSolidTile, isDrawnSolid, isLadderTile, isOneWayTile,
-  F_SECRET, F_LIQUID, F_VINE } from '../world/tiles.js';
+  F_SECRET, F_LIQUID, F_VINE, F_BACK } from '../world/tiles.js';
 import { CHUNK } from '../world/level.js';
 import { hexToRgb, hash2, mixHex } from '../core/util.js';
 import { art } from './art.js';
@@ -42,6 +41,53 @@ const CEIL_KIT = {
   forge: ['hook', 'cage', 'beam', 'banner'],
   nave: ['banner', 'cage', 'hook', 'moss'],
 };
+// Back-wall masonry by kit: big rough blocks in the halls, small bricks in the drains and works, tall
+// dressed ashlar in the nave, weathered blocks on the ramparts.
+const WALL_STYLE = {
+  hall: { course: 14, slot: 44, split: 0.6, vary: 0.5, moss: 0.05, pilaster: 0, hiShare: 0.35 },
+  ruins: { course: 13, slot: 38, split: 0.55, vary: 0.6, moss: 0.1, pilaster: 0, hiShare: 0.4 },
+  works: { course: 9, slot: 24, split: 0.1, vary: 0.4, moss: 0.08, pilaster: 0, hiShare: 0.3 },
+  forge: { course: 9, slot: 26, split: 0.15, vary: 0.45, moss: 0, pilaster: 0, hiShare: 0.3 },
+  nave: { course: 18, slot: 46, split: 0.45, vary: 0.4, moss: 0.03, pilaster: 11, hiShare: 0.35 },
+};
+// The wall's colours from the biome palette: a five-step ramp from near the deep shadow up to the wall
+// tone, kept low in saturation and dark, so the wall reads as stone in coloured light and the lamps make
+// the pools of light on it, not the wall itself.
+function wallColours(p, S) {
+  const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = 0.299 * r + 0.587 * g + 0.114 * b; return mixHex(hex, '#' + [l, l, l].map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''), k); };
+  const lo = grey(mixHex(p.wallLo || p.wall, p.deep, 0.35), 0.3), mid = grey(mixHex(p.wall, p.deep, 0.15), 0.35), hi = grey(mixHex(p.wallHi || p.wall, p.haze, 0.1), 0.35);
+  const ramp = [mixHex(lo, p.deep, 0.5), mixHex(lo, p.deep, 0.2), lo, mixHex(lo, mid, 0.5), mid];
+  return {
+    ramp, mortar: mixHex(lo, p.deep, 0.75), lo: mixHex(lo, p.deep, 0.55), hi: mixHex(mid, hi, 0.5), hi2: hi,
+    crack: mixHex(lo, p.deep, 0.85), moss: mixHex(mixHex(mid, p.glow || p.rim, 0.3), '#1c2a10', 0.35), inner: mixHex(p.deep, '#000000', 0.35),
+  };
+}
+// The rock in front of the play: a near-black core in the biome's deep colour, stone courses that show
+// near its faces, a pale worn edge, and a lip on every top you can stand on. Plants are a shade of the
+// deep colour leaning to the biome's rim light; platforms and braces are dark timber caught by the torches.
+function rockColours(p) {
+  const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = 0.299 * r + 0.587 * g + 0.114 * b; return mixHex(hex, '#' + [l, l, l].map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''), k); };
+  const fill = mixHex(p.deep, '#000000', 0.5);
+  const mid = grey(mixHex(p.wallLo || p.wall, p.deep, 0.5), 0.35), edge = grey(mixHex(p.wall, p.wallHi || p.wall, 0.35), 0.4);
+  const lip = mixHex(mixHex(edge, p.rim, 0.28), '#000000', 0.08), plant = mixHex(mixHex(p.deep, '#000000', 0.15), p.rim, 0.2);
+  const wood = mixHex(mixHex('#3b2c22', p.deep, 0.4), '#000000', 0.15);
+  const c = (h) => hexToRgb(h);
+  return {
+    fill, core: c(fill), mid: c(mid), edge: c(mixHex(edge, p.deep, 0.15)), lip: c(lip), lipHi: c(mixHex(lip, p.rim, 0.4)),
+    plant: c(plant), plantHi: c(mixHex(plant, p.rim, 0.35)), wood: c(wood), woodHi: c(mixHex(wood, p.torch || '#ffb060', 0.3)), woodLo: c(mixHex(wood, '#000000', 0.5)),
+  };
+}
+// The rock's colours packed for direct 32-bit writes (little-endian RGBA), with 32-step ramps from the
+// core to the stone and to the edge.
+function rockLut(C) {
+  const pack = (c) => (255 << 24 | (Math.round(c[2]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[0])) >>> 0;
+  const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  const ramp = (a, b) => { const r = new Uint32Array(32); for (let i = 0; i < 32; i++) r[i] = pack(mix(a, b, i / 31)); return r; };
+  return {
+    core: pack(C.core), edge: pack(C.edge), lip: pack(C.lip), lipHi: pack(C.lipHi), lipLo: pack(mix(C.lip, C.edge, 0.45)),
+    plant: pack(C.plant), plantHi: pack(C.plantHi), toMid: ramp(C.core, C.mid), toEdge: ramp(C.core, C.edge),
+  };
+}
 const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
 const PAD = T, CPX = CHUNK * T;        // margin so every chunk sees the rock around it
 const W = CPX + PAD * 2;               // the work canvas, chunk plus margin
@@ -60,6 +106,13 @@ function sample(L, wx, wy) {
   const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty), n = L.n, o = iy * n + ix, v = L.v;
   const a = v[o] + (v[o + 1] - v[o]) * sx, b = v[o + n] + (v[o + n + 1] - v[o + n]) * sx;
   return a + (b - a) * sy;
+}
+
+// Smooth value noise at a world point, 0..1 (for slow variation across a wall).
+function smooth(x, y, seed) {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const a = hash2(xi, yi, seed), b = hash2(xi + 1, yi, seed), c = hash2(xi, yi + 1, seed), d = hash2(xi + 1, yi + 1, seed);
+  return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
 }
 
 // Box blur in place, horizontal then vertical, radius r.
@@ -90,6 +143,8 @@ export class Terrain {
     this.chunks = new Map();
     this.tmp = makeCanvas(W, W);
     this.tctx = this.tmp.getContext('2d', { willReadFrequently: true });
+    this.tmp2 = makeCanvas(W, W); this.tctx2 = this.tmp2.getContext('2d', { willReadFrequently: true });
+    this.rock = new Uint8Array(W * W); this.dist = new Uint8Array(W * W);
     this.field = new Float32Array(W * W); this.work = new Float32Array(W * W);
     this.shadeCv = makeCanvas(CHUNK + 2, CHUNK + 2);
     this.seed = (level.seed & 1023) + 11;
@@ -98,6 +153,12 @@ export class Terrain {
     this.ledges = LEDGES[kit]; this.floorKit = FLOOR_KIT[kit]; this.ceilKit = CEIL_KIT[kit];
     // dressing behind the play is a shade lighter than the rock
     this.backInk = mixHex(palette.deep, INK, 0.3);
+    // the back wall's masonry: course height, slot width, how often a slot splits in two, how much the
+    // blocks' shades vary, moss, and a pilaster every so many cells
+    this.wallStyle = { ...(WALL_STYLE[kit] || WALL_STYLE.hall), ...((level.biomeDef && level.biomeDef.visuals || {}).wall || {}) };
+    this.wallCols = wallColours(palette, this.wallStyle);
+    this.rockCols = rockColours(palette);
+    this.ink = this.rockCols.fill;
     this.tinted = new Map();
     // the level's dressing, filed by every chunk each piece reaches into
     this.dec = level.decor || null;
@@ -164,7 +225,7 @@ export class Terrain {
     const r0 = Math.max(0, Math.floor(camY / CPX)), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((camY + vh) / CPX));
     if (layer === 'front') {
       // beyond the level's edge the rock goes on
-      ctx.fillStyle = INK;
+      ctx.fillStyle = this.ink;
       if (camX < 0) ctx.fillRect(0, 0, Math.ceil(-camX), vh);
       if (camY < 0) ctx.fillRect(0, 0, vw, Math.ceil(-camY));
       if (camX + vw > L.pxW) ctx.fillRect(Math.floor(L.pxW - camX), 0, vw, vh);
@@ -201,6 +262,7 @@ export class Terrain {
     const x0 = cx * CHUNK, y0 = cy * CHUNK, ox = x0 * T, oy = y0 * T;
     const b = ch.back.getContext('2d');
     b.clearRect(0, 0, CPX, CPX);
+    this.masonry(b, x0, y0, ox, oy);
     {
       const n = CHUNK + 2, sc = this.shadeCv.getContext('2d'), img = sc.createImageData(n, n), d = img.data, dc = hexToRgb(p.deep);
       for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) {
@@ -241,6 +303,109 @@ export class Terrain {
       while (isLadderTile(L.tile(xs, ys + m)) && !(L.flag(xs, ys + m) & F_VINE)) m++;
       this.ladderArt(b, xs * T - ox, ys * T - oy, k, m, xs, ys);
     }
+  }
+
+  // The back wall: courses of stone on every back-wall cell, the way the rooms of the games this one learns
+  // from are walled in. Blocks are cut on a grid per course (each slot one block or two), staggered course
+  // to course, each with its own shade, a lit top edge and a shadowed foot, chips, cracks and specks; a
+  // slow grime field darkens whole patches. Holes from the decor pass are left open block by block, so
+  // their edges are ragged masonry, and the wall's thickness shades the top and sides of each opening.
+  // The light map lights all of it (lighting.applyBack).
+  masonry(b, x0, y0, ox, oy) {
+    const L = this.level, S = this.wallStyle, Wt = L.w, D = this.dec;
+    const hole = D ? D.hole : null;
+    const wallAt = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= Wt || gy >= L.h) return false;
+      const i = gy * Wt + gx;
+      if (hole && hole[i]) return false;
+      if (L.flags[i] & F_BACK) return true;
+      // rock with back wall beside it: carry the wall under its edge, so the rock's ragged rim never shows the backdrop
+      if (!isSolidTile(L.tiles[i])) return false;
+      for (let k = 0; k < 9; k++) {
+        const nx = gx + (k % 3) - 1, ny = gy + ((k / 3) | 0) - 1;
+        if (nx >= 0 && ny >= 0 && nx < Wt && ny < L.h && (L.flags[ny * Wt + nx] & F_BACK) && !(hole && hole[ny * Wt + nx])) return true;
+      }
+      return false;
+    };
+    // quick out: no wall anywhere in this chunk
+    let any = false;
+    for (let gy = y0 - 1; gy <= y0 + CHUNK && !any; gy++) for (let gx = x0 - 1; gx <= x0 + CHUNK && !any; gx++) any = wallAt(gx, gy);
+    if (!any) return;
+    const C = this.wallCols, ch = S.course, slot = S.slot, seed = this.seed;
+    const grime = (wx, wy) => smooth(wx / 150, wy / 110, seed + 5) * 0.65 + smooth(wx / 47, wy / 39, seed + 6) * 0.35;
+    const r0 = Math.floor((oy - 2) / ch), r1 = Math.floor((oy + CPX + 2) / ch);
+    for (let r = r0; r <= r1; r++) {
+      const by = r * ch, shift = ((r & 1) * slot) / 2 + Math.round((hash2(r, 3, seed) - 0.5) * 6);
+      const j0 = Math.floor((ox - shift) / slot) - 1, j1 = Math.floor((ox + CPX - shift) / slot) + 1;
+      for (let j = j0; j <= j1; j++) {
+        const sx = j * slot + shift, h = hash2(j, r, seed + 17);
+        // one block across the slot, or two split somewhere in the middle third
+        const cut = h < S.split ? Math.round(slot * (0.36 + hash2(j, r, seed + 18) * 0.28)) : slot;
+        for (const [bx, bw] of cut < slot ? [[sx, cut], [sx + cut, slot - cut]] : [[sx, slot]]) {
+          const cx = Math.floor((bx + bw / 2) / T), cy = Math.floor((by + ch / 2) / T);
+          if (!wallAt(cx, cy)) continue;
+          // blocks on the rim of an opening: some fall out, so the edge is ragged
+          const corners = [wallAt(Math.floor(bx / T), Math.floor(by / T)), wallAt(Math.floor((bx + bw - 1) / T), Math.floor(by / T)),
+            wallAt(Math.floor(bx / T), Math.floor((by + ch - 1) / T)), wallAt(Math.floor((bx + bw - 1) / T), Math.floor((by + ch - 1) / T))];
+          if (corners.some((c) => !c) && hash2(bx, by, seed + 19) < 0.55) continue;
+          const lx = bx - ox, ly = by - oy, u = hash2(bx, by, seed + 20), g = grime(bx + bw / 2, by);
+          // the block's tone: its own shade, darkened in grimy patches
+          const tone = Math.max(0, Math.min(1, 0.55 + (u - 0.5) * S.vary - (g - 0.5) * 1.4));
+          b.fillStyle = C.mortar; b.fillRect(lx, ly, bw, ch);
+          b.fillStyle = C.ramp[Math.min(C.ramp.length - 1, Math.round(tone * (C.ramp.length - 1)))];
+          b.fillRect(lx + 1, ly + 1, bw - 1, ch - 1);
+          if (hash2(bx, by, seed + 29) < S.hiShare) { b.fillStyle = C.hi; b.fillRect(lx + 1, ly + 1, bw - 2, 1); if (tone > 0.5) { b.fillStyle = C.hi2; b.fillRect(lx + 2, ly + 1, Math.max(1, (bw * 0.3) | 0), 1); } }
+          b.fillStyle = C.lo; b.fillRect(lx + 1, ly + ch - 1, bw - 1, 1); b.fillRect(lx + bw - 1, ly + 2, 1, ch - 2);
+          // specks of wear
+          for (let k = 0, n = 1 + ((u * 4) | 0); k < n; k++) {
+            const px = lx + 2 + ((hash2(bx, by + k, seed + 21) * (bw - 4)) | 0), py = ly + 2 + ((hash2(bx + k, by, seed + 22) * (ch - 4)) | 0);
+            b.fillStyle = k & 1 ? C.hi : C.lo; b.fillRect(px, py, 1, 1);
+          }
+          // a chipped corner, a crack, a tuft of moss along the top
+          const v = hash2(bx, by, seed + 23);
+          if (v < 0.14) { b.fillStyle = C.mortar; const right = v < 0.07; b.fillRect(right ? lx + bw - 3 : lx + 1, ly + 1, 2, 2); b.fillRect(right ? lx + bw - 2 : lx + 1, ly + 3, 1, 1); }
+          else if (v > 0.93 && bw > 10) {
+            b.fillStyle = C.crack; let px = lx + 3 + ((hash2(bx, by, seed + 24) * (bw - 6)) | 0);
+            for (let py = ly + 1; py < ly + ch - 1; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 25) < 0.4) px += hash2(px, py, seed + 26) < 0.5 ? -1 : 1; }
+          }
+          if (S.moss && hash2(bx, by, seed + 27) < S.moss) { b.fillStyle = C.moss; const mw = 3 + ((hash2(bx, by, seed + 28) * (bw - 4)) | 0); b.fillRect(lx + 1, ly, mw, 2); b.fillRect(lx + 2, ly + 2, Math.max(1, mw - 3), 1); }
+        }
+      }
+    }
+    // pilasters: a column of tall stones every so often, floor to ceiling, so long walls have a rhythm
+    if (S.pilaster) for (let gx = x0 - 1; gx <= x0 + CHUNK; gx++) {
+      if (((gx % S.pilaster) + S.pilaster) % S.pilaster !== 0) continue;
+      for (let gy = y0 - 1; gy <= y0 + CHUNK; gy++) {
+        if (!wallAt(gx, gy) || !(L.flags[gy * Wt + gx] & F_BACK)) continue;
+        const lx = gx * T - ox + 4, ly = gy * T - oy;
+        b.fillStyle = C.mortar; b.fillRect(lx - 1, ly, 18, T);
+        b.fillStyle = C.ramp[C.ramp.length - 2]; b.fillRect(lx, ly, 16, T);
+        b.fillStyle = C.hi; b.fillRect(lx, ly, 1, T);
+        b.fillStyle = C.lo; b.fillRect(lx + 13, ly, 3, T); b.fillRect(lx, ly + T - 1, 16, 1);
+      }
+    }
+    // the wall's thickness: inside each opening, shade under its top edge and beside its sides
+    if (!hole) return;
+    let hasHole = false;
+    for (let gy = y0; gy < y0 + CHUNK && !hasHole; gy++) for (let gx = x0; gx < x0 + CHUNK && !hasHole; gx++) hasHole = gx < Wt && gy < L.h && hole[gy * Wt + gx] === 1;
+    if (!hasHole) return;
+    const img = b.getImageData(0, 0, CPX, CPX), d = img.data, sh = hexToRgb(C.inner);
+    const op = (x, y) => x >= 0 && y >= 0 && x < CPX && y < CPX && d[(y * CPX + x) * 4 + 3] === 255;
+    const add = [];
+    for (let y = 0; y < CPX; y++) for (let x = 0; x < CPX; x++) {
+      if (d[(y * CPX + x) * 4 + 3]) continue;
+      const gx = Math.floor((x + ox) / T), gy = Math.floor((y + oy) / T);
+      if (gx < 0 || gy < 0 || gx >= Wt || gy >= L.h || !hole[gy * Wt + gx]) continue;
+      let a = 0;
+      for (let k = 1; k <= 7; k++) if (op(x, y - k)) { a = Math.max(a, 1 - (k - 1) / 7); break; }
+      for (let k = 1; k <= 4; k++) if (op(x - k, y) || op(x + k, y)) { a = Math.max(a, 0.8 - (k - 1) / 5); break; }
+      if (a > 0) add.push(x, y, a);
+    }
+    for (let i = 0; i < add.length; i += 3) {
+      const o = (add[i + 1] * CPX + add[i]) * 4;
+      d[o] = sh[0]; d[o + 1] = sh[1]; d[o + 2] = sh[2]; d[o + 3] = Math.round(add[i + 2] * 235);
+    }
+    b.putImageData(img, 0, 0);
   }
 
   // The painted ladder, stretched to the ladder's width and stacked down its height.
@@ -387,7 +552,8 @@ export class Terrain {
     // 3. the edge: where the field crosses a half, pushed around by noise. Floors barely move.
     const s = this.seed;
     const n1 = lattice(ox, oy, 56, s), n2 = lattice(ox, oy, 19, s + 1), n3 = lattice(ox, oy, 7, s + 2);
-    const t = this.tctx, img = t.createImageData(W, W), d = img.data;
+    const t = this.tctx, img = t.createImageData(W, W), d = img.data, RK = this.rock;
+    RK.fill(0);
     for (let y = 1; y < W - 1; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x, f = F[i];
       let on;
@@ -404,10 +570,11 @@ export class Terrain {
         const ampOut = flat * (0.08 + wall * 0.36 + ceil * 0.7), ampIn = flat * (0.14 + wall * 0.85 + ceil * 0.85);
         on = f - 0.5 + nz * (nz > 0 ? ampOut : ampIn) > 0;
       }
-      if (on) d[i * 4 + 3] = 255;
+      if (on) { d[i * 4 + 3] = 255; RK[i] = 1; }
     }
     t.putImageData(img, 0, 0);
-    // 4. what grows on the edges, drawn in the same black
+    const t2 = this.tctx2; t2.clearRect(0, 0, W, W); t2.fillStyle = INK; t2.strokeStyle = INK; this.timber = false;
+    // 4. what grows on the edges (on the rock's canvas), and the timber and iron (on the second)
     t.fillStyle = INK; t.strokeStyle = INK;
     const p = this.pal, growth = p.growth ?? 0.62, runs = new Set();
     this.frontDressing(t, cx, cy, ox, oy);
@@ -421,9 +588,9 @@ export class Terrain {
         // a platform is drawn whole from where its run of one-way tiles starts
         let xs = x; while (isOneWayTile(L.tile(xs - 1, y))) xs--;
         const key = xs + ',' + y;
-        if (!runs.has(key)) { runs.add(key); let n = 1; while (isOneWayTile(L.tile(xs + n, y))) n++; this.ledge(t, xs, y, n, ox, oy); }
+        if (!runs.has(key)) { runs.add(key); let n = 1; while (isOneWayTile(L.tile(xs + n, y))) n++; this.ledge(t2, xs, y, n, ox, oy); this.timber = true; }
       }
-      else if (tile === SPIKE) this.spikes(t, x, y, px, py);
+      else if (tile === SPIKE) { this.spikes(t2, x, y, px, py); this.timber = true; }
       else if (tile === EMPTY && this.solid(x, y + 1) && !(L.flags[i] & F_LIQUID) && (!this.dec || this.dec.floorStamp[i])) this.floorGrowth(t, x, y, px, py, growth);
       if (!this.solid(x, y) && this.solid(x, y - 1) && !isOneWayTile(tile)) this.ceilingGrowth(t, x, y, px, py);
       if (!this.dec && !this.solid(x, y) && !isOneWayTile(tile) && hash2(x, y, 140) < 0.22) {
@@ -431,10 +598,9 @@ export class Terrain {
         else if (this.solid(x + 1, y)) this.wallGrowth(t, x, y, px + T, py, -1);
       }
     }
-    // 5. one hard edge: whatever the paths half-covered becomes black or nothing
-    const im2 = t.getImageData(0, 0, W, W), q = im2.data;
-    for (let o = 0; o < q.length; o += 4) { const a = q[o + 3] >= 110 ? 255 : 0; q[o] = 0; q[o + 1] = 0; q[o + 2] = 0; q[o + 3] = a; }
-    t.putImageData(im2, 0, 0);
+    // 5. one hard edge (whatever the paths half-covered becomes solid or nothing), then the colour
+    this.colourRock(t, ox, oy);
+    this.colourTimber(t2);
     // 6. the few things that must read on black: spike points and weak rock
     const glint = mixHex(p.rim, '#ffffff', 0.25), crack = mixHex(p.rim, INK, 0.55);
     for (let y = y0 - 1; y <= y0 + CHUNK; y++) for (let x = x0 - 1; x <= x0 + CHUNK; x++) {
@@ -456,7 +622,56 @@ export class Terrain {
     }
     const f = ch.front.getContext('2d');
     f.clearRect(0, 0, CPX, CPX);
+    // timber first, so platform ends run into the rock rather than over it
+    if (this.timber) f.drawImage(this.tmp2, -PAD, -PAD);
     f.drawImage(this.tmp, -PAD, -PAD);
+  }
+
+  // The rock's colour, pixel by pixel. Distance to the open air (a chamfer pass, capped) sets how much of
+  // the stone shows: a pale worn edge one pixel deep, courses of blocks fading out over a dozen pixels,
+  // then the dark core. A top you can stand on gets a lit lip two or three pixels deep. Anything opaque
+  // that is not rock (grass, roots, moss, ivy) is a plant: dark, with its upper edges caught by the light.
+  colourRock(t, ox, oy) {
+    const im = t.getImageData(0, 0, W, W), q = im.data, q32 = new Uint32Array(q.buffer), RK = this.rock, Dd = this.dist, C = this.rockCols, seed = this.seed;
+    const n = W * W, P = this.rockLut || (this.rockLut = rockLut(C));
+    for (let i = 0; i < n; i++) Dd[i] = q[i * 4 + 3] >= 110 ? 40 : 0;
+    for (let y = 1; y < W; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (Dd[i]) { let v = Dd[i]; const a = Dd[i - 1] + 1, b = Dd[i - W] + 1, c = Dd[i - W - 1] + 1, d = Dd[i - W + 1] + 1; if (a < v) v = a; if (b < v) v = b; if (c < v) v = c; if (d < v) v = d; Dd[i] = v; } }
+    for (let y = W - 2; y >= 0; y--) for (let x = W - 2; x >= 1; x--) { const i = y * W + x; if (Dd[i]) { let v = Dd[i]; const a = Dd[i + 1] + 1, b = Dd[i + W] + 1, c = Dd[i + W + 1] + 1, d = Dd[i + W - 1] + 1; if (a < v) v = a; if (b < v) v = b; if (c < v) v = c; if (d < v) v = d; Dd[i] = v; } }
+    const opq = (i) => i >= 0 && Dd[i] > 0;
+    for (let y = 0; y < W; y++) {
+      const wy = y + oy, row = Math.floor(wy / 9), rowM = ((wy % 9) + 9) % 9, off = (row & 1) * 8 + ((hash2(row, 1, seed) * 6) | 0);
+      let lastB = -1e9, shade = 0;
+      for (let x = 0, i = y * W; x < W; x++, i++) {
+        const dd = Dd[i];
+        if (!dd) { q32[i] = 0; continue; }
+        if (dd > 17 && RK[i]) { q32[i] = P.core; continue; }   // deep in the rock: the dark core
+        const above = !opq(i - W) ? 1 : !opq(i - 2 * W) ? 2 : !opq(i - 3 * W) ? 3 : 4;
+        if (!RK[i]) { q32[i] = above === 1 ? P.plantHi : P.plant; continue; }
+        if (above <= 3 && dd <= 3) { q32[i] = above === 1 ? P.lipHi : above === 2 ? P.lip : P.lipLo; continue; }
+        if (dd <= 1) { q32[i] = P.edge; continue; }
+        // the stone courses, aligned to the world so chunks meet cleanly
+        const sx = x + ox + off, sxm = ((sx % 17) + 17) % 17, blk = Math.floor(sx / 17);
+        if (blk !== lastB) { lastB = blk; shade = 0.62 + (hash2(blk, row, seed + 3) - 0.5) * 0.6; }
+        const mortar = rowM === 0 || sxm === 0;
+        const band = 1 - (dd - 2) / 16;
+        const k = Math.min(1, band * (mortar ? 0.15 : shade + (rowM === 1 ? 0.18 : 0)) * 1.3);
+        q32[i] = (dd <= 3 ? P.toEdge : P.toMid)[(k * 31 + 0.5) | 0];
+      }
+    }
+    t.putImageData(im, 0, 0);
+  }
+  // Platforms, braces and spikes: dark timber, a lit top edge and a shadowed underside.
+  colourTimber(t2) {
+    if (!this.timber) return;
+    const im = t2.getImageData(0, 0, W, W), q = im.data, C = this.rockCols;
+    for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+      const o = (y * W + x) * 4;
+      if (q[o + 3] < 110) { q[o + 3] = 0; continue; }
+      const up = y > 0 && q[o - W * 4 + 3] >= 110, down = y < W - 1 && q[o + W * 4 + 3] >= 110;
+      const c = !up ? C.woodHi : !down ? C.woodLo : C.wood;
+      q[o] = c[0]; q[o + 1] = c[1]; q[o + 2] = c[2]; q[o + 3] = 255;
+    }
+    t2.putImageData(im, 0, 0);
   }
 
   // A platform from the kit for a run of n one-way tiles: its two ends, and as much of its middle as
@@ -496,8 +711,11 @@ export class Terrain {
       this.strand(t, lx, ly, s * 2, 4 + hash2(l.seed, k, 10) * 8, 1.2);
       t.beginPath(); t.ellipse(lx + s * 2, ly + 5 + hash2(l.seed, k, 11) * 5, 2.4, 1.4, s * 0.7, 0, TAU); t.fill();
     }
-    for (const c of B.beams || []) this.brace(t, c);
     t.restore();
+    const t2 = this.tctx2;
+    t2.save(); t2.translate(-ox, -oy); t2.fillStyle = INK; t2.strokeStyle = INK;
+    for (const c of B.beams || []) { this.brace(t2, c); this.timber = true; }
+    t2.restore();
   }
   // A timber brace across an inner corner: a diagonal strut from the wall to the ceiling, with a bracket.
   brace(t, c) {

@@ -71,6 +71,41 @@ function paintedLayer(img, k) {
   for (const e of cells.values()) if (e.n >= 2 && e.n <= 40) lamps.push({ x: e.x / e.n, y: e.y / e.n, r: Math.min(22, 8 + Math.sqrt(e.n) * 2.4) * (k === 'mid' ? 1 : 1.3), ph: hash2(e.x, e.y, 5) * TAU });
   return { c, lamps };
 }
+// Air between the play and each painted layer. The paintings come sharper and more saturated than the
+// play space, which pulled them in front of it; here each is softened, greyed and sunk into the biome's
+// haze by its distance, so the far layer is a pale soft plane, the middle one a muted shape and the near
+// one a dark, quiet silhouette. Detail and contrast then belong to the play space, as they should.
+const ATMOS = {
+  far: { blur: 2.2, sat: 0.55, con: 0.7, haze: 0.42, dark: 0 },
+  mid: { blur: 1.4, sat: 0.6, con: 0.75, haze: 0.3, dark: 0.15 },
+  near: { blur: 0.8, sat: 0.65, con: 0.8, haze: 0.12, dark: 0.45 },
+};
+const HAS_FILTER = typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype;
+function atmosphere(c, p, k, outdoor) {
+  // indoors the far layer is only seen through holes in the back wall: keep it deeper and less washed out
+  const A = outdoor || k !== 'far' ? ATMOS[k] : { ...ATMOS.far, haze: 0.18, dark: 0.25, blur: 1.6 }, w = c.width, h = c.height, src = makeCanvas(w, h), sx = src.getContext('2d');
+  sx.drawImage(c, 0, 0);
+  const x = c.getContext('2d');
+  x.clearRect(0, 0, w, h);
+  if (HAS_FILTER) {
+    x.filter = `blur(${A.blur}px) saturate(${A.sat}) contrast(${A.con})`;
+    x.drawImage(src, 0, 0);
+    x.filter = 'none';
+  } else {
+    // no canvas filters here: at least take the detail down by drawing it at half size and back
+    const half = makeCanvas(w >> 1, h >> 1), hx = half.getContext('2d');
+    hx.imageSmoothingEnabled = true; hx.drawImage(src, 0, 0, w >> 1, h >> 1);
+    x.imageSmoothingEnabled = true; x.drawImage(half, 0, 0, w, h);
+  }
+  x.globalCompositeOperation = 'source-atop';
+  if (A.dark) { x.globalAlpha = A.dark; x.fillStyle = mixHex(p.deep, '#000000', 0.2); x.fillRect(0, 0, w, h); }
+  // haze gathers low and thins high
+  const g = x.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, rgba(p.haze, A.haze * 0.7)); g.addColorStop(1, rgba(p.haze, Math.min(1, A.haze * 1.3)));
+  x.globalAlpha = 1; x.fillStyle = g; x.fillRect(0, 0, w, h);
+  x.globalCompositeOperation = 'source-over';
+}
+
 // a layer and its mirror image side by side, so it repeats without a seam
 function mirrored(img) {
   const w = img.width, h = img.height, c = makeCanvas(w * 2, h), x = c.getContext('2d');
@@ -494,6 +529,7 @@ export class Background {
       const { c, lamps } = paintedLayer(img, k), w = c.width;
       // the kit grades backgrounds at 1; these are fully painted, so the ramp is blended at 0.35 by default
       gradeCanvas(c, this.ramp, this.vis.grade ?? 0.35);
+      atmosphere(c, p, k, this.outdoor);
       // the layer and its mirror image side by side repeat without a seam; the lamps go with them
       this.art.layers.push({ c: mirrored(c), z: DEPTH[k].z, lamps: [...lamps, ...lamps.map((l) => ({ ...l, x: 2 * w - l.x }))] });
     }

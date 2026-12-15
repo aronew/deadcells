@@ -15,7 +15,7 @@ export const K = {
   OnGround: 1 << 6, OnOneWay: 1 << 7, UnderOneWay: 1 << 8, Ceiling: 1 << 9, NearWall: 1 << 10, NearCliff: 1 << 11,
   StonePlatform: 1 << 12, Door: 1 << 13, BgWall: 1 << 14,
   Decorated: 1 << 15, WallUsed: 1 << 16, GroundUsed: 1 << 17, WallStamped: 1 << 18, FloorStamped: 1 << 19, CeilingStamped: 1 << 20,
-  NoDeco: 1 << 21, NoSmoke: 1 << 22, Secret: 1 << 23,
+  NoDeco: 1 << 21, NoSmoke: 1 << 22, Secret: 1 << 23, BgWallHole: 1 << 24,
 };
 
 // The kit's numbers (data/visuals.json) and the biome defaults; a biome overrides them in `visuals`.
@@ -104,7 +104,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   const room = (x, y) => (inside(x, y) ? level.rooms[level.roomAt[id(x, y)]] : null);
   const out = {
     flags: F, furniture: [], floorJunk: [], wallJunk: [], stamps: [], ceil: [], veg: [], ivy: [], leaves: [], beams: [],
-    smoke: [], water: [], lights: [], floorStamp: new Uint8Array(W * H), critters: { rats: [], crows: [], nests: [] }, zones: [], stats: {},
+    smoke: [], water: [], lights: [], floorStamp: new Uint8Array(W * H), hole: new Uint8Array(W * H), critters: { rats: [], crows: [], nests: [] }, zones: [], stats: {},
   };
 
   // ---- 1. cell flags
@@ -183,6 +183,41 @@ export function dressLevel(level, biome, seed = level.seed) {
       for (const s of ss) if (['merchant', 'shopItem', 'cursedChest', 'chest', 'boss'].includes(s.type)) {
         const cx = Math.floor(s.x / T), cy = Math.floor((s.y - 1) / T);
         for (let dy = 0; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) set(cx + dx, cy - dy, K.NoDeco);
+      }
+    }
+  }
+
+  // ---- 3b. back-wall holes [m]: combat rooms only, and in the walled-in biomes every second one. Voronoi
+  // points over the room's interior, relaxed 3 times, each carving a ragged opening where the backdrop
+  // shows through. The kit carves 5 cells around w*h*0.02 points; at this game's room sizes that reads as
+  // a sieve, so here a room gets one opening per ~250 cells, each a noisy disc 2-3.5 cells across.
+  // Never on doors, ladders, set pieces or within a cell of the rock, so the wall always frames the hole.
+  {
+    const hr = new ParkMiller(((seed * 104729) ^ 0x401e) >>> 0 || 1);
+    let nth = 0;
+    for (const r of level.rooms) {
+      if (r.role !== 'combat') continue;
+      if (!biome.outdoor && (nth++ & 1)) continue;
+      const n = Math.max(1, Math.round(r.w * r.h / 250));
+      const x0 = (r.x + 2) * T, x1 = (r.x + r.w - 2) * T, y0 = (r.y + 2) * T, y1 = (r.y + r.h - 2) * T;
+      if (x1 <= x0 || y1 <= y0) continue;
+      const pts = []; for (let i = 0; i < n; i++) pts.push([x0 + hr.next() * (x1 - x0), y0 + hr.next() * (y1 - y0)]);
+      lloyd(pts, x0, y0, x1, y1, 3);
+      for (const [px, py] of pts) {
+        const cx = Math.floor(px / T), cy = Math.floor(py / T), rad = 1.6 + hr.next() * 1.9, sq = 0.6 + hr.next() * 0.5, cut = [];
+        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+          const x = cx + dx, y = cy + dy, v = f(x, y);
+          if (Math.hypot(dx, dy / sq) > rad + (N.n2(x * 3, y * 3, 0.9, 1) - 0.5) * 1.6) continue;
+          if (!(v & K.BgWall) || (v & (K.NoDeco | K.Door | K.Ladder | K.LadderTop | K.Water | K.Secret))) continue;
+          if (room(x, y) !== r) continue;
+          let near = false;
+          for (let k = 0; k < 9 && !near; k++) near = !!(f(x + (k % 3) - 1, y + ((k / 3) | 0) - 1) & K.Collision);
+          if (near) continue;
+          cut.push(id(x, y));
+        }
+        // too small to read as an opening (a cramped spot): leave the wall whole
+        if (cut.length < 7) continue;
+        for (const i of cut) { F[i] |= K.BgWallHole; out.hole[i] = 1; }
       }
     }
   }
@@ -291,7 +326,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   function freeWall(x0, y0, s) {
     for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++) {
       const v = f(x0 + dx, y0 + dy);
-      if (!(v & K.BgWall) || (v & (K.Water | K.WallUsed | K.Door | K.Ladder | K.LadderTop | K.Collision | K.NoDeco | K.OneWay))) return false;
+      if (!(v & K.BgWall) || (v & (K.Water | K.WallUsed | K.Door | K.Ladder | K.LadderTop | K.Collision | K.NoDeco | K.OneWay | K.BgWallHole))) return false;
     }
     return true;
   }
@@ -302,7 +337,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   for (const s of KIT.wallStamps.sizes) for (let y = 0; y + s <= H; y += s) for (let x = 0; x + s <= W; x += s) {
     if (stampNoise(Math.min(W - 1, x + (s >> 1)), Math.min(H - 1, y + (s >> 1))) >= V.wallStamp) continue;
     let ok = true;
-    for (let j = 0; j < s && ok; j++) for (let i = 0; i < s && ok; i++) { const v = f(x + i, y + j); ok = (v & K.BgWall) && !(v & (K.WallUsed | K.WallStamped | K.NoDeco | K.Ladder | K.Door)); }
+    for (let j = 0; j < s && ok; j++) for (let i = 0; i < s && ok; i++) { const v = f(x + i, y + j); ok = (v & K.BgWall) && !(v & (K.WallUsed | K.WallStamped | K.NoDeco | K.Ladder | K.Door | K.BgWallHole)); }
     if (!ok || !rng.chance(s === 1 ? 0.3 : 0.7)) continue;
     out.stamps.push({ x, y, size: s, seed: rng.int(0, 9999) });
     for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) set(x + i, y + j, K.WallStamped);

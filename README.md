@@ -6,13 +6,21 @@ you die; you play the Sexton, climbing it to silence the bell.
 It is built in the tradition of permadeath action-platformers with pattern-based combat and branching biome
 routes. The name, hero, world, enemies, bosses, items and art are its own.
 
-**Look.** Three depth planes: the play space is pure black, a silhouette baked from the tile grid with rounded
-corners and edges pushed by noise (floors stay true to the collision, walls and ceilings bite in like hewn rock),
-with roots, hooks, cages, banners, graves and grass in the same black; platforms, ladders and that dressing are
-painted silhouette pieces, not shapes drawn in code. Behind it, three painted colour layers per biome, most of them
-interiors (ossuary vaults, a cistern, a foundry, a casting pit, a reliquary nave, a cloister) and two open to the sky
-(the ramparts and the crown). The six newer levels borrow those paintings, regraded through their own colours, until
-they get their own (`art` in `src/world/biomes.js`), with mist between them and lamps that glow and flicker. The hero, enemies and sound
+**Look.** Rooms are walled in, in the manner of the dark, lamp-lit roguevanias this game learns from. Indoors, every
+room has a **back wall** of masonry behind the play (big rough blocks in the halls, small bricks in the drains and
+works, tall ashlar with pilasters in the nave), each block shaded, chipped, cracked or mossed on its own and darkened
+in grimy patches. The ambient light is low, so the wall sits in shadow and each lamp throws a pool of light on it.
+Some combat rooms have ragged **holes** broken through the wall where the distant backdrop shows (`src/world/decor.js`,
+step 3b). The **rock** in front is not black: a dark core in the biome's deep colour, stone courses that show near
+its faces, a pale worn edge and a lit lip on every top you can stand on, its outline baked from the tile grid with
+edges pushed by noise (floors stay true to the collision). Grass, roots and moss are a dark shade of the biome's rim
+light; platforms and braces are dark timber with a lit top. Behind it all, three painted colour layers per biome,
+most of them interiors (ossuary vaults, a cistern, a foundry, a casting pit, a reliquary nave, a cloister) and two
+open to the sky (the ramparts and the crown). Each layer is softened, greyed and sunk into the biome's haze by its
+distance (`atmosphere` in `src/render/background.js`), so the far plane is pale and soft, the near one dark and quiet,
+and the detail and contrast belong to the play space. The six newer levels borrow those paintings, regraded through
+their own colours, until they get their own (`art` in `src/world/biomes.js`), with mist between them and lamps that
+glow and flicker. The hero, enemies and sound
 are still drawn and synthesised in code; the hero has a prompt book for his drawn sprites (see **The hero** below).
 
 No dependencies, no build step needed to play: plain ES modules and a 2D canvas.
@@ -391,8 +399,10 @@ shadows. Every frame:
 - **Shadows**: every rock face that faces a light blocks it, and one-way platforms cast from a quarter-cell below
   their top, so a torch lights its own room and not the one behind the wall. Standing lights cut their shadow
   mask once and keep it; the hero's light is cut every frame.
-- **What gets lit**: the back walls (painted backdrop and the dressing behind the play) and the props are
-  multiplied by the map. The rock in front stays a black silhouette. **Depth fog** (`depth x fogScale x (1 - light
+- **What gets lit**: the back walls (painted backdrop, masonry and the dressing behind the play) and the props are
+  multiplied by the map. The ambient is brought to a luma of 0.38 and a light adds half its intensity, so the
+  walls sit in shadow between lamps. The rock in front is unlit (the kit's front walls), coloured once when it
+  is baked. **Depth fog** (`depth x fogScale x (1 - light
   x noise)`) hangs over the back walls at full weight and over the props at 0.36; lit areas cut through it, and
   a slowly drifting noise breaks it up.
 - **Characters** are not graded or fogged; they get the kit's **two-band toon shading** instead. An actor in a
