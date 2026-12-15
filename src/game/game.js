@@ -37,7 +37,7 @@ const FORGE_TEXT = ['Shop and found gear rolls one quality higher', 'Upgraded ge
 
 const SIGIL_TEXT = {
   rootcall: ['SIGIL OF ROOTCALL', 'Sleeping roots will climb for you - in this life and every one after.'],
-  breaker: ['SIGIL OF THE BREAKER', 'Plunge onto cracked floors (down + jump in the air) to shatter them. Forever.'],
+  breaker: ['SIGIL OF THE BREAKER', 'Plunge onto cracked floors (down + attack in the air) to shatter them. Forever.'],
 };
 const TIPS = [
   'Lost health lingers as a pale bar. Strike back quickly to win it home.',
@@ -47,7 +47,8 @@ const TIPS = [
   'Roll or strike through a door to stun whoever waits behind it.',
   'Cracked walls hide rooms. Hit anything that looks wrong.',
   'Unbanked resonance is lost when you die. The Tuner keeps it safe.',
-  'Down + jump in the air is a plunge. It stuns what it lands on.',
+  'Down + attack in the air, or down twice, is a plunge. From a floor up it hits twice as wide.',
+  'A long fall costs no health, but a hard landing stuns you. Roll as you land to shake most of it off.',
   'Bulwarks block from the front. Roll behind, break the guard, or use something that ignores shields.',
   'Drop through thin platforms with down + jump.',
 ];

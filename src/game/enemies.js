@@ -358,7 +358,7 @@ export class Enemy {
     g.fx.text(this.x, this.y - this.h - 12, 'ENRAGED', { color: '#ff7a6a', size: 9 });
     if (!p.dead && Math.abs(p.x - this.x) < 3.5 * T && Math.abs(p.y - this.y) < 2 * T && p.invuln <= 0) {
       const d = Math.sign(p.x - this.x) || 1;
-      p.vx = d * 320; p.vy = -180; p.hurtT = Math.max(p.hurtT, AI.enrageStunOthers);
+      p.bx = d * 320; p.vy = -180; p.hurtT = Math.max(p.hurtT, AI.enrageStunOthers);
     }
   }
   blocks(h, dir) {
@@ -620,7 +620,7 @@ export class Enemy {
     if (p.dead || this.def.flying || this.contactT > 0 || p.state === 'roll') return;
     if (Math.abs(p.x - this.x) > (p.w + this.w) / 2 || p.y < this.y - this.h || p.y - p.h > this.y) return;
     const d = Math.sign(p.x - this.x) || -this.facing;
-    p.vx = d * 150; p.bumpT = AI.contactStun;
+    p.bx = d * 150; p.bumpT = AI.contactStun;
     this.contactT = AI.contactPushEvery;
     this.addThreat(AI.touchThreat, AI.touchThreatCap);
   }

@@ -2,8 +2,12 @@
 // ({w,h,tile(x,y)}), so the game and the offline level validator share the same code.
 import { T, isSolidTile, isOneWayTile, isLadderTile, SPIKE } from '../world/tiles.js';
 
-// Body: {x (centre), y (feet), w, h, vx, vy, onGround, dropT, hitWall, hitCeil, ignoreOneWay}
+// Body: {x (centre), y (feet), w, h, vx, vy, bx (knockback), onGround, dropY, hitWall, hitCeil, ignoreOneWay}
+// dropY: the feet height a drop through a one-way platform started at; one-ways are ignored until
+// the feet are DROP_DEPTH below it.
 // blockers: optional array of {x0,y0,x1,y1} dynamic solids (doors).
+
+export const DROP_DEPTH = 2 * T;
 
 function solidAt(grid, cx, cy) { return isSolidTile(grid.tile(cx, cy)); }
 
@@ -20,7 +24,7 @@ export function moveBody(grid, b, dt, blockers) {
   b.hitWall = 0; b.hitCeil = false;
   const wasGround = b.onGround;
   // ---- horizontal
-  let dx = b.vx * dt;
+  let dx = (b.vx + (b.bx || 0)) * dt;
   if (dx !== 0) {
     let nx = b.x + dx;
     const y0 = b.y - b.h, y1 = b.y, dir = dx > 0 ? 1 : -1;
@@ -52,7 +56,7 @@ export function moveBody(grid, b, dt, blockers) {
           if (!boxHitsSolid(grid, nx + step - hw, y0, nx + step + hw, y1, blockers)) nx += step;
         }
       }
-      b.hitWall = dir; b.vx = 0;
+      b.hitWall = dir; b.vx = 0; b.bx = 0;
     }
     b.x = nx;
   }
@@ -74,13 +78,14 @@ export function moveBody(grid, b, dt, blockers) {
           top = b.y;
         }
         ny = top; landed = true;
-      } else if (!b.ignoreOneWay && !(b.dropT > 0)) {
+      } else if (!b.ignoreOneWay) {
+        const below = b.dropY != null ? b.dropY + DROP_DEPTH : -Infinity;
         // one-way platforms: only when the feet cross the platform top this step
         const r0 = Math.floor((b.y + 0.001) / T), r1 = Math.floor(ny / T);
         const cx0 = Math.floor(x0 / T), cx1 = Math.floor((x1 - 0.001) / T);
         outer: for (let r = Math.max(r0, 0); r <= r1; r++) {
           const top = r * T;
-          if (b.y > top + 0.01) continue;
+          if (b.y > top + 0.01 || top < below) continue;
           for (let cx = cx0; cx <= cx1; cx++) {
             if (isOneWayTile(grid.tile(cx, r))) { ny = top; landed = true; b.onOneWay = true; break outer; }
           }
@@ -88,6 +93,7 @@ export function moveBody(grid, b, dt, blockers) {
       }
       if (landed) { b.onGround = true; b.vy = 0; }
       b.y = ny;
+      if (b.dropY != null && (landed || b.y > b.dropY + DROP_DEPTH)) b.dropY = null;
     } else {
       // clipped a ceiling corner by a few pixels: slip around it instead of losing the jump
       if (b.cornerNudge && boxHitsSolid(grid, x0, ny - b.h, x1, ny, blockers)) {
@@ -167,4 +173,22 @@ export function rayDist(grid, ax, ay, dirx, diry, maxDist) {
     if (solidAt(grid, Math.floor((ax + dirx * d) / T), Math.floor((ay + diry * d) / T))) return d;
   }
   return maxDist;
+}
+
+// [m] The automatic mantle: the cell beside the hero is solid with free space above it, its top is
+// within reach of the top of the head, and there is room to stand there. Never a one-way platform.
+// maxUp limits how far above the feet the ledge may be (a step hop takes one cell).
+export function findLedge(grid, b, dir, reach, blockers, maxUp = Infinity) {
+  const wx = Math.floor((b.x + dir * (b.w / 2 + 2)) / T);
+  for (let cy = Math.floor((b.y - b.h - reach) / T); cy <= Math.floor((b.y - 10) / T); cy++) {
+    if (!isSolidTile(grid.tile(wx, cy)) || isSolidTile(grid.tile(wx, cy - 1)) || isSolidTile(grid.tile(wx, cy - 2))) continue;
+    const top = cy * T;
+    if (top < b.y - b.h - reach || top > b.y - 10 || b.y - top > maxUp) continue;
+    const tx = (wx + 0.5) * T;
+    if (boxHitsSolid(grid, tx - b.w / 2, top - b.h, tx + b.w / 2, top, blockers)) continue;
+    // nothing overhead on this side either
+    if (isSolidTile(grid.tile(Math.floor(b.x / T), Math.floor((top - b.h + 2) / T)))) continue;
+    return { x1: tx, y1: top, cx: wx, cy: cy - 1 };
+  }
+  return null;
 }

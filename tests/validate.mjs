@@ -9,6 +9,8 @@ import { checkWorld, runLengths, exitsAt, diffStep, MAX_DIFFICULTY } from '../sr
 import { SCALE, lifeMult, heroLife, itemDamageBonus, moveDps, DPS_BANDS } from '../src/game/scaling.js';
 import { ITEMS } from '../src/game/items.js';
 import { ENEMY_DEFS } from '../src/game/enemies.js';
+import { MOVE, TICK } from '../src/game/tuning.js';
+import { stepBody, holdPush, trackFall } from '../src/game/kinematics.js';
 import { T, EMPTY, SOLID, ONEWAY, LADDER, LADDER_TOP, BREAKABLE, CRACKED, SPIKE, isSolidTile, isOneWayTile, isLadderTile, F_VINE } from '../src/world/tiles.js';
 
 const args = process.argv.slice(2);
@@ -157,6 +159,41 @@ console.log('== combat and scaling');
   }
   console.log('  weapon DPS (kit formula): ' + rows.join(', '));
   for (const [id, d] of Object.entries(ENEMY_DEFS)) if (d.hp < 20 || d.hp > 400) err('enemies', `${id}: base life ${d.hp} outside the kit's archetype range`);
+}
+
+// movement (the kit's hero envelope): play the real integrator in an empty room and compare with
+// the kit's simulated numbers
+console.log('== movement');
+{
+  const open = { w: 400, h: 400, tile: (x, y) => (y >= 300 ? SOLID : EMPTY), flag: () => 0 };
+  const floorY = 300 * T;
+  const flight = ({ hold = MOVE.jumpHoldTicks, dj = false, run = 0 }) => {
+    const b = { x: 100 * T, y: floorY, w: MOVE.bodyW, h: MOVE.bodyH, vx: run * MOVE.runSpeed, vy: -MOVE.jumpVel, bx: 0, onGround: false,
+      ramp: run ? 1 : 0, rampDir: run, holdLeft: hold, fallTop: floorY };
+    let apex = 0, best = 0, t = 0, used = false;
+    for (let k = 1; k < 400; k++) {
+      if (dj && !used && b.vy >= 0) { b.vy = -MOVE.doubleJumpVel; b.holdLeft = 0; used = true; }
+      stepBody(open, b, TICK, { dir: run });
+      holdPush(b, true); trackFall(b);
+      apex = Math.max(apex, (floorY - b.y) / T); t = k * TICK;
+      if (b.onGround) break;
+    }
+    return { apex, air: t, across: Math.abs(b.x - 100 * T) / T };
+  };
+  const full = flight({}), tap = flight({ hold: MOVE.jumpTapTicks }), dbl = flight({ dj: true }), run = flight({ run: 1 });
+  const close = (name, v, kit, tol) => { if (Math.abs(v - kit) > tol) err('movement', `${name}: ${v.toFixed(2)} (kit ${kit})`); };
+  close('full jump apex (cells)', full.apex, 1.95, 0.1);
+  close('tapped jump apex (cells)', tap.apex, 1.24, 0.1);
+  close('double jump apex (cells)', dbl.apex, 3.85, 0.1);
+  close('jump airtime (s)', full.air, 0.567, 0.04);
+  close('running jump (cells)', run.across, 5.6, 0.3);
+  close('run speed (cells/s)', MOVE.runSpeed / T, 9.86, 0.05);
+  close('terminal fall (cells/s)', MOVE.terminalFall / T, 19.5, 0.05);
+  close('roll distance (cells)', MOVE.rollAccel / (1 - MOVE.frictionX) * MOVE.rollTime / T, 5.66, 0.2);
+  close('climb speed (cells/s)', MOVE.climbSpeed / T, 16.5, 0.05);
+  // the envelope the room checks rely on: a full jump clears 2 cells, a double jump 3.5+, the mantle adds one
+  if (full.apex < 2 - 0.05) err('movement', 'a full jump must clear a 2-cell step');
+  console.log(`  apex ${full.apex.toFixed(2)} / tap ${tap.apex.toFixed(2)} / double ${dbl.apex.toFixed(2)} cells, airtime ${full.air.toFixed(3)} s, running jump ${run.across.toFixed(2)} cells`);
 }
 
 console.log('== templates');

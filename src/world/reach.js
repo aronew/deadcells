@@ -3,8 +3,8 @@
 // proven traversable (and free of pits you cannot climb out of).
 import { T, SOLID, SPIKE, LADDER_TOP, isSolidTile, isOneWayTile, isLadderTile, F_LIQUID } from './tiles.js';
 import { MOVE, TICK } from '../game/tuning.js';
-import { moveBody, ladderCentreX, boxHitsSolid } from '../game/physics.js';
-import { stepRun, stepGravity, LADDER_JUMP, LIQUID_SLOW } from '../game/kinematics.js';
+import { ladderCentreX, boxHitsSolid, findLedge } from '../game/physics.js';
+import { stepBody, holdPush, trackFall, LIQUID_SLOW } from '../game/kinematics.js';
 
 export function gridView(w, h, tiles, flags) {
   return {
@@ -26,20 +26,22 @@ function canStand(g, cx, cy) {
   return !boxHitsSolid(g, x - MOVE.bodyW / 2, y - MOVE.bodyH, x + MOVE.bodyW / 2, y);
 }
 
-// Input programs tried from every node: run direction, speed, jump hold, optional air jump.
+// Input programs tried from every node: run direction, speed, jump hold (ticks), optional air jump,
+// and a running start where there is floor behind to build speed on.
 const PROGRAMS = (() => {
   const out = [];
   const djT = [0.1, 0.2, 0.3, 0.42, 0.56, 0.72];
-  for (const dir of [-1, 0, 1]) for (const frac of dir === 0 ? [1] : [1, 0.45]) {
-    out.push({ jump: false, dir, frac, hold: 0, dj: -1, dir2: dir });                 // walk off / drop
-    for (const hold of [1, 0.12]) {
-      out.push({ jump: true, dir, frac, hold, dj: -1, dir2: dir });
-      for (const dj of djT) for (const dir2 of [-1, 0, 1]) out.push({ jump: true, dir, frac, hold, dj, dir2 });
+  for (const dir of [-1, 0, 1]) for (const frac of dir === 0 ? [1] : [1, 0.45]) for (const runup of dir !== 0 && frac === 1 ? [false, true] : [false]) {
+    out.push({ jump: false, dir, frac, hold: 0, dj: -1, dir2: dir, runup });                 // walk off / drop
+    for (const hold of [MOVE.jumpHoldTicks, MOVE.jumpTapTicks]) {
+      out.push({ jump: true, dir, frac, hold, dj: -1, dir2: dir, runup });
+      for (const dj of djT) for (const dir2 of [-1, 0, 1]) out.push({ jump: true, dir, frac, hold, dj, dir2, runup });
     }
   }
   return out;
 })();
-const AIR_PROGRAMS = PROGRAMS.filter((p) => p.hold === 1 || !p.jump);
+const AIR_PROGRAMS = PROGRAMS.filter((p) => !p.runup && (p.hold === MOVE.jumpHoldTicks || !p.jump));
+const RUNWAY = 3;
 
 export function buildReach(g, starts, opts = {}) {
   const W = g.w;
@@ -52,23 +54,33 @@ export function buildReach(g, starts, opts = {}) {
   };
   const hurtCells = new Set();
 
-  const simulate = (from, x, y, vy0, onGround, prog, djAvail, dropThrough) => {
-    const b = { x, y, w: MOVE.bodyW, h: MOVE.bodyH, vx: 0, vy: vy0, onGround, dropT: dropThrough ? MOVE.dropThrough : 0 };
-    let t = 0, jumped = !prog.jump, cut = false, dj = djAvail && prog.dj >= 0, left = !onGround;
+  // o: { vx, hold (ticks of jump hold already granted), dropY }
+  const simulate = (from, x, y, vy0, onGround, prog, djAvail, o = {}) => {
+    const b = { x, y, w: MOVE.bodyW, h: MOVE.bodyH, vx: o.vx || 0, vy: vy0, bx: 0, onGround, dropY: o.dropY ?? null,
+      ramp: prog.runup ? 1 : 0, rampDir: prog.runup ? prog.dir : 0, holdLeft: o.hold || 0, fallTop: y };
+    if (prog.runup) b.vx = prog.dir * MOVE.runSpeed;
+    let t = 0, jumped = !prog.jump, dj = djAvail && prog.dj >= 0, left = !onGround;
     const startCx = Math.floor(x / T), startCy = Math.floor((y - 1) / T);
     for (let step = 0; step < 150; step++) {
       const dir = (dj === false && prog.dj >= 0 && t >= prog.dj) ? prog.dir2 : prog.dir;
       const liquid = g.flag(Math.floor(b.x / T), Math.floor((b.y - 2) / T)) & F_LIQUID;
-      if (!jumped && b.onGround) { b.vy = -MOVE.jumpVel; b.onGround = false; jumped = true; left = true; }
-      if (prog.jump && !cut && t >= prog.hold * 1 && prog.hold < 1 && b.vy < 0) { b.vy *= MOVE.jumpCut; cut = true; }
-      if (dj && t >= prog.dj && !b.onGround) { b.vy = -MOVE.doubleJumpVel; dj = false; }
-      stepRun(b, dir, TICK, prog.frac * (liquid ? LIQUID_SLOW : 1));
-      if (!b.onGround) stepGravity(b, TICK);
-      if (b.dropT > 0) b.dropT -= TICK;
-      moveBody(g, b, TICK);
+      if (!jumped && b.onGround) { b.vy = -MOVE.jumpVel; b.onGround = false; b.holdLeft = prog.hold; jumped = true; left = true; }
+      if (dj && t >= prog.dj && !b.onGround) {
+        // no air jump once the fall passes 1.7 floors
+        if (!(b.vy > 0 && b.y - b.fallTop > MOVE.bigFall)) { b.vy = -MOVE.doubleJumpVel; b.holdLeft = 0; }
+        dj = false;
+      }
+      stepBody(g, b, TICK, { dir, speed: prog.frac * (liquid ? LIQUID_SLOW : 1) });
+      holdPush(b, true);
+      trackFall(b);
       t += TICK;
       if (!b.onGround) left = true;
       const cx = Math.floor(b.x / T);
+      // the automatic mantle onto a solid ledge (a one-cell step hop from the ground)
+      if (b.hitWall !== 0 && b.hitWall === dir && (b.onGround || !(b.vy > 0 && b.y - b.fallTop > MOVE.bigFall))) {
+        const hit = findLedge(g, b, b.hitWall, MOVE.ledgeGrabReach, null, b.onGround ? T : Infinity);
+        if (hit && canStand(g, hit.cx, hit.cy)) { add(from, id(hit.cx, hit.cy, STAND)); return; }
+      }
       // grab a ladder in flight
       const mcy = Math.floor((b.y - b.h * 0.5) / T);
       if (left && isLadderTile(g.tile(cx, mcy)) && !(cx === startCx && Math.abs(mcy - startCy) <= 1 && t < 0.15)) add(from, id(cx, mcy, HANG));
@@ -88,6 +100,8 @@ export function buildReach(g, starts, opts = {}) {
       if (b.y > (g.h + 2) * T) return;
     }
   };
+  // floor to build a run on: RUNWAY standable cells behind, on the same row
+  const runway = (cx, cy, dir) => { for (let k = 1; k <= RUNWAY; k++) if (!canStand(g, cx - dir * k, cy)) return false; return true; };
 
   for (const s of starts) {
     if (s.kind === HANG || s.hang) { if (isLadderTile(g.tile(s.x, s.y))) add(null, id(s.x, s.y, HANG)); }
@@ -104,8 +118,8 @@ export function buildReach(g, starts, opts = {}) {
       else if (isLadderTile(g.tile(cx, cy - 1))) add(n, id(cx, cy - 1, HANG));
       if (g.tile(cx, cy + 1) === LADDER_TOP) add(n, id(cx, cy + 1, HANG));
       const onOneWay = isOneWayTile(g.tile(cx, cy + 1));
-      for (const p of PROGRAMS) simulate(n, x, y, 0, true, p, true, false);
-      if (onOneWay) for (const p of PROGRAMS) if (!p.jump) simulate(n, x, y, 0, false, p, true, true);
+      for (const p of PROGRAMS) if (!p.runup || runway(cx, cy, p.dir)) simulate(n, x, y, 0, true, p, true);
+      if (onOneWay) for (const p of PROGRAMS) if (!p.jump && !p.runup) simulate(n, x, y, 0, false, p, true, { dropY: y });
     } else {
       const x = ladderCentreX(g, cx, cy), y = (cy + 0.5) * T + MOVE.bodyH / 2;
       if (isLadderTile(g.tile(cx, cy - 1))) add(n, id(cx, cy - 1, HANG));
@@ -113,9 +127,10 @@ export function buildReach(g, starts, opts = {}) {
       if (g.tile(cx, cy) === LADDER_TOP && canStand(g, cx, cy - 1)) add(n, id(cx, cy - 1, STAND));
       if (canStand(g, cx, cy)) add(n, id(cx, cy, STAND));                    // step off at the foot
       for (const p of AIR_PROGRAMS) {
-        // leap off (jump programs) or let go (non-jump programs)
+        // [m] leap off with a full jump (sideways pushes 0.3 cells a step) or let go
         const b0y = Math.min(y, (cy + 1) * T);
-        simulate(n, x, b0y, p.jump ? -MOVE.jumpVel * LADDER_JUMP : 0, false, { ...p, jump: false }, true, false);
+        if (p.jump) simulate(n, x, b0y, -MOVE.jumpVel, false, { ...p, jump: false }, true, { hold: p.hold, vx: p.dir * MOVE.ladderSidePush });
+        else simulate(n, x, b0y, 0, false, p, true);
       }
     }
   }

@@ -22,6 +22,10 @@ const KEYMAP = {
 // Menu aliases layered on top of gameplay keys.
 const MENU_ALIAS = { jump: 'confirm', interact: 'confirm', attack: 'confirm', roll: 'cancel', pause: 'cancel' };
 
+// [m] How long a press waits for a tick that can use it: the kit has no jump buffer (one kit step,
+// 1/30 s) and buffers the roll for 0.3 s; everything else keeps a short buffer.
+const BUFFER = { jump: 0.03, roll: 0.3 };         // 0.03: the press tick and the next one
+
 const PAD_BUTTONS = { 0: 'jump', 1: 'roll', 2: 'attack', 3: 'alt', 4: 'heal', 5: 'interact', 6: 'skill1', 7: 'skill2',
   8: 'map', 9: 'pause', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
 
@@ -111,7 +115,7 @@ export class Input {
       const now = !!(this.src.key[a] || this.src.pad[a] || this.src.touch[a] || this.src.mouse[a]);
       if (down) {
         // A press edge counts even if the release already arrived in the same tick.
-        if (!this.held[a] || !now) { this.pressed[a] = true; this.buffer[a] = 0.14; this.anyPressed = true; }
+        if (!this.held[a] || !now) { this.pressed[a] = true; this.buffer[a] = BUFFER[a] ?? 0.14; this.anyPressed = true; }
         this.held[a] = now;
       } else {
         if (this.held[a] && !now) this.released[a] = true;

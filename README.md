@@ -45,16 +45,40 @@ This writes `dist/tollbound.html`.
 | Map | Tab | Back | MAP |
 | Pause | Esc | Start | II |
 
-Down + jump drops through a platform. Down + jump (or down + attack) in the air is a plunge.
+Down + jump drops through a platform. Down + attack in the air, or down twice, is a plunge.
 
 ## Movement
 
-Run 216 px/s (9 tiles a second) with near-instant acceleration, a jump that peaks at 3.5 tiles in 0.3 s and falls
-faster than it rises, variable height on release, a double jump, coyote time and a jump buffer, strong air control,
-a 0.34 s roll with invulnerability, ledge mantling, and a corner nudge that slides you past a ceiling edge you
-clip by a few pixels. Once a blow has landed, pushing a direction cancels the follow-through. The loop runs at a
-fixed 60 Hz and interpolates between ticks on high-refresh screens; the camera holds the hero on whole pixels and
-moves by sub-pixels so nothing shimmers.
+The hero follows the kit's movement rules (`src/game/tuning.js`, `src/game/kinematics.js`). The kit's numbers are
+per step at 30 steps a second; the game ticks at 60 Hz, so every per-step factor is converted to a per-tick one and
+the jump impulses are fitted to land on the kit's own simulated numbers.
+
+- **Snappy, not floaty.** X friction 0.3 a step, so there is no slide; the run eases in over half a second and
+  starts over when you change direction. Top speed 9.9 cells a second (237 px/s), with full air control.
+- **A short, fast jump.** Apex 1.95 cells with a full hold (1.24 tapped) in 0.57 s; holding adds height for the
+  first 0.1 s and letting go cuts nothing. The double jump has no hold and tops out at 3.85 cells. Coyote time
+  0.12 s, and no jump buffer: the press has to land when a jump is allowed.
+- **Falls cost a stun, not health.** Gravity and drag settle the fall at 19.5 cells a second. Landing from more
+  than 2 floors (12 cells) stuns you for 1 s, from more than 3 floors for 2 s; rolling as you land counts the
+  height x0.65. After falling 1.7 floors you can no longer double jump or catch a ledge, and the air speed halves.
+- **The automatic mantle** catches any solid ledge your hands reach (never a one-way platform), and running into a
+  one-cell step hops it. So one jump climbs 3 cells and a double jump 5; taller storeys have stepping platforms.
+- **The roll** lasts 0.4 s, is invulnerable throughout, carries about 6 cells (less in the air), runs on while you
+  are inside an enemy, and is buffered for 0.3 s with a 0.37 s cooldown. A blow dodged in its first 0.25 s is a
+  perfect dodge.
+- **Ladders** climb at 16.5 cells a second (faster for the first 0.3 s). Jumping off up, down or sideways locks
+  you out of grabbing a ladder for 0.25, 0.35 or 0.4 s.
+- **The plunge** needs 1.5 cells of air below, drops through one-way platforms at 1.5x gravity, and hits 35 power
+  in a cell's radius, or 90 in two cells after a fall of a floor or more (x1.5 from 2.5 floors). It breaks weak
+  floors; cracked ones need the Breaker sigil.
+- **Knockback** is its own velocity that decays more slowly than the run, so a hit still shoves you.
+- **Speed combo:** kills in quick succession speed you up, x1.2 after 4.5 and x1.4 after 9. The kit does not say
+  how fast the streak fades; here it loses half a kill a second.
+
+The level validator replays exactly this controller (`src/world/reach.js`), including running starts and the
+mantle, so every room is proven traversable with the real jump. The loop runs at a fixed 60 Hz and interpolates
+between ticks on high-refresh screens; the camera holds the hero on whole pixels and moves by sub-pixels so nothing
+shimmers.
 
 ## How a run works
 

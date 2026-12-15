@@ -48,7 +48,7 @@ const FOUNDER_ATTACKS = [
     release: (e, g) => {
       e.phase2 = true; e.enraged = true;
       g.fx.ring(e.x, e.y - e.h / 2, { r: 200, color: '#ff8a3a', life: 0.5, width: 5 }); g.fx.flash('#ff8a3a', 0.35); g.fx.addShake(12);
-      const p = g.player; if (Math.abs(p.x - e.x) < 150) { p.vx = Math.sign(p.x - e.x || 1) * 340; p.vy = -200; }
+      const p = g.player; if (Math.abs(p.x - e.x) < 150) { p.bx = Math.sign(p.x - e.x || 1) * 340; p.vy = -200; }
       slagRain(e, g, 6);
     } },
 ];
@@ -130,7 +130,7 @@ const GAOLER_ATTACKS = [
     release: (e, g) => {
       e.phase2 = true; e.enraged = true; e.shieldGone = true;
       g.fx.debris(e.x + e.facing * 16, e.y - 30, 24, '#6f7986'); g.fx.ring(e.x, e.y - e.h / 2, { r: 200, color: '#b8c8d8', life: 0.5, width: 5 }); g.fx.addShake(12);
-      const p = g.player; if (Math.abs(p.x - e.x) < 150) { p.vx = Math.sign(p.x - e.x || 1) * 340; p.vy = -200; }
+      const p = g.player; if (Math.abs(p.x - e.x) < 150) { p.bx = Math.sign(p.x - e.x || 1) * 340; p.vy = -200; }
       cageDrop(e, g, 6);
     } },
 ];

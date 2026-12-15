@@ -61,6 +61,7 @@ export function heroAnim(p) {
   }
   else if (p.state === 'roll') { name = 'roll'; tick = (p.stateT / MOVE.rollTime) * (HERO.roll ? total(HERO.roll) : 1); }
   else if (p.state === 'climb') { name = 'climb'; if (HERO.climb) i = Math.floor((((p.runPhase % TAU) + TAU) % TAU) / TAU * HERO.climb.n) % HERO.climb.n; }
+  else if (p.state === 'stun') { name = 'land'; tick = Math.min(p.stateT * 60, (HERO.land ? total(HERO.land) : 1) * 0.5); /* held in the crouch of a hard landing */ }
   else if (p.state === 'ledge') { name = 'mantle'; tick = (p.stateT / MOVE.mantleTime) * (HERO.mantle ? total(HERO.mantle) : 1); }
   else if (p.state === 'slam') { if (p.slamT > 0) { name = 'plungeWind'; tick = (0.1 - p.slamT) * 60; } else { name = 'plunge'; tick = p.stateT * 60; } }
   else if (p.state === 'heal') { name = 'drink'; tick = (p.stateT / 0.67) * (HERO.drink ? total(HERO.drink) : 1); /* the kit's 0.67 s drink */ }

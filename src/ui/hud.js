@@ -485,8 +485,9 @@ export class Hud {
     const col = Math.ceil(rows.length / 2), bx = VIEW_W / 2 - 190, by = 246;
     if (!this.ornate(bx - 14, by - 16, 408, col * 11 + 26, 16, 0.92)) this.panel(bx - 10, by - 14, 400, col * 11 + 22, '#2c3648', 'rgba(6,8,13,0.7)');
     rows.forEach(([k, v], i) => { const cx = bx + (i >= col ? 200 : 0), cy = by + (i % col) * 11; this.text(k, cx, cy, 6.5, GOLD); this.text(v, cx + 62, cy, 6.5, INK); });
-    const dj = g.input.lastDevice === 'touch' ? 'Pad down + JUMP' : g.input.lastDevice === 'pad' ? 'Down + A' : 'S + Space';
-    this.text(`${dj} drops through platforms  ·  ${dj} in the air plunges`, VIEW_W / 2, by + col * 11 + 2, 6, DIM, 'center');
+    const dev = g.input.lastDevice, dj = dev === 'touch' ? 'Pad down + JUMP' : dev === 'pad' ? 'Down + A' : 'S + Space';
+    const pl = dev === 'touch' ? 'pad down + ATK' : dev === 'pad' ? 'down + X' : 'S + J';
+    this.text(`${dj} drops through platforms  ·  ${pl} (or down twice) in the air plunges`, VIEW_W / 2, by + col * 11 + 2, 6, DIM, 'center');
   }
 
   summary(g) {

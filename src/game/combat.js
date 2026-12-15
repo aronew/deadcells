@@ -3,6 +3,7 @@ import { clamp, rnd } from '../core/util.js';
 import { T, isSolidTile } from '../world/tiles.js';
 import { RARITY, hasAffix, itemMult, adjLevel } from './items.js';
 import { SCALE, CRIT, DEFENCE, rollPower } from './scaling.js';
+import { MOVE } from './tuning.js';
 
 export const newStatus = () => ({ bleed: 0, bleedT: 0, bleedDps: 0, burn: 0, burnDps: 0, poison: 0, poisonDps: 0, frost: 0, frostT: 0, frozen: 0, thaw: 0, root: 0 });
 
@@ -165,7 +166,7 @@ export function hurtPlayer(g, h) {
   const p = g.player, fx = g.fx;
   if (p.dead || g.frozen) return false;
   if (p.invuln > 0) {
-    if (p.state === 'roll' && !p.perfectDodged && h.src !== 'hazard' && h.src !== 'dot') {
+    if (p.state === 'roll' && !p.perfectDodged && p.stateT <= MOVE.perfectDodge && h.src !== 'hazard' && h.src !== 'dot') {   // [m] 0.25 s window
       p.perfectDodged = true;
       fx.text(p.x, p.y - 44, 'dodged', { color: '#bff5ee', size: 7, vy: -30 });
       if (p.perks.has('counterweight')) for (const s of p.skills) if (s) s.cd = Math.max(0, s.cd - 3);
@@ -193,7 +194,7 @@ export function hurtPlayer(g, h) {
     // --- block
     const absorb = hasAffix(shield, 'bastion') ? 0.9 : shield.def.block;
     const dmgB = Math.max(1, Math.round(h.dmg * (1 - absorb)));
-    p.hp -= dmgB; p.vx += dir * 80; p.blockFlash = 0.2;
+    p.hp -= dmgB; p.bx = (p.bx || 0) + dir * 80; p.blockFlash = 0.2;
     fx.sparks(p.x + p.facing * 10, p.y - 20, p.facing > 0 ? 0 : Math.PI, 8, '#dfe8f4'); fx.stop(0.04); fx.addShake(2);
     fx.text(p.x, p.y - 44, dmgB, { color: '#c8d2e0', size: 8 });
     g.audio.play('clang');
@@ -220,7 +221,7 @@ export function hurtPlayer(g, h) {
   if (h.src !== 'dot') {
     p.rallyHit(before, dmg);
     p.invuln = 0.75; p.hurtT = 0.28; p.comboHits = 0;
-    p.vx = dir * (h.kb ?? 190); if (h.lift !== 0) p.vy = Math.min(p.vy, -(h.lift ?? 150));
+    p.bx = dir * (h.kb ?? 190); if (h.lift !== 0) p.vy = Math.min(p.vy, -(h.lift ?? 150));
     p.interrupt();
     fx.blood(p.x, p.y - 20, dir > 0 ? 0 : Math.PI, 10, '#ff6a5a');
     fx.stop(0.09); fx.addShake(6); fx.flash('#ff3a3a', 0.28);
