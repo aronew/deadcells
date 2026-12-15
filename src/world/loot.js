@@ -35,7 +35,7 @@ export const LOOT = {
   healExtraChance: 0.05, healSplit: [{ v: 'small', w: 100 }, { v: 'large', w: 30 }],   // [m]
   eliteLegendary: 0.06,                            // [m] one elite carries a legendary
   cursedSplit: [{ v: 'weapon', w: 3 }, { v: 'skill', w: 2 }], cursedHugeGem: 0.25,     // [m]
-  bonus: { enemy: 0, healing: 0, boss: 1, chest: 1, altar: 1, elite: 2, shop: 2, cursedChest: 1 },   // [m] item level bonus
+  bonus: { enemy: 0, healing: 0, boss: 1, chest: 1, altar: 1, elite: 2, shop: 2, cursedChest: 1, timedDoor: 2 },   // [m] item level bonus
   qualityLevels: 2,                                // [m] each quality upgrade is +2 adjusted levels
   altar: { base: 0.02, perMiss: 0.15, minDepth: 2 },   // [m] not near the entrance
   // scrolls
@@ -90,15 +90,24 @@ const weighted = (rng, list) => { let t = 0; for (const o of list) t += o.w; let
 export function planLoot(level, biome, seed, ctx = {}) {
   const rng = new ParkMiller(((seed ^ 0x10075) >>> 0) + 1);
   const difficulty = ctx.difficulty || 0;
-  const depth = depthOf(biome), lootLevel = lootLevelAt(depth, difficulty), minGold = minGoldAt(depth);
+  // a rest stop pays at the depth of the level before it
+  const depth = biome.rest ? Math.max(0, ctx.restDepth || 0) : depthOf(biome), lootLevel = lootLevelAt(depth, difficulty), minGold = minGoldAt(depth);
   const out = level.loot = {
     depth, lootLevel, minGold,
     gold: { gems: 0, elites: 0, enemies: 0, perEnemy: 0, piles: 0, pileCount: 0, boss: 0 },
     currency: { enemies: 0, elites: 0, boss: 0, chests: 0 },
     items: [], blueprints: [], twoStat: 0, altar: false, altarChance: 0,
   };
-  if (biome.rest) { out.minGold = 0; return out; }
   const spawns = level.spawns;
+  const timedRoom = new Set(level.rooms.filter((r) => (r.flags || []).includes('timed')).map((r) => r.id));
+  // [m] a chest behind a timed door holds +2 item levels
+  const chestLevel = (s) => lootLevel + (timedRoom.has(s.room) ? LOOT.bonus.timedDoor : LOOT.bonus.chest);
+  if (biome.rest) {
+    // the rest stop has no gold budget: only the chests behind its challenge door
+    out.minGold = 0;
+    for (const s of spawns) if (s.type === 'chest') { s.item = weighted(rng, LOOT.itemSplit); s.level = chestLevel(s); s.currency = 0; out.items.push({ src: 'timed', item: s.item, level: s.level }); }
+    return out;
+  }
   const mobs = spawns.filter((s) => s.type === 'enemy');
   const elites = mobs.filter((s) => s.elite), regular = mobs.filter((s) => !s.elite);
   for (const m of mobs) { m.gold = 0; m.currency = 0; m.carry = []; }
@@ -141,7 +150,7 @@ export function planLoot(level, biome, seed, ctx = {}) {
     // 4. the rest lies in piles of about 350, on the rooms' brass spots first, then in random rooms
     const spots = rng.shuffle(spawns.filter((s) => s.type === 'brass'));
     let n = budget > 0 ? Math.max(1, Math.round(budget / (LOOT.pile * U(rng, LOOT.pileSpread)))) : 0;
-    const rooms = level.rooms.filter((r) => r.role !== 'secret' && r.role !== 'shop' && r.role !== 'boss' && r.kind !== 'lull');
+    const rooms = level.rooms.filter((r) => r.role !== 'secret' && r.role !== 'shop' && r.role !== 'boss');
     const piles = [];
     for (let i = 0; i < n; i++) {
       let s = spots[i];
@@ -190,9 +199,9 @@ export function planLoot(level, biome, seed, ctx = {}) {
   // chests
   for (const s of spawns) {
     if (s.type === 'chest') {
-      s.item = weighted(rng, LOOT.itemSplit); s.level = lootLevel + LOOT.bonus.chest; s.currency = 0;
+      s.item = weighted(rng, LOOT.itemSplit); s.level = chestLevel(s); s.currency = 0;
       if (rng.chance(LOOT.mimicChance)) { s.mimic = true; s.currency = LOOT.mimicCurrency; } else if (rng.chance(LOOT.chestCurrencyChance)) s.currency = LOOT.chestCurrency;
-      out.currency.chests += s.currency; out.items.push({ src: s.mimic ? 'mimic' : 'chest', item: s.item, level: s.level });
+      out.currency.chests += s.currency; out.items.push({ src: s.mimic ? 'mimic' : timedRoom.has(s.room) ? 'timed' : 'chest', item: s.item, level: s.level });
     } else if (s.type === 'cursedChest') {
       s.item = weighted(rng, LOOT.cursedSplit); s.level = lootLevel + LOOT.bonus.cursedChest; s.quality = 1;
       s.gem = rng.chance(LOOT.cursedHugeGem) ? 'huge' : 'big';

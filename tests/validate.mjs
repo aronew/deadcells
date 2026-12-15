@@ -7,7 +7,10 @@ import { LOOT as ECON, BIOME_LOOT, priceOf, prettify } from '../src/world/loot.j
 import { buildReach, gridView } from '../src/world/reach.js';
 import { checkRoom } from '../src/world/roomcheck.js';
 import { atlasReport } from '../src/world/atlas.js';
-import { checkWorld, runLengths, exitsAt, diffStep, MAX_DIFFICULTY } from '../src/world/world.js';
+import { checkWorld, runLengths, exitsAt, diffStep, MAX_DIFFICULTY, restMinutes } from '../src/world/world.js';
+import { buildTree, HAS_TELEPORTER } from '../src/world/struct.js';
+import { ParkMiller } from '../src/core/util.js';
+import { LORE, LORE_BY_ID } from '../src/world/lore.js';
 import { SCALE, lifeMult, heroLife, itemDamageBonus, moveDps, DPS_BANDS } from '../src/game/scaling.js';
 import { ITEMS } from '../src/game/items.js';
 import { ENEMY_DEFS } from '../src/game/enemies.js';
@@ -136,6 +139,85 @@ console.log('== lighting');
 }
 const flickerTally = { on: 0, all: 0 };
 
+// The biome scripts (the kit's build order and automatic rules), over many trees per biome at the
+// lowest and highest difficulty: the shape of every rule, then the content bands of the decoded
+// biome classes (main path 15-30 after teleporters, shops 1-3, chests 1-2, paid chests 0-2,
+// cursed 0.05-1.1 expected, about 2/3 of rewards inline indoors).
+if (!only) {
+  console.log('== biome scripts');
+  const N = 150, REWARD = new Set(['shop', 'treasure', 'vault', 'cursed']);
+  for (const biome of Object.values(BIOMES)) {
+    for (const d of [0, MAX_DIFFICULTY]) {
+      const tag = `${biome.id}@${d}`, acc = { main: 0, shop: [9, 0], chest: [9, 0], vault: [9, 0], cursed: 0, inline: 0, side: 0, trial: 0, timed: 0, toll: 0, story: 0, extra: 0 };
+      for (let k = 1; k <= N; k++) {
+        const S = buildTree(biome, new ParkMiller(k * 7919 + d), d, { restMinutes: restMinutes(2) });
+        const all = S.all, main = S.mainPath();
+        const count = (t, f = () => true) => all.filter((n) => n.type === t && f(n)).length;
+        if (biome.rest) {
+          let n = S.root, path = [];
+          while (n) { path.push(n.type); n = n.children.find((c) => c.type !== 'timed'); }
+          if (path.join(' ') !== 'rest_entrance rest_forge rest_collector rest_shop rest_fountain rest_exit') { err(tag, `rest stop path ${path.join(' > ')}`); break; }
+          const t = all.find((q) => q.type === 'timed');
+          if (!t || t.parent !== S.root || !t.children[0] || !t.children[0].flags.has('timed')) err(tag, 'rest stop without its challenge door after the entrance');
+          if (count('teleport')) err(tag, 'teleporters in the rest stop');
+          continue;
+        }
+        if (biome.fixed) continue;
+        // teleporters: every room but the hidden ones within 2 of one
+        for (const n of all) if (!n.flags.has('hidden') && S.teleDistance(n) > 2) { err(tag, `${n.type} ${S.teleDistance(n)} rooms from a teleporter`); break; }
+        // triggered doors: at most one, a main-path combat room at depth >= 2
+        const trials = all.filter((n) => n.flags.has('trial'));
+        if (trials.length > 1 || trials.some((n) => n.type !== 'combat' || !main.has(n) || n.depth() < 2 || !n.sideOnly)) err(tag, 'trial room off the rule');
+        acc.trial += trials.length;
+        // elite: at most one, depth >= 2
+        if (count('elite') > 1) err(tag, `${count('elite')} elite rooms`);
+        // timed: a cross, the door, a treasure behind it
+        for (const t of all.filter((n) => n.type === 'timed')) {
+          acc.timed++;
+          const behind = t.children[0] && t.children[0].type === 'teleport' ? t.children[0].children[0] : t.children[0];
+          if (!['cross', 'teleport'].includes(t.parent.type) || t.children.length !== 1 || !behind || !behind.flags.has('timed')) { err(tag, `timed door branch off the rule: ${t.parent.type} > timed > ${t.children.map((c) => c.type)}`); break; }
+        }
+        // toll doors: needs difficulty >= n, a cross in front, 0-2 combat rooms then the reward,
+        // no two within 3 rooms
+        const tolls = all.filter((n) => n.data.toll !== undefined);
+        for (const t of tolls) {
+          acc.toll++;
+          if (t.data.toll > d) err(tag, `toll door for step ${t.data.toll} at difficulty ${d}`);
+          if (!['cross', 'teleport'].includes(t.parent.type)) err(tag, 'toll door without a cross in front');
+          let n = t, depth = 0;
+          while (n.children.length) { if (n.type !== 'combat') break; n = n.children[0]; depth++; }
+          if (n.type !== 'treasure' || depth > 2 || n.children.length) err(tag, 'toll branch is not 0-2 combat rooms then a chest');
+          for (const u of tolls) if (u !== t && S.distanceTo(t, (m) => m === u) <= 3) err(tag, 'two toll doors within 3 rooms');
+        }
+        if (tolls.length !== (biome.script.tolls || []).filter((n) => n <= d).length && !biome.outdoor) warn(tag, `${tolls.length} toll doors of ${(biome.script.tolls || []).filter((n) => n <= d).length}`);
+        // story rooms: depth >= 3, every essential one, ids from the biome's list
+        const stories = all.filter((n) => n.type === 'story');
+        acc.story += stories.length;
+        for (const st of stories) if (st.depth() < 3 || !(biome.lore || []).some((l) => l.id === st.data.lore)) err(tag, `story room at depth ${st.depth()} with lore ${st.data.lore}`);
+        for (const l of (biome.lore || []).filter((q) => q.rarity === 'essential')) if (!stories.some((st) => st.data.lore === l.id)) err(tag, `essential story ${l.id} missing`);
+        // bands
+        acc.main += main.size;
+        for (const [key, t, f] of [['shop', 'shop'], ['chest', 'treasure', (n) => !n.flags.has('timed') && !n.flags.has('hidden')], ['vault', 'vault']]) {
+          const c = count(t, f); acc[key][0] = Math.min(acc[key][0], c); acc[key][1] = Math.max(acc[key][1], c);
+        }
+        acc.cursed += count('cursed');
+        for (const n of all) if (REWARD.has(n.type) && !n.flags.has('timed') && !n.flags.has('hidden')) main.has(n) ? acc.inline++ : acc.side++;
+      }
+      if (biome.rest || biome.fixed) { if (d === 0) console.log(`  ${tag.padEnd(16)} fixed path`); continue; }
+      const main = acc.main / N, cursed = acc.cursed / N, inl = acc.inline / Math.max(1, acc.inline + acc.side);
+      console.log(`  ${tag.padEnd(16)} main ${main.toFixed(1)}  shops ${acc.shop.join('-')}  chests ${acc.chest.join('-')}  paid ${acc.vault.join('-')}  cursed ${cursed.toFixed(2)}  inline ${(inl * 100).toFixed(0)}%  trial ${(acc.trial / N).toFixed(2)}  timed ${(acc.timed / N).toFixed(2)}  toll ${(acc.toll / N).toFixed(2)}  story ${(acc.story / N).toFixed(2)}`);
+      if (main < 15 || main > 30) err(tag, `main path ${main.toFixed(1)} rooms (kit 15-30 after teleporters)`);
+      if (acc.shop[0] < 1 || acc.shop[1] > 3) err(tag, `shops ${acc.shop.join('-')} (kit 1-3)`);
+      if (acc.chest[0] < 1 || acc.chest[1] > 2) err(tag, `chests ${acc.chest.join('-')} (kit 1-2)`);
+      if (acc.vault[1] > 2) err(tag, `paid chests up to ${acc.vault[1]} (kit 0-2)`);
+      if (cursed < 0.05 || cursed > 1.1) err(tag, `cursed chests ${cursed.toFixed(2)} expected (kit 0.05-1.1)`);
+      if (!biome.outdoor && (inl < 0.5 || inl > 0.8)) err(tag, `${(inl * 100).toFixed(0)}% of rewards inline (kit about 2/3)`);
+      const ex = exitsAt(biome, d).length;
+      if (ex < 2) console.log(`  ${''.padEnd(16)} note: ${ex} exit at difficulty ${d} (the kit's biomes have 2-4; this world graph keeps 1-exit biomes)`);
+    }
+  }
+}
+
 console.log('== templates');
 let t0 = Date.now(), count = 0;
 for (const def of ROOM_DEFS) { if (only && def.id !== only) continue; checkTemplate(def); count++; }
@@ -206,7 +288,7 @@ if (!only && nLevels > 0) {
       const stuck = R.canReturn([{ x: sc.x, y: sc.y }]).filter((n) => !n.hang);
       if (stuck.length) err(tag, `player can get stuck at ${stuck.slice(0, 4).map((n) => `${n.x},${n.y}[${L.rooms[L.roomAt[n.y * L.w + n.x]]?.base}]`).join(' ')} (${stuck.length})`);
       // the kit's teleporter rule: every room within 2 rooms of a teleporter (not in boss levels or rest stops)
-      if (!biome.fixed) {
+      if (!biome.fixed && !biome.rest) {
         const near = new Map();
         for (const l of L.links) for (const [u, v] of [[l.a, l.b], [l.b, l.a]]) { if (!near.has(u)) near.set(u, []); near.get(u).push(v); }
         const dist = new Map();
@@ -217,8 +299,10 @@ if (!only && nLevels > 0) {
           for (const r of ring) for (const q of near.get(r) || []) if (!dist.has(q)) { dist.set(q, d); next.push(q); }
           ring = next;
         }
-        for (const room of L.rooms) if (!room.secret && !(dist.get(room.id) <= 2)) err(tag, `room ${room.id} (${room.base}, ${room.role}) is ${dist.get(room.id) ?? 'unreachable'} rooms from a teleporter`);
+        // rooms behind a toll door are a hidden sub-level: the kit places no teleporter for them
+        for (const room of L.rooms) if (!room.secret && !(room.flags || []).includes('hidden') && !(dist.get(room.id) <= 2)) err(tag, `room ${room.id} (${room.base}, ${room.role}) is ${dist.get(room.id) ?? 'unreachable'} rooms from a teleporter`);
       }
+      checkScriptRooms(L, biome, tag);
       checkDecor(L, tag);
       checkLoot(L, biome, seed, tag);
       checkPlacement(L, biome, tag);
@@ -233,6 +317,44 @@ if (!only && nLevels > 0) {
     }
   }
 }
+// The biome script's rooms in a built level: bars on every link of a trial arena (side links only),
+// the timed door in its room with two chests behind it, a toll door on the way into each hidden
+// branch, a lore stone in every story room, and the rest stop's fixtures one to a room.
+function checkScriptRooms(L, biome, tag) {
+  const at = (type, room) => L.spawns.filter((s) => s.type === type && s.room === room.id);
+  for (const r of L.rooms) {
+    const f = r.flags || [];
+    if (f.includes('trial')) {
+      const links = L.links.filter((l) => l.a === r.id || l.b === r.id);
+      if (links.some((l) => l.vertical)) err(tag, `trial room ${r.base} has a top or bottom link`);
+      if (at('trialGate', r).length !== links.length) err(tag, `trial room ${r.base}: ${at('trialGate', r).length} bars for ${links.length} links`);
+    }
+    if (r.role === 'timed') {
+      if (at('timedDoor', r).length !== 1) err(tag, `timed room ${r.base} without its door`);
+      const kids = L.links.filter((l) => l.a === r.id).map((l) => l.b);
+      const behind = L.rooms.find((q) => (q.flags || []).includes('timed') && L.links.some((l) => (l.a === r.id || kids.includes(l.a)) && l.b === q.id));
+      if (!behind) err(tag, `timed room ${r.base} leads to no timed treasure`);
+      else if (L.spawns.filter((s) => s.type === 'chest' && s.room === behind.id).length < 2) err(tag, `timed treasure ${behind.base} holds fewer than two chests`);
+    }
+    if (r.data && r.data.toll !== undefined) {
+      if (r.data.toll > DIFF) err(tag, `a toll door for step ${r.data.toll} at difficulty ${DIFF}`);
+      if (!L.spawns.some((s) => s.type === 'tollDoor' && s.room === r.id)) err(tag, `hidden branch ${r.base} without its toll door`);
+    }
+    if (r.role === 'story') {
+      const st = L.spawns.filter((s) => s.type === 'loreStone' && s.room === r.id);
+      if (st.length !== 1 || !LORE_BY_ID[st[0].lore]) err(tag, `story room ${r.base} without a lore stone`);
+      if (r.depth < 3) err(tag, `story room at depth ${r.depth} (kit: 3 or more)`);
+    }
+  }
+  if (biome.rest) {
+    for (const [role, type] of [['rest_forge', 'forge'], ['rest_collector', 'tuner'], ['rest_shop', 'riteAltar'], ['rest_fountain', 'fountain']]) {
+      const r = L.rooms.find((q) => q.role === role);
+      if (!r || at(type, r).length !== 1) err(tag, `rest stop: ${role} without its ${type}`);
+    }
+    if (L.spawns.some((s) => s.type === 'teleporter')) err(tag, 'a teleporter in the rest stop');
+  }
+}
+
 // Enemy placement (the kit's rules): generated enemies only in combat rooms and never in a no-enemy
 // zone, each room inside its budget (the kit lets the last enemy in while the room is still under it),
 // the per-room and per-platform caps and the distance rule held, wandering elites only 3+ rooms in,
@@ -327,6 +449,8 @@ function checkDecor(L, tag) {
 function checkLoot(L, biome, seed, tag) {
   const E = L.loot;
   if (!E) { err(tag, 'no loot plan'); return; }
+  const timed = new Set(L.rooms.filter((r) => (r.flags || []).includes('timed')).map((r) => r.id));
+  for (const s of L.spawns) if (s.type === 'chest' && timed.has(s.room) && (s.level !== E.lootLevel + 2 || !s.item)) err(tag, 'a timed chest off its +2 loot level');
   if (biome.rest) return;
   const mobs = L.spawns.filter((s) => s.type === 'enemy'), boss = L.spawns.find((s) => s.type === 'boss');
   const ground = L.spawns.filter((s) => s.type === 'brass' || s.type === 'gem');
@@ -351,7 +475,7 @@ function checkLoot(L, biome, seed, tag) {
     if (regular.length && !regular.some((m) => m.carry.some((c) => c.food))) err(tag, 'no enemy carries food');
   }
   for (const s of L.spawns) {
-    if (s.type === 'chest' && (s.level !== E.lootLevel + 1 || !s.item)) err(tag, 'a chest off its +1 loot level');
+    if (s.type === 'chest' && !timed.has(s.room) && (s.level !== E.lootLevel + 1 || !s.item)) err(tag, 'a chest off its +1 loot level');
     if (s.type === 'cursedChest' && (s.level !== E.lootLevel + 1 || s.quality !== 1 || !s.gem)) err(tag, 'a cursed chest without its upgrade or gem');
     if (s.type === 'shopItem' && s.level !== E.lootLevel + 2) err(tag, 'shop stock off its +2 loot level');
     if (s.type === 'altar' && s.level !== E.lootLevel + 1) err(tag, 'an altar off its +1 loot level');

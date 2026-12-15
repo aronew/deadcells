@@ -2,7 +2,8 @@
 import { RNG, clamp } from '../core/util.js';
 import { T, F_VINE } from '../world/tiles.js';
 import { BIOMES, FIRST_BIOME } from '../world/biomes.js';
-import { DIFFICULTY, MAX_DIFFICULTY, diffStep, exitsAt } from '../world/world.js';
+import { DIFFICULTY, MAX_DIFFICULTY, diffStep, exitsAt, restMinutes } from '../world/world.js';
+import { LORE_BY_ID, LORE_TOTAL } from '../world/lore.js';
 import { heroLife } from './scaling.js';
 // the hero's health once a scroll of this stat is read (the kit's multiplied life tables)
 const lifeAfter = (p, id) => Math.round(heroLife({ ...p.stats, [id]: p.stats[id] + 1 }) * (p.perks.has('glassbell') ? 0.75 : 1));
@@ -79,6 +80,7 @@ export class Game {
     this.toasts = []; this.banner = null; this.transition = null; this.summary = null; this.boss = null;
     this.enemies = []; this.props = []; this.projectiles = []; this.zones = []; this.traps = []; this.pickups = [];
     this.hud = { pulse() {} };
+    this.trials = []; this.timedDoors = []; this.reading = null;
     this.run = this.blankRun();
     this.player = new Player(this);
     this.loadBiome('lull', true);
@@ -86,7 +88,7 @@ export class Game {
 
   // ------------------------------------------------------------ persistence
   loadMeta() {
-    const base = { v: 1, sigils: {}, unlocked: [], found: [], forge: [0, 0, 0], difficulty: 0, maxDifficulty: 0, upgrades: {}, resonance: 0, muted: false, stats: { runs: 0, wins: 0, kills: 0, best: 0, bosses: 0 } };
+    const base = { v: 1, sigils: {}, unlocked: [], found: [], lore: [], forge: [0, 0, 0], difficulty: 0, maxDifficulty: 0, upgrades: {}, resonance: 0, muted: false, stats: { runs: 0, wins: 0, kills: 0, best: 0, bosses: 0 } };
     try {
       const raw = this.storage.get();
       if (raw) {
@@ -105,7 +107,7 @@ export class Game {
   rollItem(level, opts = {}) { return rollLoot(new RNG((Math.random() * 1e9) | 0), this.lootPool(), level, { forge: this.forgeChances(), ...opts }); }
 
   // ------------------------------------------------------------ run flow
-  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0, shopStreak: 0, altarMisses: 0, pairBias: LOOT.pairBias.slice(), difficulty: 0 }; }
+  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0, shopStreak: 0, altarMisses: 0, pairBias: LOOT.pairBias.slice(), difficulty: 0, levelStart: null, lastLevelTime: -1 }; }
   startRun() {
     const up = this.meta.upgrades;
     this.run = this.blankRun();
@@ -130,13 +132,21 @@ export class Game {
   }
   loadBiome(id, title = false) {
     const biome = BIOMES[id], run = this.run, p = this.player;
+    // the run clock per level: the rest stop's challenge door reads how long the level before took
+    if (biome.rest) run.lastLevelTime = run.levelStart !== null ? run.time - run.levelStart : -1;
+    else run.levelStart = run.time;
     if (!biome.rest) { run.tier = biome.tier; run.stage = biome.depth + 1; run.path.push(id); this.meta.stats.best = Math.max(this.meta.stats.best, run.stage); }
     const seed = (run.seed + run.path.length * 9973 + (biome.rest ? 7 : 0)) >>> 0;
-    const data = generateLevel(biome, seed, { sigils: this.meta.sigils, found: this.meta.found, altarMisses: run.altarMisses, difficulty: run.difficulty || 0 });
+    const prevDepth = Math.max(0, run.stage - 1);
+    const data = generateLevel(biome, seed, { sigils: this.meta.sigils, found: this.meta.found, altarMisses: run.altarMisses, difficulty: run.difficulty || 0, restMinutes: restMinutes(prevDepth), restDepth: prevDepth });
     const L = this.level = new Level(data, biome);
     if (!biome.rest && !biome.boss) run.altarMisses = data.loot.altar ? 0 : run.altarMisses + 1;
     this.palette = biome.palette; this.biome = biome;
     this.enemies = []; this.props = []; this.projectiles = []; this.zones = []; this.traps = []; this.pickups = [];
+    this.timedDoors = []; this.reading = null;
+    // [m] triggered doors: the trial arenas of this level (struct.js addTrialRoom)
+    this.trials = L.rooms.filter((r) => (r.flags || []).includes('trial'));
+    for (const r of this.trials) r.trial = 'idle';
     this.fx.clear(); this.boss = null; this.nearProp = null; this.nearLabel = null; this.mapOpen = false; this.teleport = null;
     p.x = L.playerStart.x; p.y = L.playerStart.y; p.reset(); p.facing = 1;
     const shopRng = new RNG(seed ^ 0x5bd1);
@@ -247,6 +257,40 @@ export class Game {
   groundAt(x, y) { return floorBelow(this.level, x, y); }
   toast(text, t = 4) { if (this.toasts.length && this.toasts[this.toasts.length - 1].text === text) { this.toasts[this.toasts.length - 1].t = t; return; } this.toasts.push({ text, t, max: t }); if (this.toasts.length > 3) this.toasts.shift(); }
   dropItem(item, x, y, opts = {}) { const pr = new Prop(this, { type: 'item', x, y: this.groundAt(x, y - 12), item, pop: true, ...opts }); this.props.push(pr); return pr; }
+  // A lore stone: its lines on screen until the hero walks off; the first read is remembered.
+  readLore(id) {
+    const l = LORE_BY_ID[id];
+    if (!l) return;
+    const m = this.meta;
+    m.lore = m.lore || [];
+    const fresh = !m.lore.includes(id);
+    if (fresh) { m.lore.push(id); this.saveMeta(); this.audio.play('scroll', 0.6); }
+    const pr = this.nearProp;
+    this.reading = { title: l.title, text: l.text, rarity: l.rarity, x: pr ? pr.x : this.player.x, t: 0, note: fresh ? `Lore ${m.lore.length} of ${LORE_TOTAL}` : null };
+  }
+  // [m] triggered doors: once the hero is inside a trial arena (clear of its doorways) while
+  // enemies stand in it, bars drop on every link; they rise when none is left. A two-minute
+  // fallback lifts them if an enemy is stuck somewhere it cannot be reached.
+  updateTrials(dt) {
+    const p = this.player;
+    for (const r of this.trials) {
+      if (r.trial === 'done') continue;
+      const inside = (e) => e.x > r.x * T && e.x < (r.x + r.w) * T && e.y > r.y * T && e.y <= (r.y + r.h) * T;
+      const gates = this.props.filter((q) => q.type === 'trialGate' && q.room === r.id);
+      const foes = this.enemies.filter((e) => !e.dead && inside(e));
+      if (r.trial === 'idle') {
+        if (!inside(p) || gates.some((q) => Math.abs(q.x - p.x) < T * 1.6)) continue;
+        if (!foes.length) { r.trial = 'done'; continue; }
+        r.trial = 'sealed'; r.trialT = 0;
+        for (const q of gates) q.blocker.open = false;
+        this.toast('The bars drop. Clear the room.');
+      } else if ((r.trialT += dt) > 120 || !foes.length) {
+        r.trial = 'done';
+        for (const q of gates) q.blocker.open = true;
+        this.toast('The bars rise.'); this.audio.play('portal', 0.6);
+      }
+    }
+  }
   onSecretFound() { this.run.secrets++; this.toast('A hidden room.'); this.audio.play('scroll', 0.7); }
   onEliteDeath(e) {
     // its item is in e.carry and drops with the rest of what it held (enemies.js)
@@ -492,6 +536,8 @@ export class Game {
       if (e.dead && e.deadT > 0.45) this.enemies.splice(i, 1);
     }
     this.separate();
+    if (this.trials.length) this.updateTrials(sdt);
+    if (this.reading && ((this.reading.t += dt) > 14 || Math.abs(p.x - this.reading.x) > 70)) this.reading = null;
     updateProjectiles(this, sdt); updateZones(this, sdt); updateTraps(this, sdt); updatePickups(this, sdt);
     for (let i = this.props.length - 1; i >= 0; i--) {
       const pr = this.props[i];

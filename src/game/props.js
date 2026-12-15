@@ -3,7 +3,7 @@ import { clamp, rnd, TAU, lerp, rgba, mixHex } from '../core/util.js';
 import { KIT, flicker } from '../world/decor.js';
 import { T } from '../world/tiles.js';
 import { BIOMES } from '../world/biomes.js';
-import { diffStep } from '../world/world.js';
+import { diffStep, DIFFICULTY } from '../world/world.js';
 import { RARITY } from './items.js';
 import { LOOKS, poseIdle, drawFigure, drawWeapon, drawShield } from '../render/rig.js';
 import { dropBrass } from './entities.js';
@@ -86,6 +86,39 @@ function shatterDoor(p, dir) {
   }
   return out;
 }
+
+// Bars across a doorway: the blocker spans floor to lintel; drop 0 is up, 1 is down.
+function initBars(p, g, open) {
+  p.w = 30; p.h = T * 5; p.drop = open ? 0 : 1;          // w: how near the hero must stand to read it
+  p.blocker = { x0: p.x - 5, x1: p.x + 5, y0: p.y - T * 5, y1: p.y, cx: p.x, open, door: p };
+  g.level.blockers.push(p.blocker);
+  p.open = () => {}; p.hit = () => {};
+}
+function updateBars(p, g, dt) {
+  const want = p.blocker.open ? 0 : 1;
+  if (p.drop === want) return;
+  p.drop = clamp(p.drop + (want ? 5 : -1.5) * dt, 0, 1);
+  if (p.drop === 1 && want) { g.fx.addShake(5); g.fx.dust(p.x, p.y, 10); g.audio.play('slam'); }
+}
+function drawBars(ctx, p, iron, hi, mark) {
+  // raised, the tips still show under the lintel, so an open door reads as a door
+  const x = Math.round(p.x), y = Math.round(p.y), h = T * 5, d = Math.round((h - 7) * (1 - p.drop * p.drop));
+  ctx.save(); ctx.beginPath(); ctx.rect(x - 20, y - h, 40, h); ctx.clip();
+  const top = y - h - d;
+  ctx.fillStyle = '#07090d'; ctx.fillRect(x - 7, top, 14, h);
+  ctx.fillStyle = iron; for (let i = -5; i <= 5; i += 5) ctx.fillRect(x + i - 1, top, 2, h);
+  for (let k = 0; k < 6; k++) ctx.fillRect(x - 6, top + 8 + k * 20, 12, 2);
+  ctx.fillStyle = hi; for (let i = -5; i <= 5; i += 5) ctx.fillRect(x + i - 1, top + h - 5, 2, 5);
+  if (mark) {
+    const my = top + h * 0.45;
+    ctx.fillStyle = '#07090d'; ctx.fillRect(x - 6, my - 7, 12, 14);
+    ctx.fillStyle = hi;
+    if (mark === 'hourglass') { ctx.beginPath(); ctx.moveTo(x - 4, my - 5); ctx.lineTo(x + 4, my - 5); ctx.lineTo(x, my); ctx.lineTo(x + 4, my + 5); ctx.lineTo(x - 4, my + 5); ctx.lineTo(x, my); ctx.closePath(); ctx.fill(); }
+    else { ctx.beginPath(); ctx.moveTo(x - 4, my + 4); ctx.quadraticCurveTo(x - 4, my - 5, x, my - 5); ctx.quadraticCurveTo(x + 4, my - 5, x + 4, my + 4); ctx.closePath(); ctx.fill(); ctx.fillRect(x - 1, my + 4, 2, 2); }
+  }
+  ctx.restore();
+}
+const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const PROP_TYPES = {
   // An iron lantern: hung on a chain where there is a ceiling within reach, else a torch in an iron
@@ -345,6 +378,75 @@ const PROP_TYPES = {
       }
       ctx.restore();
     },
+  },
+  // Iron bars across a doorway, floor to lintel (5 cells). trialGate: a trial arena's bars, open
+  // until game.updateTrials drops them. timedDoor: open until the run clock passes its minutes.
+  // tollDoor: shut until opened at a toll (difficulty step) high enough.
+  trialGate: {
+    init: (p, s, g) => initBars(p, g, true),
+    update: (p, g, dt) => updateBars(p, g, dt),
+    draw: (p, ctx) => drawBars(ctx, p, '#5a6474', '#9aa6b8', null),
+  },
+  timedDoor: {
+    init: (p, s, g) => {
+      initBars(p, g, true);
+      p.minutes = s.minutes || 2; p.rest = !!s.rest; p.passed = false; p.shut = false;
+      // which side of the bars the treasure lies: the room's link to a deeper room
+      const room = g.level.rooms[p.room], on = room && room.doors.find((d) => g.level.rooms[d.to].depth > room.depth);
+      p.side = on ? Math.sign((on.x + 0.5) * T - p.x) || 1 : 1;
+      // the rest stop's challenge door: open only if the level before was cleared in time
+      if (p.rest) { p.last = g.run.lastLevelTime; if (!(p.last >= 0 && p.last <= p.minutes * 60)) { p.shut = true; p.blocker.open = false; p.drop = 1; } }
+      g.timedDoors.push(p);
+    },
+    update: (p, g, dt) => {
+      updateBars(p, g, dt);
+      if (p.shut || p.passed) return;
+      const pl = g.player, room = g.level.roomAtPx(pl.x, pl.y - 8);
+      // past the bars: once through, the door stays open behind the hero
+      if (room && room.id === p.room && (pl.x - p.x) * p.side > 14) { p.passed = true; return; }
+      if (!p.rest && g.run.time > p.minutes * 60 && Math.abs(pl.x - p.x) > 16) {
+        p.shut = true; p.blocker.open = false; g.toast('A timed door has shut.'); g.audio.play('deny');
+      }
+    },
+    draw: (p, ctx, g) => {
+      drawBars(ctx, p, '#6a5434', '#e0b860', 'hourglass');
+    },
+    prompt: (p, g) => {
+      if (p.rest) return p.shut ? `Opens for a level cleared under ${p.minutes}:00` + (p.last >= 0 ? ` (yours ${fmtClock(p.last)})` : '') : 'Cleared in time: the way is open';
+      if (p.passed) return null;
+      return p.shut ? `Shut: it stayed open for ${p.minutes} minutes` : `Timed door: ${fmtClock(Math.max(0, p.minutes * 60 - g.run.time))} left`;
+    },
+    interact: (p, g) => { if (p.shut) g.audio.play('deny'); },
+    light: (p) => (p.shut ? null : { x: p.x, y: p.y - 60, r: 60, color: '#e0b860', i: 0.8 }),
+  },
+  tollDoor: {
+    init: (p, s, g) => { initBars(p, g, false); p.toll = s.toll || 0; },
+    update: (p, g, dt) => updateBars(p, g, dt),
+    draw: (p, ctx) => drawBars(ctx, p, '#3a5a5a', '#58d6c9', 'toll'),
+    prompt: (p, g) => (p.blocker.open ? null : (g.run.difficulty || 0) >= p.toll ? `Open: the ${DIFFICULTY.names[p.toll]} holds this way` : `Sealed below the ${DIFFICULTY.names[p.toll]}`),
+    interact: (p, g) => {
+      if (p.blocker.open) return;
+      if ((g.run.difficulty || 0) < p.toll) { g.audio.play('deny'); return; }
+      p.blocker.open = true; g.audio.play('portal'); g.fx.addShake(3);
+      g.toast(`The ${DIFFICULTY.names[p.toll]} opens a hidden way.`);
+    },
+    light: (p) => (p.blocker.open ? null : { x: p.x, y: p.y - 60, r: 54, color: '#58d6c9', i: 0.9 }),
+  },
+  // [m] a story room's lore stone: read it for a few lines about the citadel (world/lore.js)
+  loreStone: {
+    init: (p, s) => { p.w = 18; p.h = 30; p.lore = s.lore; p.icon = 'npc'; },
+    draw: (p, ctx, g) => {
+      const x = Math.round(p.x), y = Math.round(p.y), read = (g.meta.lore || []).includes(p.lore);
+      ctx.fillStyle = '#07090d'; ctx.beginPath(); ctx.moveTo(x - 9, y); ctx.lineTo(x - 8, y - 24); ctx.quadraticCurveTo(x, y - 33, x + 8, y - 24); ctx.lineTo(x + 9, y); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#4a5260'; ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x - 7, y - 23); ctx.quadraticCurveTo(x, y - 31, x + 7, y - 23); ctx.lineTo(x + 8, y); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#5e6878'; ctx.fillRect(x - 7, y - 22, 3, 21);
+      const glow = read ? '#7a8a9a' : '#9af0e0';
+      ctx.fillStyle = glow; for (let k = 0; k < 4; k++) ctx.fillRect(x - 4, y - 20 + k * 4, 2 + ((k * 5 + 3) % 6), 1);
+      if (!read) glowDisc(ctx, x, y - 14, 12, '#58d6c9', 0.12 + Math.sin(p.t * 2.2) * 0.05);
+    },
+    prompt: () => 'Read',
+    interact: (p, g) => g.readLore(p.lore),
+    light: (p, g) => ((g.meta.lore || []).includes(p.lore) ? null : { x: p.x, y: p.y - 14, r: 50, color: '#58d6c9', i: 0.7 }),
   },
   urn: {
     init: (p, s) => { p.w = 13; p.h = 17; p.breakable = true; p.loot = s.loot; p.kindV = (Math.random() * 3) | 0; },

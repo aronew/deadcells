@@ -15,13 +15,16 @@ export const ATLAS = {
   EliteRoom: { n: 4, w: [26, 26, 30, 30, 30], h: [15, 15, 15, 15, 15], air: [0.477, 0.477, 0.644, 0.713, 0.713], oneWays: [0, 0, 1, 2, 2], ladders: [0, 0, 0, 0, 0], floors: [4, 4, 4, 5, 5], headroom: [5, 6, 10, 12, 13], add: [0, 0, 0, 0, 0], roll: 0 },
   HiddenDoor: { n: 15, w: [11, 13, 15, 16, 17], h: [7, 10, 17, 19, 27], air: [0.556, 0.603, 0.699, 0.801, 0.816], oneWays: [0, 0, 1, 2, 2], ladders: [0, 0, 0, 0, 0], floors: [1, 2, 3, 4, 5], headroom: [3, 5, 6, 9, 14], add: [0, 0, 0, 0, 0], roll: 0 },
   Boss: { n: 25, w: [34, 41, 49, 50, 55], h: [22, 27, 28, 36, 71], air: [0.314, 0.376, 0.566, 0.758, 0.774], oneWays: [0, 0, 0, 0, 2], ladders: [0, 0, 0, 0, 0], floors: [0, 1, 3, 5, 9], headroom: [5, 8, 16, 23, 25], add: [0, 0, 0, 0, 0], roll: 0 },
+  Story: { n: 150, w: [19, 21, 28, 39, 50], h: [10, 12, 15, 23, 34], air: [0.327, 0.422, 0.529, 0.646, 0.772], oneWays: [0, 0, 1, 1, 4], ladders: [0, 0, 0, 0, 1], floors: [1, 3, 4, 7, 11], headroom: [3, 5, 6, 10, 16], add: [0, 0, 0, 0, 0], roll: 0.187 },
+  TimedDoor: { n: 6, w: [9, 10, 11, 13, 14], h: [7, 7, 7, 11, 11], air: [0.578, 0.734, 0.744, 0.744, 0.765], oneWays: [0, 0, 0, 0, 0], ladders: [0, 0, 0, 0, 0], floors: [2, 2, 2, 2, 2], headroom: [5, 5, 5, 6, 9], add: [0, 0, 0, 0, 0], roll: 0 },
+  Merchant: { n: 11, w: [22, 25, 37, 39, 42], h: [13, 16, 16, 22, 30], air: [0.436, 0.446, 0.564, 0.613, 0.683], oneWays: [0, 0, 1, 2, 3], ladders: [0, 0, 0, 1, 2], floors: [3, 3, 4, 4, 7], headroom: [4, 5, 9, 11, 14], add: [0, 0, 0, 0, 0], roll: 0 },
   Healing: { n: 14, w: [10, 18, 25, 28, 37], h: [9, 11, 16, 20, 26], air: [0.425, 0.556, 0.576, 0.638, 0.647], oneWays: [0, 0, 1, 2, 3], ladders: [0, 0, 0, 1, 1], floors: [1, 1, 5, 6, 9], headroom: [5, 5, 6, 8, 12], add: [0, 0, 0, 0, 2], roll: 0.214 },
 };
 // [m] link kinds over every combat link
 export const LINK_KINDS = { exit: 0.36, enter: 0.32, either: 0.32 };
 
 // our room kinds to the kit's types
-export const KIND_TYPE = { hall: 'Combat', shaft: 'Combat', arena: 'Combat', span: 'Combat', entrance: 'Entrance', exit: 'Exit', treasure: 'Treasure', vault: 'PaidTreasure', shop: 'Shop', cursed: 'CursedTreasure', elite: 'EliteRoom', secret: 'HiddenDoor', boss: 'Boss', lull: 'Healing' };
+export const KIND_TYPE = { hall: 'Combat', shaft: 'Combat', arena: 'Combat', span: 'Combat', entrance: 'Entrance', exit: 'Exit', treasure: 'Treasure', vault: 'PaidTreasure', shop: 'Shop', cursed: 'CursedTreasure', elite: 'EliteRoom', secret: 'HiddenDoor', boss: 'Boss', timed: 'TimedDoor', story: 'Story', rest_entrance: 'Entrance', rest_forge: 'Merchant', rest_collector: 'Merchant', rest_shop: 'Shop', rest_fountain: 'Healing', rest_exit: 'Exit' };
 
 // A template measured the way the atlas measures rooms. Rock, breakables, cracked floors, roll gaps,
 // invisible walls and del blocks count as wall; add blocks as air (each applies only half the time).

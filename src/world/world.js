@@ -23,6 +23,8 @@ export const DIFFICULTY = {
   currencyPasses: [1, 1, 2, 2, 3, 3],
   extraDensity: [0, 0.05, 0.1, 0.1, 0.1, 0.1],
   extraElites: [0, 0, 0, 1, 2, 2],
+  // [m] extra rooms at high difficulty (the kit's build step 9); the count is ours
+  extraRooms: [0, 0, 0, 1, 1, 2],
   // the rest stop's fountain: 0 intact, 1-2 broken but refills the flask, 3 a small refill, 4+ dry
   fountain: [0, 1, 2, 3, 4, 4],
   // [m] extra life at high difficulty: elites 0.2-0.6, bosses 0.1-0.7
@@ -30,6 +32,8 @@ export const DIFFICULTY = {
   bossLife: [0, 0.1, 0.25, 0.4, 0.55, 0.7],
 };
 export const MAX_DIFFICULTY = 5;
+// [m] the rest stop's challenge door: 2-8 minutes, here by the depth of the level before it
+export const restMinutes = (depth) => Math.max(2, Math.min(8, 2 + depth));
 export const diffStep = (table, d) => DIFFICULTY[table][Math.max(0, Math.min(MAX_DIFFICULTY, d | 0))];
 
 // The exits a biome has at a difficulty step: an exit with minDifficulty only exists from that step.

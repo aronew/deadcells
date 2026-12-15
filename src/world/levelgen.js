@@ -27,6 +27,8 @@ import {
 import { ROOM_DEFS } from './templates.js';
 
 const OPP = { L: 'R', R: 'L', U: 'D', D: 'U' };
+// the rest stop's rooms (struct.js restTree)
+export const REST_KINDS = new Set(['rest_entrance', 'rest_forge', 'rest_collector', 'rest_shop', 'rest_fountain', 'rest_exit']);
 const DOOR_GLYPH = { '<': 'L', '>': 'R', A: 'U', V: 'D' };
 export const DOOR_SIZE = 5;            // [m] the kit's standard opening: side doors 5 tall (80%), shafts 5 wide (72%)
 export const MIN_LINK = 3, MAX_ROLL_GAP = 4;
@@ -238,17 +240,20 @@ function flattenTree(biome, s) {
     const parent = n.parent ? ix.get(n.parent) : -1;
     const onMain = main.has(n), out = outside.has(n);
     let kinds;
-    if (n.type === 'combat' || n.type === 'cross' || n.type === 'teleport') kinds = out ? { span: 1 } : (onMain ? sc.kinds || sc.branchKinds : sc.branchKinds || sc.kinds);   // an outdoor biome's other exits run indoors
+    if (n.kinds) kinds = n.kinds;
+    else if (n.type === 'combat' || n.type === 'cross' || n.type === 'teleport') kinds = out ? { span: 1 } : (onMain ? sc.kinds || sc.branchKinds : sc.branchKinds || sc.kinds);   // an outdoor biome's other exits run indoors
     else kinds = { [n.type]: 1 };
     let constraint = 'All';
     if (parent >= 0) {
-      if (biome.fixed) constraint = 'HorizontalOnly';
+      if (n.constraint) constraint = n.constraint;
+      else if (biome.fixed || biome.rest) constraint = 'HorizontalOnly';
       else if (biome.outdoor && !out) constraint = outside.has(n.parent) ? 'DownOnly' : 'NeverUp';
       else constraint = onMain ? (sc.mainConstraint || 'All') : (sc.branchConstraint || 'All');
     }
     return {
       id: i, role: n.type, parent, children: n.children.map((c) => ix.get(c)), main: onMain || !!biome.fixed, outside: out,
       depth: n.depth(), exit: n.exit, gate: n.gate, kinds, constraint,
+      flags: [...n.flags], data: n.data, sideOnly: n.sideOnly,
     };
   });
 }
@@ -263,6 +268,8 @@ function poolFor(biome, node) {
     if (biome.outdoor && (node.role === 'entrance' || (node.role === 'exit' && node.outside)) && !t.open) return false;
     if (t.open && !node.outside && node.role !== 'entrance') return false;
     if ((node.gate || null) !== t.gate) return false;
+    // a room whose every way out can be barred (a trial arena)
+    if (node.sideOnly && t.doors.some((d) => d.dir === 'U' || d.dir === 'D')) return false;
     return true;
   });
 }
@@ -484,7 +491,7 @@ function compile(biome, nodes, rooms, rng, opts) {
     const room = {
       id: ri, tpl: r.tpl.id, base: r.tpl.base, kind: r.tpl.kind, role: node.role, main: node.main, depth: node.depth,
       x: r.x, y: r.y, w: r.w, h: r.h, open: r.tpl.open, doors: usedDoors, exit: node.exit ?? -1, gate: node.gate || null,
-      secret: false, visited: false,
+      secret: false, visited: false, flags: node.flags, data: node.data,
     };
     level.rooms.push(room);
     for (const m of r.tpl.markers) level.markers.push({ g: m.g, x: r.x + m.x, y: r.y + m.y, room: ri });
@@ -502,7 +509,8 @@ function compile(biome, nodes, rooms, rng, opts) {
   // secret closets behind unused side doors
   const closets = templateLibrary().filter((t) => t.kind === 'secret');
   let wantSecrets = biome.secrets ? rng.int(biome.secrets[0], biome.secrets[1]) : 0;
-  const hosts = rng.shuffle(live.map((r, ri) => ({ r, ri })).filter(({ r }) => !r.tpl.open && !['entrance', 'lull', 'boss', 'secret'].includes(r.tpl.kind)));
+  const hosts = rng.shuffle(live.map((r, ri) => ({ r, ri })).filter(({ r }) => !r.tpl.open && !REST_KINDS.has(r.tpl.kind) && !['entrance', 'boss', 'secret', 'timed'].includes(r.tpl.kind)
+    && !nodes[r.node].flags.includes('trial')));
   const occupied = live.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, tpl: r.tpl }));
   for (const { r, ri } of hosts) {
     if (wantSecrets <= 0) break;
@@ -639,6 +647,9 @@ function populate(biome, level, rng, ctx) {
         case 'Q': spawns.push({ type: 'riteAltar', ...p, room: room.id }); break;
         case 'G': spawns.push({ type: 'forge', ...p, room: room.id }); break;
         case 'U': spawns.push({ type: 'fountain', ...p, room: room.id }); break;
+        // a story room's lore stone, and the bars of a timed door (struct.js)
+        case 'L': if (room.data && room.data.lore) spawns.push({ type: 'loreStone', ...p, room: room.id, lore: room.data.lore }); break;
+        case 'D': if (room.role === 'timed') spawns.push({ type: 'timedDoor', x: p.x, y: p.y, room: room.id, minutes: room.data.minutes, rest: !!room.data.rest }); break;
         case 'B': spawns.push({ type: 'boss', ...p, room: room.id, boss: biome.boss }); break;
         case 'E': spawns.push({ type: 'enemy', ...p, room: room.id, enemy: shrineElite(), elite: true, tier: tier + 1 + Math.round((biome.script?.extraTiers || 0) * (room.depth || 0) / Math.max(1, ...level.rooms.map((r) => r.depth || 0))), guardian: biome.guardianSigil || null }); enemyCount++; break;
         default: break;
@@ -682,16 +693,33 @@ function populate(biome, level, rng, ctx) {
     if (!spot) throw new Error(`no floor for a teleporter in ${room.base}`);
     spawns.push({ type: 'teleporter', x: (spot.x + 0.5) * T, y: (spot.y + 1) * T, room: room.id });
   }
-  // doors in indoor side links
+  // a story room drawn without a stone (an outdoor span) gets one on a clear stretch of floor
+  for (const room of level.rooms) {
+    if (room.role !== 'story' || spawns.some((q) => q.type === 'loreStone' && q.room === room.id)) continue;
+    const spot = findFloorSpot(level, room, rng, spawns) || findFloorSpot(level, room, rng, spawns, true);
+    if (spot) spawns.push({ type: 'loreStone', x: (spot.x + 0.5) * T, y: (spot.y + 1) * T, room: room.id, lore: room.data.lore });
+  }
+  // [m] the timed treasure is the kit's multi-chest: a second chest beside the one its template holds
+  for (const room of level.rooms) {
+    if (!(room.flags || []).includes('timed')) continue;
+    const spot = findFloorSpot(level, room, rng, spawns) || findFloorSpot(level, room, rng, spawns, true);
+    if (spot) spawns.push({ type: 'chest', x: (spot.x + 0.5) * T, y: (spot.y + 1) * T, room: room.id, level: 1 });
+  }
+  // doors in indoor side links: bars on every link of a trial arena (they drop while its enemies
+  // live), a toll door on the link into a hidden toll branch, otherwise a plain door with the
+  // biome's chance
   for (const l of level.links) {
     if (l.vertical) continue;
     const A = level.rooms[l.a], B = level.rooms[l.b];
-    if (A.open || B.open || A.kind === 'lull' || B.kind === 'lull') continue;
+    // the seam between the two rooms
+    const seamX = (l.dir === 'R' ? l.x : l.x + 1) * T, y = (l.y + l.size) * T;
+    const trial = [A, B].find((r) => (r.flags || []).includes('trial'));
+    if (trial) { spawns.push({ type: 'trialGate', x: seamX, y, room: trial.id, roomA: trial === A ? l.b : l.a }); continue; }
+    if (B.data && B.data.toll !== undefined) { spawns.push({ type: 'tollDoor', x: seamX, y, room: l.b, roomA: l.a, toll: B.data.toll }); continue; }
+    if (A.open || B.open || REST_KINDS.has(A.kind) || REST_KINDS.has(B.kind) || A.kind === 'timed' || B.kind === 'timed') continue;
     const bossDoor = B.kind === 'boss' || A.kind === 'boss';
     if (!bossDoor && !rng.chance(biome.doorChance ?? 0.45)) continue;
-    // the seam between the two rooms
-    const seamX = (l.dir === 'R' ? l.x : l.x + 1) * T;
-    spawns.push({ type: bossDoor ? 'bossDoor' : 'door', x: seamX, y: (l.y + l.size) * T, room: l.b, roomA: l.a });
+    spawns.push({ type: bossDoor ? 'bossDoor' : 'door', x: seamX, y, room: l.b, roomA: l.a });
   }
   level.spawns = spawns;
   level.enemyCount = enemyCount;
@@ -722,7 +750,7 @@ export function generateLevel(biome, seed, ctx = {}) {
   for (let attempt = 0; attempt < 6; attempt++) {
     const rng = new ParkMiller((seed + attempt * 7919) >>> 0);
     const difficulty = ctx.difficulty || 0;
-    const tree = buildTree(biome, rng, difficulty);
+    const tree = buildTree(biome, rng, difficulty, { restMinutes: ctx.restMinutes });
     const nodes = flattenTree(biome, tree);
     const map = stitch(biome, nodes, rng);
     if (!map) { lastErr = `no map after ${MAX_TRIES} tries`; continue; }
@@ -733,7 +761,7 @@ export function generateLevel(biome, seed, ctx = {}) {
     } catch (e) { lastErr = e.message; continue; }
     if (!level.playerStart) { lastErr = 'no player start'; continue; }
     if (level.exits.length < exitsAt(biome, difficulty).length && !biome.boss && !biome.rest) { lastErr = 'missing exit'; continue; }
-    planLoot(level, biome, seed + attempt * 7919, { found: ctx.found, altarMisses: ctx.altarMisses, difficulty, floorSpot: findFloorSpot });
+    planLoot(level, biome, seed + attempt * 7919, { found: ctx.found, altarMisses: ctx.altarMisses, difficulty, floorSpot: findFloorSpot, restDepth: ctx.restDepth });
     level.difficulty = difficulty;
     applySigils(level, ctx.sigils || {});
     dressLevel(level, biome, seed + attempt * 7919);

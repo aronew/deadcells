@@ -13,7 +13,7 @@ export function checkRoom(def, report) {
   return checkTemplate(def);
 }
 
-const MUST_REACH = 'PXTcsC$mEBNQGU12';
+const MUST_REACH = 'PXTcsC$mEBNQGU12LD';
 const LOOT = 'bjoF';
 
 function openGrid(t, { vines = false, broken = false, cracked = false } = {}) {
@@ -85,7 +85,7 @@ function checkVariant(def, t, id) {
   for (const m of t.markers) {
     const below = t.tiles[(m.y + 1) * t.w + m.x], above = t.tiles[(m.y - 1) * t.w + m.x];
     const grounded = isSolidTile(below) || isOneWayTile(below);
-    if ('PXTcsC$mEBNQGU12bjoFR'.includes(m.g) && !grounded) err(id, `marker ${m.g} at ${m.x},${m.y} is not on a floor`);
+    if ('PXTcsC$mEBNQGU12bjoFRLD'.includes(m.g) && !grounded) err(id, `marker ${m.g} at ${m.x},${m.y} is not on a floor`);
     if ('XcsC'.includes(m.g) && isSolidTile(t.tiles[(m.y - 1) * t.w + m.x])) err(id, `marker ${m.g} at ${m.x},${m.y} has no headroom`);
   }
   const gate = def.gate || null;
