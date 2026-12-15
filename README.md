@@ -119,7 +119,8 @@ The generator follows the roguevania level kit: hand-made rooms, stitched togeth
    (`src/world/templates_gen.js`, see below), all under one door contract and mirrored for variety. Combat rooms
    carry **random blocks** (`+` solid that may appear, `-` solid that may vanish), each applied with 50%. The **stitcher** places the tree breadth first: each room tries combinations of its free doors
    for its children, each child takes a template whose door faces its parent's, no two rooms overlap, and each
-   reuse of a template costs 200 points. A dead end restarts the map, up to 2048 tries, and the best of 5 maps
+   reuse of a template costs 200 points. If a later sibling then finds no room, the earlier ones fall back to their
+   next-best templates (up to 10 each) before that combination is dropped. A dead end restarts the map, up to 2048 tries, and the best of 5 maps
    (fewest repeated rooms) wins.
 4. The rooms are merged into one grid with a 15-cell border; unused doors are walled over and secret closets hang
    behind breakable walls.
@@ -178,6 +179,12 @@ Rooms follow the kit's template rules (`reference/room-templates.md`, `reference
   one-ways, ladders, floor runs, headroom, add blocks, roll-gap share) and fails if a combat median leaves the
   kit's p10..p90 band. It lists special rooms that sit outside their band as notes, because the kit keeps those
   small and fixed.
+- **Special rooms** are sized to their own atlas rows. Entrances run about 30 x 20 and exits 28 x 22, much of it
+  rock, as the kit's are (air 0.4-0.6). Treasure and cursed rooms are about 24 x 12 (between the kit's p10 and p25: bigger ones crowd the outdoor
+  biomes, whose rewards all hang below the skyline), shops 34 x 16 with a one-way
+  balcony, elite rooms 30 x 15 with at most two one-ways, and secret closets 13 x 10. The boss arena keeps its
+  fighting floor and gains a rock roof (42 x 23). The Lull is narrowed to 36 cells, with its fixtures closer
+  together. Every special room now sits inside its type's p10..p90 band.
 
 ## How the world is laid out
 

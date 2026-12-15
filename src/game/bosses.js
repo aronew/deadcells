@@ -1,6 +1,6 @@
 // The keepers of the citadel. Pattern fights: every move has a tell and an answer.
 import { clamp, rnd, approach } from '../core/util.js';
-import { T } from '../world/tiles.js';
+import { T, isSolidTile } from '../world/tiles.js';
 import { hurtPlayer } from './combat.js';
 import { Enemy, spawnShock } from './enemies.js';
 import { boxHitsSolid } from './physics.js';
@@ -145,7 +145,11 @@ export class Boss extends Enemy {
   constructor(g, type, s) {
     super(g, type, { ...s, elite: false }, BOSS_DEFS);
     const room = g.level.rooms[s.room];
-    this.arena = { x0: (room.x + 1) * T + this.w / 2, x1: (room.x + room.w - 1) * T - this.w / 2, y0: (room.y + 1) * T, y1: (room.y + room.h - 1) * T };
+    // the arena's top is the first open row under the room's rock roof (the template carries rock above it)
+    const L = g.level, mx = room.x + (room.w >> 1);
+    let top = room.y + 1;
+    while (top < room.y + room.h - 2 && isSolidTile(L.tile(mx, top))) top++;
+    this.arena = { x0: (room.x + 1) * T + this.w / 2, x1: (room.x + room.w - 1) * T - this.w / 2, y0: top * T, y1: (room.y + room.h - 1) * T };
     this.awake = false; this.phase = 1; this.phase2 = false; this.introT = 0;
     this.facing = -1; this.aggro = false; this.ignoreOneWay = true;
   }

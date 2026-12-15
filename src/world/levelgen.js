@@ -182,14 +182,16 @@ export function templateLibrary() {
 //   * a child takes a template of its kinds with a door on the opposite side, the doors line up, and
 //     its rectangle (plus the sky an open room keeps above it) may not overlap anything placed
 //   * candidates are scored -200 per earlier use of the template, minus a penalty for growing the map
-//     past 90 cells; the best wins. A failed child undoes its siblings and tries the next combination;
-//     a room whose children fit no combination fails the whole try, which restarts from the root
+//     past 90 cells; the best wins. When a later sibling then finds no room, the earlier siblings fall
+//     back to their next-best candidates (up to ALTERNATIVES each; our addition, because big rooms crowd
+//     each other) before the combination is given up and the next one tried; a room whose children fit
+//     no combination fails the whole try, which restarts from the root
 //   * up to 2048 tries per map; 5 maps from the same tree, and the one with the fewest repeated
 //     templates wins
 // Optional dead-end counts by room and children, for tuning a biome script: collectStats(true).
 let STATS = null;
 export function collectStats(on) { STATS = on ? {} : null; return STATS; }
-export const MAX_TRIES = 2048, GENMAP_TRY = 5, BORDER = 15;
+export const MAX_TRIES = 2048, GENMAP_TRY = 5, BORDER = 15, ALTERNATIVES = 10;
 const USE_PENALTY = 200, REPEAT_PENALTY = 25000, SPREAD = 90, SKY = 1000;
 const CONSTRAINT = {
   All: () => true, NeverDown: (s) => s !== 'D', NeverUp: (s) => s !== 'U', NeverLeft: (s) => s !== 'L', NeverRight: (s) => s !== 'R',
@@ -318,9 +320,10 @@ function tryMap(biome, nodes, pools, rng) {
   const rt = rng.pick(rootPool);
   put({ node: 0, tpl: rt, x: 0, y: 0, w: rt.w, h: rt.h, use: rt.doors.map(() => -1), entry: -1, pdoor: -1 });
 
-  const placeChild = (cid, P, pdi) => {
+  // every way a child can hang on the parent's door pdi, best first
+  const candidatesFor = (cid, P, pdi) => {
     const node = nodes[cid], pd = P.tpl.doors[pdi];
-    if (!CONSTRAINT[node.constraint](pd.dir)) return false;
+    if (!CONSTRAINT[node.constraint](pd.dir)) return [];
     const want = OPP[pd.dir], pw = doorWorld(P, pd);
     const cands = [];
     for (const t of pools[cid]) {
@@ -346,15 +349,29 @@ function tryMap(biome, nodes, pools, rng) {
         cands.push({ r, ci, score });
       });
     }
-    if (!cands.length) return false;
     rng.shuffle(cands);
     cands.sort((a, b) => b.score - a.score);
-    const c = cands[0];
+    return cands;
+  };
+  const commit = (cid, P, pdi, c) => {
     const r = { ...c.r, use: c.r.tpl.doors.map(() => -1), entry: c.ci, pdoor: pdi };
     r.use[c.ci] = P.node;
     P.use[pdi] = cid;
     put(r);
-    return true;
+  };
+  // The children of one room, on one combination of its doors: each child takes its best candidate,
+  // and when a later sibling then finds no room, the earlier ones fall back to their next best (up
+  // to ALTERNATIVES each) before the combination is given up. Big rooms crowd each other; without
+  // this one bad first pick throws the whole try away.
+  const placeKids = (node, P, combo, k) => {
+    if (k === node.children.length) return true;
+    const cid = node.children[k], cs = candidatesFor(cid, P, combo[k]);
+    for (let a = 0; a < Math.min(ALTERNATIVES, cs.length); a++) {
+      commit(cid, P, combo[k], cs[a]);
+      if (placeKids(node, P, combo, k + 1)) return true;
+      undo(cid);
+    }
+    return false;
   };
 
   const q = [0];
@@ -364,16 +381,7 @@ function tryMap(biome, nodes, pools, rng) {
     const freeDoors = P.tpl.doors.map((_, i) => i).filter((i) => P.use[i] === -1 && P.tpl.doors[i].kind !== 'enter');
     const combos = rng.shuffle(exitCombos(freeDoors, node.children.length));
     let ok = false;
-    for (const combo of combos) {
-      const done = [];
-      ok = true;
-      for (let k = 0; k < node.children.length; k++) {
-        if (placeChild(node.children[k], P, combo[k])) done.push(node.children[k]);
-        else { ok = false; break; }
-      }
-      if (ok) break;
-      for (const d of done) undo(d);
-    }
+    for (const combo of combos) if ((ok = placeKids(node, P, combo, 0))) break;
     if (!ok) {
       if (STATS) { const k = node.role + '>' + node.children.map((c) => nodes[c].role).join(','); STATS[k] = (STATS[k] || 0) + 1; }
       return null;

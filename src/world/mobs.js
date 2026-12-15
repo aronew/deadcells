@@ -86,8 +86,8 @@ export function findPlatforms(level, rooms) {
 }
 
 // rows, in roster order (signature enemy first):
-//   { type, qf, maxSpawn?, maxPerRoom?, maxPerPlatform?, minDist? (cells between platform centres holding
-//     this type), minCombatBefore?/maxCombatBefore? (combat rooms on the way in), spawnChance? }
+//   { type, qf, maxSpawn?, maxPerRoom?, maxPerPlatform?, minDist? (cells between two enemies of this
+//     type: platform centres when choosing, final positions after), minCombatBefore?/maxCombatBefore? (combat rooms on the way in), spawnChance? }
 // o: { roster, density, tier, extraTiers, minTotal, eliteWander, extraElites, combatBefore: Map(room -> n) }
 export function placeEnemies(level, rooms, rng, o) {
   const density = o.density ?? 1, levelTier = o.tier ?? 1, extraTiers = o.extraTiers ?? 0;
@@ -153,7 +153,7 @@ export function placeEnemies(level, rooms, rng, o) {
     p.mobs.forEach((row, i) => {
       const cx = Math.round(Math.floor(p.left + p.wid / 2) - (n - 1) * sp / 2 + i * sp) + (sp > 2 ? rng.int(-1, 1) : 0);
       const tier = levelTier + Math.round(extraTiers * (p.room.depth || 0) / maxD);   // [m] whole tiers
-      const base = { enemy: row.type, room: p.room.id, tier, elite: false, canBeElite: !!row.elite, cx, cy: p.y };
+      const base = { enemy: row.type, room: p.room.id, tier, elite: false, canBeElite: !!row.elite, cx, cy: p.y, minDist: row.minDist || 0 };
       const px = (cx + 0.5) * T, floorY = (p.y + 1) * T;
       if (row.fly) mobs.push({ ...base, x: px, y: floorY - Math.min(3, p.head - 1) * T, air: true });
       else if (row.ceiling) mobs.push({ ...base, x: px, y: floorY, ceiling: true });
@@ -162,6 +162,18 @@ export function placeEnemies(level, rooms, rng, o) {
         for (let j = 0; j < k; j++) mobs.push({ ...base, x: px + (j - (k - 1) / 2) * 16, y: floorY, canBeElite: j === 0 && !!row.elite });
       }
     });
+  }
+  // [kit] a minimum distance between enemies of the same type. The platform test above works on platform
+  // centres and lets two share a platform; on the long platforms of big rooms the spread can then bring
+  // them closer, so the final positions decide: a later one too close to a kept one is not placed.
+  const near = {};
+  for (let i = 0; i < mobs.length; i++) {
+    const m = mobs[i], md = m.minDist;
+    delete m.minDist;
+    if (!md) continue;
+    const kept = (near[m.enemy] = near[m.enemy] || []);
+    if (kept.some((q) => Math.hypot(q.x - m.x, q.y - m.y) / T < md)) { mobs.splice(i--, 1); continue; }
+    kept.push(m);
   }
   // wandering elites
   const nElite = (rng.chance(o.eliteWander ?? 0) ? 1 : 0) + (o.extraElites || 0);

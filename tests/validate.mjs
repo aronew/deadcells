@@ -259,7 +259,7 @@ function checkPlacement(L, biome, tag) {
     const at = gen.filter((sp) => sp.enemy === type);
     for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
       const d = Math.hypot(at[i].x - at[j].x, at[i].y - at[j].y) / T;
-      if (d < row.minDist - MIN_PLATFORM && d > 0.5) err(tag, `two ${type} ${d.toFixed(1)} cells apart (min ${row.minDist})`);
+      if (d < row.minDist - 0.01) err(tag, `two ${type} ${d.toFixed(1)} cells apart (min ${row.minDist})`);
     }
   }
   for (const sp of gen) if (sp.elite && (roomOf.get(sp.room).depth || 0) < 3) err(tag, `wandering elite ${sp.enemy} at depth ${roomOf.get(sp.room).depth}`);

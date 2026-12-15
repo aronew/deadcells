@@ -10,7 +10,7 @@
 //   script.minEnemies   the level's floor on the enemy total (the kit: 32 in the first biome)
 //   roster              rows in order, signature enemy first; qf is the quantity factor. The kit's row
 //                       limits: minDifficulty/maxDifficulty (difficulty steps), maxSpawn, maxPerRoom,
-//                       maxPerPlatform, minDist (cells between platforms holding it), minCombatBefore
+//                       maxPerPlatform, minDist (cells between two of it), minCombatBefore
 //                       (combat rooms on the way in), spawnChance
 //   depth               the biome's layer in the world graph (world.js); exits lead to the next layer,
 //                       or sideways (side), and may need a sigil (gate) or a difficulty step (minDifficulty)
