@@ -365,8 +365,9 @@ order, and big pieces claim their cells before small ones fill in what is left:
 - **Decor zones**: stretches of floor exactly 5 cells tall and 3+ wide, split where the back wall starts or stops.
   Each may get **furniture** (graves, statues, fences, cages, stumps by biome), repeated evenly along it; then
   **floor junk**: the zone filled with shuffled pieces, a share dropped by the biome's density; then **wall junk**
-  (shelves, niches, chains, vents, gears, pipes, grates and more) on an area budget, at points spread by Lloyd
-  relaxation.
+  (barred windows, niches, tapestries, shields, shelves, chains, vents, gears, pipes, grates and more, each kit
+  its own set) on an area budget, at points spread by Lloyd relaxation. They are painted pieces now, not scribbles,
+  so the budget is about half what it was and leans to the bigger, 2- and 3-cell pieces.
 - **Masonry stamps** on free back wall where a noise field falls under a threshold; **ceiling pieces** on runs of
   ceiling (5+ cells take a long one, 3+ a middling one, 2+ a short one); **grass lips** along floors; **plants**
   where a vegetation noise passes the biome's share: foliage on top, moss beneath, ivy down walls and leaves on
@@ -481,13 +482,21 @@ generated for the game with Higgsfield and processed for it by `tools/process_ar
   prints each layer's cover, which is how to catch that (a cut-out covers 15-40%). The importer darkens
   the bodies of the nearer layers but keeps their lit rims. The game lays mist between them, finds each warm lamp
   and gives it a flickering halo, and repeats each layer as a mirrored pair at 8%, 20% and 38% of the camera's speed.
-- **Silhouette kit**: `assets/art/ink/`, from the prompts in `tools/props/kit.mjs`: platform ledges (beam, stone
-  slab, iron grate), a ladder, things that stand on floors and things that hang from ceilings. They are cut to pure
-  black. The terrain bake draws a run of one-way tiles as one ledge, a ladder whole from its top, and scatters the
-  rest by hash; pieces behind the play space are tinted toward the biome's deepest colour.
+- **Play kit**: `assets/art/kit/` and `assets/art/wall/`, from the prompts in `tools/props/playkit.mjs`
+  (`node tools/props/playkit.mjs` prints them): platform decks (timber walkway, stone slab, iron grate), a
+  ladder, small and big corner braces, eight things that hang from ceilings, twelve that stand on floors, and five
+  sets of eight things fixed to back walls (crypt, drain works, foundry, nave and rampart). Twelve images in all.
+  They are painted once in neutral greys and tinted by each level along a ramp of its own wall colours, half
+  greyed so wood, iron and stone still read as themselves. The terrain bake draws a run of one-way tiles as one
+  deck (two end caps and as much middle as the run needs), a ladder whole from its top, a brace into each big inner
+  corner, and the rest where the decor pass put them. What is behind the play goes into the back bake and is lit
+  and fogged with the wall; what is in front is not lit, so it is painted down to about half brightness instead.
+  The older black silhouettes in `assets/art/ink/` (`tools/props/kit.mjs`) are the fallback.
 - **Props**: the wooden door (seen on edge while shut, it turns toward you as it swings open, or bursts into
-  shards of itself when struck hard), the ring gate (a turning tunnel of light once woken), the merchant's stall,
-  hanging lanterns and wall sconces; boss doors drop a portcullis.
+  shards of itself when struck hard), the ring gate (a turning tunnel of light once woken), hanging lanterns and
+  wall sconces; boss doors drop a portcullis. The **shop** is a trader's pitch set against the back wall (an awning
+  on poles over a counter of goods, drawn darker than the props so it reads as part of the wall), with the hooded
+  trader standing beside it as a sprite of their own, turned toward you; the older all-in-one stall is the fallback.
 - **Sprites**: sheets are sliced into single images by finding each object's outline, then scaled to the size the
   game uses (`icon/` for the HUD and menus, `prop/` and `pick/` at world size).
 - **Interface**: frames are kept at twice their on-screen size so they stay sharp on the full-resolution HUD canvas.

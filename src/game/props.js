@@ -48,6 +48,20 @@ function npc(ctx, p, look, extra = {}) {
   drawFigure(ctx, { x: p.x, y: p.y, facing: p.facing || 1, look: L, pose: poseIdle(L, p.t), t: p.t, vx: 0, vy: 0, ...extra });
 }
 
+// The trader's pitch, well darker than painted, so it reads as part of the wall behind the play.
+let pitchCv;
+function pitchArt() {
+  if (pitchCv !== undefined) return pitchCv;
+  const im = art('prop/pitch');
+  pitchCv = null;
+  if (im) {
+    pitchCv = document.createElement('canvas'); pitchCv.width = im.width; pitchCv.height = im.height;
+    const c = pitchCv.getContext('2d');
+    c.drawImage(im, 0, 0); c.globalCompositeOperation = 'source-atop'; c.globalAlpha = 0.42; c.fillStyle = '#000'; c.fillRect(0, 0, im.width, im.height);
+  }
+  return pitchCv;
+}
+
 // A short run of black chain links from (x, y0) down to y1.
 function chainLinks(ctx, x, y0, y1) {
   ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
@@ -450,7 +464,18 @@ const PROP_TYPES = {
     update: (p, g) => { p.facing = Math.sign(g.player.x - p.x) || 1; },
     draw: (p, ctx) => {
       const x = Math.round(p.x), y = Math.round(p.y);
-      // the trader sits in the stall; its lanterns breathe
+      const f = Math.sin(p.t * 7) * 0.4 + Math.sin(p.t * 17) * 0.3;
+      // the pitch is set up against the back wall, a shade darker than what stands in front of it, and
+      // the trader stands before its counter, turned to whoever comes; the lanterns breathe
+      const pitch = pitchArt();
+      if (pitch && art('prop/merchant')) {
+        ctx.drawImage(pitch, x - (pitch.width >> 1), y + 1 - pitch.height);
+        glowDisc(ctx, x - 48, y - 36, 5 + f, '#ffb060', 0.22); glowDisc(ctx, x + 37, y - 36, 5 - f, '#ffb060', 0.22);
+        const mx = x - 92, bob = Math.round(Math.sin(p.t * 1.6) * 0.6);
+        sprite(ctx, 'prop/merchant', mx, y + 1 + bob, 1, 0.5, 1, p.facing > 0);
+        glowDisc(ctx, mx + (p.facing > 0 ? 13 : -13), y - 30 + bob, 4 + f, '#ffc070', 0.3);
+        return;
+      }
       if (sprite(ctx, 'prop/shop', x + 10, y + 1)) {
         const f = Math.sin(p.t * 7) * 0.4 + Math.sin(p.t * 17) * 0.3;
         glowDisc(ctx, x - 25, y - 50, 6 + f, '#ffb060', 0.22); glowDisc(ctx, x + 22, y - 48, 6 - f, '#ffb060', 0.22);

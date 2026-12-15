@@ -5,15 +5,17 @@
 // and ceilings wobble like hewn rock, convex corners round off, floors stay almost level so feet sit where
 // the collision is), then coloured once: a dark core in the biome's deep colour, stone courses near its
 // faces, a pale worn edge and a lit lip on every top. Grass, roots, stalactites and moss grow out of the
-// edges in a dark plant shade; platforms, braces and spikes are dark timber. Behind the play: a masonry back
-// wall on every back-wall cell, with the decor pass's holes left open, then a soft shade near the rock and
-// the dressing (stamps, wall junk, furniture, what hangs from ceilings) a shade darker than the wall, and
-// ladders and vines. Chunks are baked lazily and cached.
+// edges in a dark plant shade; spikes are dark timber; platforms, braces and foliage are the painted play kit,
+// tinted to the level and painted down since nothing lights them. Behind the play: a masonry back wall on every
+// back-wall cell, with the decor pass's holes left open, then a soft shade near the rock and the dressing
+// (stamps, the painted wall pieces, furniture, what hangs from ceilings), and ladders and vines. Chunks are
+// baked lazily and cached.
 import { T, EMPTY, SPIKE, BREAKABLE, CRACKED, isSolidTile, isDrawnSolid, isLadderTile, isOneWayTile,
   F_SECRET, F_LIQUID, F_VINE, F_BACK } from '../world/tiles.js';
 import { CHUNK } from '../world/level.js';
 import { hexToRgb, hash2, mixHex } from '../core/util.js';
 import { art } from './art.js';
+import { makeRamp, gradeCanvas } from './background.js';
 
 export function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -89,6 +91,9 @@ function rockLut(C) {
   };
 }
 const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
+// how far the coloured kit is pulled onto the level's ramp (the kit's props grade is 0.2; ours are painted
+// grey, so they take most of their colour from it), and how dark the unlit pieces in front are kept
+const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7;
 const PAD = T, CPX = CHUNK * T;        // margin so every chunk sees the rock around it
 const W = CPX + PAD * 2;               // the work canvas, chunk plus margin
 
@@ -149,7 +154,7 @@ export class Terrain {
     this.shadeCv = makeCanvas(CHUNK + 2, CHUNK + 2);
     this.seed = (level.seed & 1023) + 11;
     this.outdoor = level.outdoor;
-    const kit = palette.kit in LEDGES ? palette.kit : 'hall';
+    const kit = this.kitName = palette.kit in LEDGES ? palette.kit : 'hall';
     this.ledges = LEDGES[kit]; this.floorKit = FLOOR_KIT[kit]; this.ceilKit = CEIL_KIT[kit];
     // dressing behind the play is a shade lighter than the rock
     this.backInk = mixHex(palette.deep, INK, 0.3);
@@ -160,6 +165,15 @@ export class Terrain {
     this.rockCols = rockColours(palette);
     this.ink = this.rockCols.fill;
     this.tinted = new Map();
+    // the coloured kit is painted in neutral greys; each level tints it along a ramp of its own colours
+    this.graded = new Map();
+    {
+      // the ramp runs through the wall's colours, half greyed so the painted wood, iron and stone still
+      // read as themselves, up to a pale stop that leans to the torchlight
+      const g = (h) => { const [r, gg, bb] = hexToRgb(h), l = Math.round(0.299 * r + 0.587 * gg + 0.114 * bb); return mixHex(h, '#' + [l, l, l].map((v) => v.toString(16).padStart(2, '0')).join(''), 0.5); };
+      const wl = palette.wallLo || palette.wall, wh = palette.wallHi || palette.wall;
+      this.kitRamp = makeRamp([g(palette.deep), g(wl), g(palette.wall), g(wh), g(mixHex(wh, palette.torch || '#ffb060', 0.35))]);
+    }
     // the level's dressing, filed by every chunk each piece reaches into
     this.dec = level.decor || null;
     this.buckets = new Map();
@@ -200,6 +214,34 @@ export class Terrain {
       this.tinted.set(key, c);
     }
     return c;
+  }
+
+  // A piece of the coloured kit (kit/..., wall/...), tinted to this level once: graded along the level's
+  // ramp by KIT_GRADE, and darkened by k (the pieces in front of the play are not lit, so they are
+  // painted down to where the light map would leave them).
+  kit(key, k = 1) {
+    const id = key + '|' + k;
+    let c = this.graded.get(id);
+    if (c === undefined) {
+      const im = art(key);
+      c = null;
+      if (im) {
+        c = makeCanvas(im.width, im.height);
+        const x = c.getContext('2d');
+        x.drawImage(im, 0, 0);
+        gradeCanvas(c, this.kitRamp, KIT_GRADE);
+        if (k < 1) { x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 1 - k; x.fillStyle = '#000000'; x.fillRect(0, 0, c.width, c.height); }
+      }
+      this.graded.set(id, c);
+    }
+    return c;
+  }
+  // the coloured piece for a wall-junk kind: this kit's own, else the first kit that paints one
+  wallArt(kind) {
+    const own = this.kit('wall/' + this.kitName + '_' + kind, BACK_DARK);
+    if (own) return own;
+    for (const k of ['hall', 'nave', 'ruins', 'works', 'forge']) { const c = this.kit('wall/' + k + '_' + kind, BACK_DARK); if (c) return c; }
+    return null;
   }
 
   solid(x, y) {
@@ -410,7 +452,7 @@ export class Terrain {
 
   // The painted ladder, stretched to the ladder's width and stacked down its height.
   ladderArt(b, px, py, k, m, xs, ys) {
-    const im = art('ink/ladder');
+    const im = this.kit('kit/ladder', BACK_DARK) || art('ink/ladder');
     if (!im) { for (let j = 0; j < m; j++) for (let i = 0; i < k; i++) this.ladder(b, xs + i, ys + j, px + i * T, py + j * T); return; }
     const w = k * T - 4, h0 = 4, h1 = im.height - 4, seg = h1 - h0, H = m * T;
     b.save(); b.beginPath(); b.rect(px, py - 2, k * T, H + 2); b.clip();
@@ -427,16 +469,18 @@ export class Terrain {
     b.fillStyle = ink; b.strokeStyle = ink;
     for (const s of B.stamps || []) this.stamp(b, s);
     b.globalAlpha = 1; b.fillStyle = ink; b.strokeStyle = ink;
-    b.globalAlpha = 0.7;
-    for (const w of B.wallJunk || []) this.wallPiece(b, w);
-    b.globalAlpha = 1;
+    for (const w of B.wallJunk || []) {
+      const im = this.wallArt(w.kind);
+      if (im) { this.drawPiece(b, im, w.x - im.width / 2, w.y - im.height / 2, im.width, im.height, w.flip && w.kind !== 'window'); continue; }
+      b.globalAlpha = 0.7; this.wallPiece(b, w); b.globalAlpha = 1;
+    }
     for (const c of B.ceil || []) {
-      const im = this.tint(c.key); if (!im) continue;
+      const im = this.kit('kit/' + c.key, BACK_DARK) || this.tint(c.key); if (!im) continue;
       const w = Math.round(im.width * c.scale), h = Math.round(Math.min(im.height * c.scale, (c.clear - 1.5) * T));
       this.drawPiece(b, im, c.x - w / 2, c.y - 3, w, h, c.flip);
     }
     for (const f of B.furniture || []) {
-      const im = this.tint(f.key); if (!im) continue;
+      const im = this.kit('kit/' + f.key, BACK_DARK) || this.tint(f.key); if (!im) continue;
       const w = Math.round(im.width * f.scale), h = Math.round(im.height * f.scale);
       this.drawPiece(b, im, f.x - w / 2, f.y + 2 - h, w, h, f.flip);
     }
@@ -489,7 +533,7 @@ export class Terrain {
   }
   // Floor junk: ink pieces where the kit has them, else small shapes standing on the floor.
   floorPiece(b, j) {
-    const im = (j.key === 'rubble' || j.key === 'bones') ? this.tint(j.key) : null;
+    const im = (j.key === 'rubble' || j.key === 'bones') ? this.kit('kit/' + j.key, BACK_DARK) || this.tint(j.key) : null;
     const x = Math.round(j.x), y = j.y + 1, h = (k) => hash2(j.seed, k, 223);
     const R = (a, c, d, e) => b.fillRect(Math.round(a), Math.round(c), Math.round(d), Math.round(e));
     if (im) { const w = Math.round(im.width * j.scale), hh = Math.round(im.height * j.scale); this.drawPiece(b, im, x - w / 2, y + 1 - hh, w, hh, j.flip); return; }
@@ -504,8 +548,7 @@ export class Terrain {
     }
   }
   drawPiece(b, c, x, y, w, h, flip) {
-    x = Math.round(x); y = Math.round(y);
-    if (x > W || y > W || x + w < 0 || y + h < 0) return;
+    x = Math.round(x); y = Math.round(y);       // (callers draw in world space; the canvas clips)
     if (flip) { b.save(); b.translate(x + w, 0); b.scale(-1, 1); b.drawImage(c, 0, y, w, h); b.restore(); }
     else b.drawImage(c, x, y, w, h);
   }
@@ -576,7 +619,7 @@ export class Terrain {
     const t2 = this.tctx2; t2.clearRect(0, 0, W, W); t2.fillStyle = INK; t2.strokeStyle = INK; this.timber = false;
     // 4. what grows on the edges (on the rock's canvas), and the timber and iron (on the second)
     t.fillStyle = INK; t.strokeStyle = INK;
-    const p = this.pal, growth = p.growth ?? 0.62, runs = new Set();
+    const p = this.pal, growth = p.growth ?? 0.62, runs = new Set(), ledges = [];
     this.frontDressing(t, cx, cy, ox, oy);
     t.fillStyle = INK; t.strokeStyle = INK;
     for (let y = y0 - 1; y <= y0 + CHUNK; y++) for (let x = x0 - 1; x <= x0 + CHUNK; x++) {
@@ -588,7 +631,7 @@ export class Terrain {
         // a platform is drawn whole from where its run of one-way tiles starts
         let xs = x; while (isOneWayTile(L.tile(xs - 1, y))) xs--;
         const key = xs + ',' + y;
-        if (!runs.has(key)) { runs.add(key); let n = 1; while (isOneWayTile(L.tile(xs + n, y))) n++; this.ledge(t2, xs, y, n, ox, oy); this.timber = true; }
+        if (!runs.has(key)) { runs.add(key); let n = 1; while (isOneWayTile(L.tile(xs + n, y))) n++; ledges.push([xs, y, n]); this.timber = true; }
       }
       else if (tile === SPIKE) { this.spikes(t2, x, y, px, py); this.timber = true; }
       else if (tile === EMPTY && this.solid(x, y + 1) && !(L.flags[i] & F_LIQUID) && (!this.dec || this.dec.floorStamp[i])) this.floorGrowth(t, x, y, px, py, growth);
@@ -598,9 +641,13 @@ export class Terrain {
         else if (this.solid(x + 1, y)) this.wallGrowth(t, x, y, px + T, py, -1);
       }
     }
+    for (const [xs, y, n] of ledges) if (!this.ledgeArt(xs, y)) this.ledge(t2, xs, y, n, ox, oy, true);
     // 5. one hard edge (whatever the paths half-covered becomes solid or nothing), then the colour
     this.colourRock(t, ox, oy);
     this.colourTimber(t2);
+    // the coloured pieces go on after the silhouettes are coloured: platforms, braces and foliage
+    for (const [xs, y, n] of ledges) if (this.ledgeArt(xs, y)) this.ledge(t2, xs, y, n, ox, oy);
+    this.frontKit(t, t2, cx, cy, ox, oy);
     // 6. the few things that must read on black: spike points and weak rock
     const glint = mixHex(p.rim, '#ffffff', 0.25), crack = mixHex(p.rim, INK, 0.55);
     for (let y = y0 - 1; y <= y0 + CHUNK; y++) for (let x = x0 - 1; x <= x0 + CHUNK; x++) {
@@ -676,8 +723,12 @@ export class Terrain {
 
   // A platform from the kit for a run of n one-way tiles: its two ends, and as much of its middle as
   // the run needs. Which deck it is depends on the biome and the run.
-  ledge(t, xs, y, n, ox, oy) {
-    const im = art('ink/ledge_' + this.ledges[(hash2(xs, y, 77) * this.ledges.length) | 0]);
+  // The painted deck in colour, else (inked) its silhouette, which colourTimber then colours; with neither,
+  // a deck drawn from shapes.
+  ledgeArt(xs, y) { return this.kit('kit/ledge_' + this.ledges[(hash2(xs, y, 77) * this.ledges.length) | 0], FRONT_DARK); }
+  ledge(t, xs, y, n, ox, oy, inked) {
+    const kind = this.ledges[(hash2(xs, y, 77) * this.ledges.length) | 0];
+    const im = inked ? art('ink/ledge_' + kind) : this.ledgeArt(xs, y);
     if (!im) { for (let k = 0; k < n; k++) this.deck(t, xs + k, y, (xs + k) * T - ox, y * T - oy); return; }
     const W2 = n * T + 2, x0 = xs * T - ox - 1, top = y * T - oy - 1, iw = im.width, h = im.height;
     if (W2 <= iw) {
@@ -700,6 +751,7 @@ export class Terrain {
     t.save(); t.translate(-ox, -oy); t.fillStyle = INK; t.strokeStyle = INK;
     for (const v of B.veg || []) {
       if (v.kind === 'moss') { for (let k = -5; k <= 5; k += 1.5) this.strand(t, v.x + k, v.y - 2, (hash2(v.seed, k * 3, 5) - 0.5) * 3, 2 + v.len * Math.cos(k / 6 * Math.PI / 2) * hash2(v.seed, k * 7, 6), 1.1); continue; }
+      if (this.kit('kit/' + v.key)) continue;           // drawn in colour by frontKit
       const im = art('ink/' + v.key); if (!im) continue;
       const w = Math.round(im.width * v.scale * 0.8), h = Math.round(im.height * v.scale * 0.8);
       t.save(); t.translate(Math.round(v.x), v.y + 3); t.rotate(v.rot); if (v.flip) t.scale(-1, 1);
@@ -714,7 +766,29 @@ export class Terrain {
     t.restore();
     const t2 = this.tctx2;
     t2.save(); t2.translate(-ox, -oy); t2.fillStyle = INK; t2.strokeStyle = INK;
-    for (const c of B.beams || []) { this.brace(t2, c); this.timber = true; }
+    for (const c of B.beams || []) { if (!this.kit('kit/brace_small')) this.brace(t2, c); this.timber = true; }
+    t2.restore();
+  }
+  // The coloured pieces of the play layer, put on after the silhouettes are coloured: foliage on the rock
+  // (tinted like the rest of the kit, darkened as the rock is) and timber braces in the inner corners.
+  frontKit(t, t2, cx, cy, ox, oy) {
+    if (!this.dec) return;
+    const B = this.bucket(cx, cy);
+    t.save(); t.translate(-ox, -oy);
+    for (const v of B.veg || []) {
+      if (v.kind === 'moss') continue;
+      const im = this.kit('kit/' + v.key, FRONT_DARK); if (!im) continue;
+      const w = Math.round(im.width * v.scale * 0.8), h = Math.round(im.height * v.scale * 0.8);
+      t.save(); t.translate(Math.round(v.x), v.y + 3); t.rotate(v.rot); if (v.flip) t.scale(-1, 1);
+      t.drawImage(im, -w / 2, -h, w, h); t.restore();
+    }
+    t.restore();
+    t2.save(); t2.translate(-ox, -oy);
+    for (const c of B.beams || []) {
+      const im = this.kit(c.big ? 'kit/brace_big' : 'kit/brace_small', FRONT_DARK); if (!im) continue;
+      // painted with its post on the left: turned round for a wall on the right
+      this.drawPiece(t2, im, c.dir > 0 ? c.wall - 3 : c.wall - im.width + 3, c.top - 3, im.width, im.height, c.dir < 0);
+    }
     t2.restore();
   }
   // A timber brace across an inner corner: a diagonal strut from the wall to the ceiling, with a bracket.

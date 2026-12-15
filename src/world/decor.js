@@ -20,9 +20,9 @@ export const K = {
 
 // The kit's numbers (data/visuals.json) and the biome defaults; a biome overrides them in `visuals`.
 export const KIT = {
-  defaults: { floorJunk: 0.6, wallJunk: 0.4, vegetation: 0.2, floorStamps: 1, wallStamp: 0.34, junkMode: 'same' },
+  defaults: { floorJunk: 0.6, wallJunk: 0.22, vegetation: 0.2, floorStamps: 1, wallStamp: 0.34, junkMode: 'same' },
   zone: { height: 5, minWidth: 3 },
-  junkRelax: 6, junkInsetPx: 6, wallJunkWeights: [6, 3, 1],
+  junkRelax: 6, junkInsetPx: 6, wallJunkWeights: [4, 3, 2],
   wallStamps: { sizes: [6, 4, 3, 2, 1], scale: 0.3, octaves: 3 },
   ceilingStamps: { scale: 0.15, octaves: 4, threshold: 0.5, big: 5, medium: 3, small: 2, mirror: 0.5 },
   floorStampNoise: { freqs: [1, 2, 4, 8, 16, 32], weights: [0.2, 0.5, 1, 0.7, 0.5, 0.4] },
@@ -49,15 +49,15 @@ const FURNITURE = {
   cage_down: { w: 2, h: 1, space: 6 }, stump: { w: 2, h: 1, space: 5 }, sapling: { w: 2, h: 2, space: 5 },
 };
 const KITS = {
-  hall: { furniture: ['grave', 'statue'], floor: ['rubble', 'bones', 'pebbles', 'skull', 'pot'], outdoor: ['rubble', 'pebbles'], ceil: { big: ['roots', 'vines', 'hook'], medium: ['cage', 'moss'], small: ['stalactites', 'moss'] }, foliage: ['grass', 'fern'], wall: ['ring', 'sconce', 'crack', 'shelf', 'niche', 'chains', 'tapestry'] },
-  ruins: { furniture: ['fence', 'stump', 'sapling'], floor: ['rubble', 'pebbles', 'plank'], outdoor: ['rubble', 'pebbles', 'plank'], ceil: { big: ['banner', 'vines'], medium: ['beam', 'moss'], small: ['moss'] }, foliage: ['grass', 'reeds', 'thorns', 'fern'], wall: ['crack', 'window', 'sconce', 'tapestry', 'shield'] },
-  works: { furniture: ['cage_down', 'stump'], floor: ['rubble', 'bones', 'pebbles', 'pot'], outdoor: ['rubble', 'pebbles'], ceil: { big: ['roots', 'vines', 'hook'], medium: ['moss'], small: ['stalactites', 'moss'] }, foliage: ['reeds', 'fern', 'grass'], wall: ['vent', 'ring', 'crack', 'pipes', 'chains', 'grate', 'sconce'] },
-  forge: { furniture: ['cage_down', 'stump'], floor: ['rubble', 'bones', 'ingot', 'pebbles'], outdoor: ['rubble'], ceil: { big: ['hook', 'banner'], medium: ['cage', 'beam'], small: ['hook'] }, foliage: ['thorns'], wall: ['vent', 'gear', 'chains', 'pipes', 'shelf', 'grate', 'crack'] },
-  nave: { furniture: ['statue', 'grave'], floor: ['rubble', 'bones', 'candles', 'pot', 'skull'], outdoor: ['rubble'], ceil: { big: ['banner', 'hook'], medium: ['cage', 'moss'], small: ['moss'] }, foliage: ['fern', 'grass'], wall: ['sconce', 'niche', 'tapestry', 'shield', 'window', 'shelf', 'crack'] },
+  hall: { furniture: ['grave', 'statue'], floor: ['rubble', 'bones', 'pebbles', 'skull', 'pot'], outdoor: ['rubble', 'pebbles'], ceil: { big: ['roots', 'vines', 'hook'], medium: ['cage', 'moss'], small: ['stalactites', 'moss'] }, foliage: ['grass', 'fern'], wall: ['ring', 'sconce', 'crack', 'shelf', 'niche', 'chains', 'tapestry', 'window'] },
+  ruins: { furniture: ['fence', 'stump', 'sapling'], floor: ['rubble', 'pebbles', 'plank'], outdoor: ['rubble', 'pebbles', 'plank'], ceil: { big: ['banner', 'vines'], medium: ['beam', 'moss'], small: ['moss'] }, foliage: ['grass', 'reeds', 'thorns', 'fern'], wall: ['crack', 'window', 'sconce', 'tapestry', 'shield', 'ring', 'plaque', 'bars'] },
+  works: { furniture: ['cage_down', 'stump'], floor: ['rubble', 'bones', 'pebbles', 'pot'], outdoor: ['rubble', 'pebbles'], ceil: { big: ['roots', 'vines', 'hook'], medium: ['moss'], small: ['stalactites', 'moss'] }, foliage: ['reeds', 'fern', 'grass'], wall: ['vent', 'ring', 'crack', 'pipes', 'chains', 'grate', 'gauge', 'shelf'] },
+  forge: { furniture: ['cage_down', 'stump'], floor: ['rubble', 'bones', 'ingot', 'pebbles'], outdoor: ['rubble'], ceil: { big: ['hook', 'banner'], medium: ['cage', 'beam'], small: ['hook'] }, foliage: ['thorns'], wall: ['vent', 'gear', 'chains', 'pipes', 'shelf', 'grate', 'crack', 'plaque'] },
+  nave: { furniture: ['statue', 'grave'], floor: ['rubble', 'bones', 'candles', 'pot', 'skull'], outdoor: ['rubble'], ceil: { big: ['banner', 'hook'], medium: ['cage', 'moss'], small: ['moss'] }, foliage: ['fern', 'grass'], wall: ['sconce', 'niche', 'tapestry', 'shield', 'window', 'shelf', 'crack', 'plaque'] },
 };
 // floor junk footprints in cells (pieces drawn from the ink kit are wider than the procedural ones)
 const JUNK_W = { rubble: 2, bones: 2, pebbles: 1, skull: 1, pot: 1, plank: 2, ingot: 1, candles: 1 };
-const WALL_SIZE = { ring: 1, sconce: 1, plaque: 1, crack: 1, vent: 1, gear: 2, shelf: 2, window: 2, chains: 2, pipes: 2, shield: 2, niche: 3, tapestry: 3, grate: 3 };
+const WALL_SIZE = { ring: 1, sconce: 1, plaque: 1, crack: 1, vent: 1, gauge: 1, gear: 2, shelf: 2, chains: 2, pipes: 2, shield: 2, bars: 2, window: 3, niche: 3, tapestry: 3, grate: 3 };
 
 // ---- noise: smooth value noise summed over octaves, normalised to 0..1 (the kit's stand-in for Perlin)
 function makeNoise(seed) {

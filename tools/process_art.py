@@ -78,9 +78,25 @@ SHEETS = {
     'ink_floor': (4, 3, ['grass', 'fern', 'grave', 'bones', 'stump', 'thorns', 'cage_down', 'reeds',
                          'rubble', 'fence', 'statue', 'sapling']),
     'ink_ceiling': (8, 1, ['roots', 'moss', 'stalactites', 'hook', 'cage', 'banner', 'vines', 'beam']),
+    # the coloured kit (tools/props/playkit.mjs), painted in neutral greys and tinted per level in the game
+    'kit_ledges': (1, 3, ['ledge_beam', 'ledge_stone', 'ledge_grate']),
+    'kit_ladder': (1, 1, ['ladder']),
+    'kit_hang': (8, 1, ['roots', 'moss', 'stalactites', 'hook', 'cage', 'banner', 'vines', 'beam']),
+    'kit_floor': (4, 3, ['grass', 'fern', 'grave', 'bones', 'stump', 'thorns', 'cage_down', 'reeds',
+                         'rubble', 'fence', 'statue', 'sapling']),
+    'kit_braces': (2, 1, ['brace_small', 'brace_big']),
+    # things fixed to the back wall, one set per kit, named by the wall-junk kind they stand for
+    'wall_hall': (4, 2, ['window', 'niche', 'chains', 'ring', 'sconce', 'shelf', 'crack', 'tapestry']),
+    'wall_works': (4, 2, ['vent', 'pipes', 'grate', 'gauge', 'chains', 'ring', 'shelf', 'crack']),
+    'wall_forge': (4, 2, ['vent', 'gear', 'chains', 'pipes', 'shelf', 'grate', 'crack', 'plaque']),
+    'wall_nave': (4, 2, ['window', 'niche', 'shield', 'shelf', 'sconce', 'tapestry', 'plaque', 'crack']),
+    'wall_ruins': (4, 2, ['window', 'shield', 'sconce', 'tapestry', 'crack', 'bars', 'ring', 'plaque']),
+    # the shop: the trader's pitch against the back wall, and the trader who stands in front of it
+    'shop_pitch': (1, 1, ['pitch']),
+    'merchant': (1, 1, ['merchant']),
 }
 # sheets whose pieces hang from a band along the top edge, which would join them into one shape
-TOP_BAND = {'ink_ceiling'}
+TOP_BAND = {'ink_ceiling', 'kit_hang'}
 # silhouette pieces whose fine splinters and nail heads turn to speckle when shrunk: their outline is
 # softened a little before it is cut
 SMOOTH = {'ledge_beam', 'ledge_stone', 'ledge_grate', 'ladder'}
@@ -108,6 +124,29 @@ PLACE = {
     **{n: [('ink', 0.09)] for n in SHEETS['ink_floor'][2] + SHEETS['ink_ceiling'][2]},
     'ladder': [('inkw', 20)],
 }
+# The coloured kit, by sheet: ('w', px) wide or ('h', px) tall, saved in colour under the given folder. The
+# platform, ladder, floor and ceiling pieces keep the sizes of the silhouettes they replace, so the decor
+# pass places them the same way.
+KIT_H = {'roots': 84, 'moss': 35, 'stalactites': 28, 'hook': 54, 'cage': 48, 'banner': 55, 'vines': 64, 'beam': 41,
+         'grass': 32, 'fern': 16, 'grave': 20, 'bones': 16, 'stump': 25, 'thorns': 22, 'cage_down': 21, 'reeds': 27,
+         'rubble': 15, 'fence': 24, 'statue': 27, 'sapling': 27, 'brace_small': 38, 'brace_big': 60}
+# wall pieces: the cells they take (decor.js WALL_SIZE); each fits in that square, a little inside it
+WALL_CELLS = {'ring': 1, 'sconce': 1, 'plaque': 1, 'crack': 1, 'vent': 1, 'gauge': 1, 'gear': 2, 'shelf': 2,
+              'chains': 2, 'pipes': 2, 'shield': 2, 'bars': 2, 'window': 3, 'niche': 3, 'tapestry': 3, 'grate': 3}
+
+
+def kit_place(sheet, name):
+    if sheet == 'kit_ledges':
+        return ('w', 242, 'kit/' + name)
+    if sheet == 'kit_ladder':
+        return ('w', 22, 'kit/ladder')
+    if sheet == 'shop_pitch':
+        return ('w', 150, 'prop/pitch')
+    if sheet == 'merchant':
+        return ('h', 56, 'prop/merchant')
+    if sheet.startswith('wall_'):
+        return ('max', round(WALL_CELLS[name] * 24 * 0.92), f'wall/{sheet[5:]}_{name}')
+    return ('h', KIT_H[name], 'kit/' + name)
 
 
 def components(alpha, cols, rows, thresh=24, k=4, cuts=None):
@@ -173,6 +212,14 @@ def sprites(src):
         if not os.path.exists(f):
             continue
         for name, crop in slice_sheet(f, cols, rows, names, CUTS.get(sheet), sheet in TOP_BAND).items():
+            if sheet.startswith(('kit_', 'wall_')) or sheet in ('shop_pitch', 'merchant'):
+                mode, px, key = kit_place(sheet, name)
+                sc = px / (crop.width if mode == 'w' else crop.height if mode == 'h' else max(crop.size))
+                w, h = max(1, round(crop.width * sc)), max(1, round(crop.height * sc))
+                small = downscale(crop, h).resize((w, h), Image.LANCZOS)
+                p = save(small, key, q=95)
+                print(f'{p}  {small.size}')
+                continue
             for kind, size in PLACE.get(name, []):
                 if kind in ('ink', 'inkw'):
                     sc = size if kind == 'ink' else size / crop.width
