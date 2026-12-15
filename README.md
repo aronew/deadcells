@@ -503,7 +503,7 @@ generated for the game with Higgsfield and processed for it by `tools/process_ar
   (`node tools/props/playkit.mjs` prints them): platform decks (timber walkway, stone slab, iron grate), a
   ladder, small and big corner braces, eight things that hang from ceilings, twelve that stand on floors, and five
   sets of eight things fixed to back walls (crypt, drain works, foundry, nave and rampart), two sheets of big
-  wall set pieces (`assets/art/arch/`), the door in its turns with its stone frame and the portcullis, and eight
+  wall set pieces (`assets/art/arch/`), the door in its turns with its stone frame (cut down to an edge-on jamb in game) and the portcullis, and eight
   clusters of floor spikes. Sixteen images in all.
   They are painted once in neutral greys and tinted by each level along a ramp of its own wall colours, half
   greyed so wood, iron and stone still read as themselves. The terrain bake draws a run of one-way tiles as one
@@ -513,7 +513,8 @@ generated for the game with Higgsfield and processed for it by `tools/process_ar
   Spikes are drawn as one of the eight clusters per spike tile (picked and mirrored by a hash of the cell), seated
   2 px into the floor and kept near full brightness so they read as a hazard.
   The older black silhouettes in `assets/art/ink/` (`tools/props/kit.mjs`) are the fallback.
-- **Props**: the oak door set in a stone frame drawn darker behind it (seen on edge while shut, it turns toward you as it swings open, or bursts into
+- **Props**: the oak door on its stone jamb (seen on edge while shut, as is the jamb, since the wall the doorway is cut through
+  runs away from us; it turns toward you as it swings open, or bursts into
   shards of itself when struck hard), the ring gate (a turning tunnel of light once woken), hanging lanterns and
   wall sconces; boss doors drop a portcullis. The **shop** is a trader's pitch set against the back wall (an awning
   on poles over a counter of goods, drawn darker than the props so it reads as part of the wall), with the hooded

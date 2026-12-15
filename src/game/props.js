@@ -66,6 +66,27 @@ function darkArt(key, k) {
 }
 const pitchArt = () => darkArt('prop/pitch', 0.42);
 
+// The doorway seen the way the door is, on edge: the wall it is cut through runs away from us, so
+// all that shows is one stone jamb (a post of the frame) with the end of the lintel capping it.
+// Cut from the frame art: its left post, and the two finished ends of its lintel butted together.
+let jamb;
+function jambArt() {
+  if (jamb !== undefined) return jamb;
+  const fr = art('prop/door_frame');
+  jamb = null;
+  if (fr) {
+    const W = 22, POST = [1, 18], CAP = [3, 21], END = 11, H = fr.height - CAP[0];
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'), pw = POST[1] - POST[0], cw = CAP[1] - CAP[0];
+    x.drawImage(fr, POST[0], CAP[1], pw, fr.height - CAP[1], (W - pw) >> 1, cw, pw, fr.height - CAP[1]);
+    x.drawImage(fr, 0, CAP[0], END, cw, 0, 0, END, cw);
+    x.drawImage(fr, fr.width - (W - END), CAP[0], W - END, cw, END, 0, W - END, cw);
+    x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.45; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+    jamb = c;
+  }
+  return jamb;
+}
+
 // A short run of black chain links from (x, y0) down to y1.
 function chainLinks(ctx, x, y0, y1) {
   ctx.fillStyle = '#000'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
@@ -321,8 +342,8 @@ const PROP_TYPES = {
     },
     draw: (p, ctx, g) => {
       const x = Math.round(p.x), y = Math.round(p.y), h = T * 4, flip = p.dir < 0;
-      // the stone frame of the doorway, on the wall behind
-      const frame = darkArt('prop/door_frame', 0.35);
+      // the stone jamb the door hangs on, seen on edge like the door
+      const frame = jambArt();
       if (frame) ctx.drawImage(frame, x - (frame.width >> 1), y + 1 - frame.height);
       if (p.hard && p.blocker.open) {            // smashed: only the frame and the flying pieces are left
         const im = art('prop/door_face');
