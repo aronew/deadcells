@@ -12,8 +12,9 @@ works, tall ashlar with pilasters in the nave), each block shaded, chipped, crac
 in grimy patches. The ambient light is low, so the wall sits in shadow and each lamp throws a pool of light on it.
 Combat rooms have ragged **holes** broken through the wall where the painted backdrop shows (`src/world/decor.js`,
 step 3b; in the two prison-like levels only every second combat room, `holeEvery` in `src/world/biomes.js`).
-The **rock** in front is not black: a dark core in the biome's deep colour, stone courses that show near its faces, a pale worn edge and a lit lip on every top you can stand on, its outline baked from the tile grid with
-edges pushed by noise (floors stay true to the collision). Grass, roots and moss are a dark shade of the biome's rim
+The **rock** in front is not black: a dark core in the biome's deep colour, stone courses that show near its faces,
+a pale worn edge and a lit lip on every top you can stand on, its outline baked from the tile grid with edges pushed
+by noise (floors stay true to the collision). Grass, roots and moss are a dark shade of the biome's rim
 light; platforms and braces are dark timber with a lit top. Behind it all, three painted colour layers for each of
 the fourteen levels, most of them interiors (a drowned crypt, cisterns, brass works, a casting hall, a reliquary nave,
 a wax works, a weir, a library, a debtors' prison, a bell tower, a flooded chapel) and three open to the sky (the
