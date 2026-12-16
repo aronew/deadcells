@@ -13,9 +13,11 @@
 // built in screen space: the band over each floor (3 cells up to 1 cell down), doors, ladder tops, the
 // things the hero can use (waystones, pickups, shops, chests). A piece that would cover any of it sinks
 // out of the way (or, a column, fades out); one that overlaps an actor (its box and 8 px) fades to 35%
-// over 6 frames. They are painted as pixel art at half the game's resolution and drawn up with nearest
-// neighbour, so they read as nearer and softer without any blur: base #0b0d14 with a low-frequency mottle
-// up to ~7% lighter, and a 1-px rim on the edge that faces the nearest lamp, in its colour at 60%.
+// over 6 frames. The shapes are laid out in units of two game pixels (their sizes and strokes read as
+// nearer than the play), but rasterised on the game's own pixel grid and placed on whole game pixels, so
+// curves and slants step one pixel at a time like everything else on screen: base #0b0d14 with a
+// low-frequency mottle up to ~7% lighter, and a 1-px rim on the edge that faces the nearest lamp, in its
+// colour at 60%.
 import { T, isSolidTile, isDrawnSolid, isOneWayTile, F_SECRET } from '../world/tiles.js';
 import { hash2, mixHex, hexToRgb, clamp } from '../core/util.js';
 import { makeCanvas } from './art.js';
@@ -30,7 +32,7 @@ const ZONE = 0.25;              // bottom pieces keep to the outer quarter of th
 const FADE = 0.35, FADE_STEP = (1 - FADE) / 6;   // over an actor: down to 35% in 6 frames
 const MARGIN = 36;              // pieces start to move out of the way this far (px) before they would cover
 export const FG_BASE = '#0b0d14';
-const S = 2;                    // drawn at half resolution: one of a piece's pixels is 2x2 of the game's
+const S = 2;                    // the shapes' unit: one of their units is two game pixels (see Bits)
 
 // what each kit puts on the near plane
 const FG_KIT = {
@@ -44,22 +46,29 @@ const FG_KIT = {
 const BAND = { gallows: true };
 
 // ---------------------------------------------------------------- a 1-bit canvas to paint shapes on
+// Shapes are described in units of `s` pixels (sizes, positions, strokes) but rasterised per pixel, so a
+// slant or a curve steps one real pixel at a time. w and h are the real size; get, set and the drawing
+// calls take units; px reads a real pixel.
 export class Bits {
-  constructor(w, h) { this.w = Math.max(1, Math.ceil(w)); this.h = Math.max(1, Math.ceil(h)); this.a = new Uint8Array(this.w * this.h); }
-  get(x, y) { return x >= 0 && y >= 0 && x < this.w && y < this.h ? this.a[y * this.w + x] : 0; }
-  set(x, y, v = 1) { x |= 0; y |= 0; if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.a[y * this.w + x] = v; }
-  rect(x, y, w, h, v = 1) {
+  constructor(w, h, s = 1) { this.s = s; this.w = Math.max(1, Math.ceil(w * s)); this.h = Math.max(1, Math.ceil(h * s)); this.a = new Uint8Array(this.w * this.h); }
+  px(x, y) { return x >= 0 && y >= 0 && x < this.w && y < this.h ? this.a[y * this.w + x] : 0; }
+  get(x, y) { return this.px(Math.floor(x * this.s), Math.floor(y * this.s)); }
+  set(x, y, v = 1) { this.fill(Math.floor(x) * this.s, Math.floor(y) * this.s, this.s, this.s, v); }
+  // a rectangle in real pixels
+  fill(x, y, w, h, v = 1) {
     const x0 = Math.max(0, Math.round(x)), y0 = Math.max(0, Math.round(y)), x1 = Math.min(this.w, Math.round(x + w)), y1 = Math.min(this.h, Math.round(y + h));
     for (let j = y0; j < y1; j++) this.a.fill(v, j * this.w + x0, Math.max(j * this.w + x0, j * this.w + x1));
   }
-  // a filled polygon, by pixel centres
+  rect(x, y, w, h, v = 1) { const s = this.s; this.fill(x * s, y * s, w * s, h * s, v); }
+  // a filled polygon, by real pixel centres
   poly(pts, v = 1) {
+    const s = this.s;
     let y0 = Infinity, y1 = -Infinity;
-    for (const p of pts) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+    for (const p of pts) { y0 = Math.min(y0, p[1] * s); y1 = Math.max(y1, p[1] * s); }
     for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(this.h - 1, Math.ceil(y1)); y++) {
       const cy = y + 0.5, xs = [];
       for (let i = 0, n = pts.length; i < n; i++) {
-        const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % n];
+        const ax = pts[i][0] * s, ay = pts[i][1] * s, bx = pts[(i + 1) % n][0] * s, by = pts[(i + 1) % n][1] * s;
         if ((ay <= cy && by > cy) || (by <= cy && ay > cy)) xs.push(ax + (cy - ay) / (by - ay) * (bx - ax));
       }
       xs.sort((a, b) => a - b);
@@ -67,22 +76,23 @@ export class Bits {
     }
   }
   disc(cx, cy, rx, ry = rx, v = 1) {
-    for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+    const s = this.s; cx *= s; cy *= s; rx *= s; ry *= s;
+    for (let y = Math.max(0, Math.floor(cy - ry)); y <= Math.min(this.h - 1, Math.ceil(cy + ry)); y++) for (let x = Math.max(0, Math.floor(cx - rx)); x <= Math.min(this.w - 1, Math.ceil(cx + rx)); x++) {
       const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry;
-      if (dx * dx + dy * dy <= 1) this.set(x, y, v);
+      if (dx * dx + dy * dy <= 1) this.a[y * this.w + x] = v;
     }
   }
   // a line of thickness t from (x0, y0) to (x1, y1), tapering to t1 at its end
   line(x0, y0, x1, y1, t = 1, t1 = t, v = 1) {
-    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2));
+    const s = this.s, n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2 * s));
     for (let i = 0; i <= n; i++) {
-      const u = i / n, x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * u, w = t + (t1 - t) * u;
-      if (w <= 1.01) this.set(Math.floor(x), Math.floor(y), v); else this.rect(x - w / 2, y - w / 2, w, w, v);
+      const u = i / n, x = (x0 + (x1 - x0) * u) * s, y = (y0 + (y1 - y0) * u) * s, w = Math.max(1, (t + (t1 - t) * u) * s);
+      if (w <= 1.01) this.fill(Math.floor(x), Math.floor(y), 1, 1, v); else this.fill(x - w / 2, y - w / 2, w, w, v);
     }
   }
   // everything under the top of each column filled down to the bottom (a heap has no holes)
-  fillDown(x0 = 0, x1 = this.w) {
-    for (let x = x0; x < x1; x++) { let y = 0; while (y < this.h && !this.a[y * this.w + x]) y++; for (; y < this.h; y++) this.a[y * this.w + x] = 1; }
+  fillDown(x0 = 0, x1 = this.w / this.s) {
+    for (let x = Math.round(x0 * this.s); x < Math.min(this.w, Math.round(x1 * this.s)); x++) { let y = 0; while (y < this.h && !this.a[y * this.w + x]) y++; for (; y < this.h; y++) this.a[y * this.w + x] = 1; }
   }
 }
 
@@ -114,9 +124,9 @@ export function paintBits(bits, seed, { base = FG_BASE, lit = null, period = 7, 
     let any = false;
     for (let y = 0; y < h; y++) for (let i = 0; i < w; i++) {
       if (!bits.a[y * w + i]) continue;
-      const out = !bits.get(i + dx, y + dy) || (dx && dy && (!bits.get(i + dx, y) || !bits.get(i, y + dy)));
-      // only where the piece is at least two pixels thick: a chain or a blade stays a silhouette
-      if (!out || !bits.get(i - dx, y - dy)) continue;
+      const out = !bits.px(i + dx, y + dy) || (dx && dy && (!bits.px(i + dx, y) || !bits.px(i, y + dy)));
+      // only where the piece is thicker than one of its units: a chain or a blade stays a silhouette
+      if (!out || !bits.px(i - dx * bits.s, y - dy * bits.s)) continue;
       const o = (y * w + i) * 4; rd[o] = rd[o + 1] = rd[o + 2] = 255; rd[o + 3] = 255; any = true;
     }
     rx.putImageData(ri, 0, 0);
@@ -125,11 +135,11 @@ export function paintBits(bits, seed, { base = FG_BASE, lit = null, period = 7, 
   return { body: c, rims, w, h };
 }
 
-// ---------------------------------------------------------------- the shapes (in half-resolution pixels)
+// ---------------------------------------------------------------- the shapes (in units of S game pixels)
 const SHAPES = {
   // a heap of broken stone: lumpy boulders shouldered together, tapering at both ends
   rocks(h, W, H, top) {
-    const b = new Bits(W, H), nb = 3 + Math.floor(h(1) * 3);
+    const b = new Bits(W, H, S), nb = 3 + Math.floor(h(1) * 3);
     for (let k = 0; k < nb; k++) {
       const t = (k + 0.5) / nb, mid = 1 - Math.abs(t - 0.5) * 1.5, r = (H - top) * 0.2 + W * 0.17 * (0.55 + mid * 0.6) * (0.75 + h(10 + k) * 0.45);
       const cx = W * (0.1 + t * 0.8) + (h(20 + k) - 0.5) * W * 0.08, cy = top + r * 0.95 + (1 - mid) * (H - top) * 0.25;
@@ -145,7 +155,7 @@ const SHAPES = {
   },
   // dressed stone fallen out of a wall: blocks at angles, a column drum, pebbles, on a low bed
   rubble(h, W, H, top, edge) {
-    const b = new Bits(W, H), bed = top + (edge - top) * 0.45;
+    const b = new Bits(W, H, S), bed = top + (edge - top) * 0.45;
     b.poly([[W * 0.04, H], [W * 0.18, bed + 2], [W * 0.5, bed - 2], [W * 0.82, bed + 1], [W * 0.96, H]]);
     const n = 3 + Math.floor(h(1) * 2);
     for (let k = 0; k < n; k++) {
@@ -160,7 +170,7 @@ const SHAPES = {
   },
   // a tuft of grass and reeds on a mound: a wispy edge against the light
   grass(h, W, H, top, edge) {
-    const b = new Bits(W, H), bed = top + (edge - top) * 0.5;
+    const b = new Bits(W, H, S), bed = top + (edge - top) * 0.5;
     b.poly([[0, H], [W * 0.12, bed + 3], [W * 0.5, bed - 1], [W * 0.88, bed + 3], [W, H]]);
     b.fillDown();
     for (let k = 0, n = 14 + Math.floor(h(1) * 10); k < n; k++) {
@@ -172,7 +182,7 @@ const SHAPES = {
   },
   // broken fence posts, a sagging rail, grass and a stake: the Gallows Walk's bottom band
   fence(h, W, H, top, edge) {
-    const b = new Bits(W, H), bed = top + (edge - top) * 0.5;
+    const b = new Bits(W, H, S), bed = top + (edge - top) * 0.5;
     b.poly([[0, H], [W * 0.1, bed + 1], [W * 0.5, bed - 1], [W * 0.9, bed + 1], [W, H]]);
     b.fillDown();
     const posts = [];
@@ -196,7 +206,7 @@ const SHAPES = {
 
   // ---- hanging in from above the view (row 0 is above the screen's top edge)
   chain(h, W, H) {
-    const b = new Bits(W, H), cx = Math.floor(W / 2), end = H - 6;
+    const b = new Bits(W, H, S), cx = Math.floor(W / 2), end = H - 6;
     for (let y = 0, k = 0; y < end; y += 5, k++) {
       if (k & 1) b.rect(cx, y, 1, 6);
       else { b.rect(cx - 2, y + 1, 1, 4); b.rect(cx + 2, y + 1, 1, 4); b.rect(cx - 1, y, 3, 1); b.rect(cx - 1, y + 5, 3, 1); }
@@ -209,7 +219,7 @@ const SHAPES = {
     return b;
   },
   hook(h, W, H) {
-    const b = SHAPES.chain(h, W, H - 6), out = new Bits(W, H), cx = Math.floor(W / 2);
+    const b = SHAPES.chain(h, W, H - 6), out = new Bits(W, H, S), cx = Math.floor(W / 2);
     out.a.set(b.a.subarray(0, Math.min(b.a.length, out.a.length)));
     const y = H - 12;
     out.rect(cx - 1, y - 2, 3, 4);
@@ -217,7 +227,7 @@ const SHAPES = {
     return out;
   },
   cage(h, W, H) {
-    const b = new Bits(W, H), cx = Math.floor(W / 2), ch = Math.min(18, H - 10), top = H - ch - 1, cw = Math.min(W - 2, 12);
+    const b = new Bits(W, H, S), cx = Math.floor(W / 2), ch = Math.min(18, H - 10), top = H - ch - 1, cw = Math.min(W - 2, 12);
     for (let y = 0, k = 0; y < top - 2; y += 5, k++) { if (k & 1) b.rect(cx, y, 1, 6); else { b.rect(cx - 1, y, 3, 1); b.rect(cx - 1, y + 5, 3, 1); b.rect(cx - 2, y + 1, 1, 4); b.rect(cx + 2, y + 1, 1, 4); } }
     b.disc(cx + 0.5, top + 1, cw / 2, 3);
     b.rect(cx - cw / 2, top + 1, cw + 1, 2);
@@ -227,7 +237,7 @@ const SHAPES = {
     return b;
   },
   roots(h, W, H) {
-    const b = new Bits(W, H), band = 12;
+    const b = new Bits(W, H, S), band = 12;
     b.poly([[0, 0], [W, 0], [W, band - 3 + h(1) * 3], [W * 0.7, band + 1], [W * 0.35, band - 1 + h(2) * 3], [0, band - 2]]);
     for (let k = 0, n = 4 + Math.floor(h(3) * 4); k < n; k++) {
       // each strand wanders down with a little momentum, thinning as it goes
@@ -243,7 +253,7 @@ const SHAPES = {
     return b;
   },
   vines(h, W, H) {
-    const b = new Bits(W, H);
+    const b = new Bits(W, H, S);
     b.rect(0, 0, W, 9);
     for (let k = 0, n = 3 + Math.floor(h(3) * 3); k < n; k++) {
       let x = W * (0.12 + h(10 + k) * 0.76), y = 8;
@@ -257,7 +267,7 @@ const SHAPES = {
     return b;
   },
   banner(h, W, H) {
-    const b = new Bits(W, H), rod = H - Math.round(20 + h(1) * 12) - 6;
+    const b = new Bits(W, H, S), rod = H - Math.round(20 + h(1) * 12) - 6;
     for (const fx of [0.2, 0.8]) b.line(W * 0.5, 0, W * fx, rod, 1);
     b.rect(1, rod, W - 2, 2); b.rect(0, rod - 1, 2, 4); b.rect(W - 2, rod - 1, 2, 4);
     const x0 = 3, x1 = W - 3, bot = H - 2;
@@ -270,7 +280,7 @@ const SHAPES = {
   },
   // ---- columns, full height
   pillar(h, W, H) {
-    const b = new Bits(W, H), sw = W - 4;
+    const b = new Bits(W, H, S), sw = W - 4;
     b.rect(2, 0, sw, H);
     for (const fx of [0.25, 0.5, 0.75]) b.rect(2 + Math.round(sw * fx), 0, 1, H, 2);
     // a ring round the shaft, and a drum knocked a little out of line
@@ -280,14 +290,14 @@ const SHAPES = {
   },
   // an iron girder standing on end: flanges down both sides, a web with lightening holes and rivets
   girder(h, W, H) {
-    const b = new Bits(W, H);
+    const b = new Bits(W, H, S);
     b.rect(0, 0, 3, H); b.rect(W - 3, 0, 3, H); b.rect(3, 0, W - 6, H);
     for (let y = 8 + Math.floor(h(1) * 12); y < H - 4; y += 22) { b.disc(W / 2, y, (W - 8) / 2, 6, 0); b.set(1, y - 8, 2); b.set(W - 2, y - 8, 2); b.set(1, y + 3, 2); b.set(W - 2, y + 3, 2); }
     b.rect(1, 0, 1, H, 2);
     return b;
   },
   pipe(h, W, H) {
-    const b = new Bits(W, H), sw = W - 4;
+    const b = new Bits(W, H, S), sw = W - 4;
     b.rect(2, 0, sw, H);
     b.rect(2 + Math.round(sw * 0.28), 0, 1, H, 2);
     for (let y = Math.floor(h(1) * 30) + 10; y < H; y += 46 + Math.floor(h(2) * 20)) { b.rect(0, y, W, 3); b.set(1, y + 1, 2); b.set(W - 2, y + 1, 2); }
@@ -307,7 +317,6 @@ export class Foreground {
     this.level = level; this.pal = pal;
     const kit = FG_KIT[level.outdoor ? 'ruins' : pal.kit] || FG_KIT.hall, id = (level.biomeDef && level.biomeDef.id) || level.biome;
     this.kit = kit;
-    this.rimDefault = pal.rim || '#c8d0e0';
     this.frame = 0;
     this.rects = []; this.soft = []; this.actors = []; this.uses = [];
     this.scratch = makeCanvas(8, 8);
@@ -357,10 +366,11 @@ export class Foreground {
     const h = (k) => hash2(p.seed, k, 977);
     if (!SHAPES[p.kind]) return (p.pic = null);
     const W = Math.round(p.w / S), up = p.role === 'bottom' || p.role === 'band';
+    // (W and H in shape units; the picture itself is S times that, one of its pixels per game pixel)
     const H = p.role === 'top' ? Math.ceil((p.len + UNDER) / S) : p.role === 'column' ? Math.ceil((vh + UNDER * 2) / S) : Math.ceil((p.lift + UNDER) / S) + 1;
     const bits = SHAPES[p.kind](h, W, H, up ? 1 : 0, up ? H - UNDER / S : H);
     if (p.flip) for (let y = 0; y < bits.h; y++) bits.a.subarray(y * bits.w, (y + 1) * bits.w).reverse();
-    return (p.pic = paintBits(bits, p.seed, { period: p.role === 'column' ? 9 : 6, fadeDown: up ? 4 : 0 }));
+    return (p.pic = paintBits(bits, p.seed, { period: (p.role === 'column' ? 9 : 6) * S, fadeDown: up ? 4 * S : 0 }));
   }
 
   // ---- this frame's mask, in screen pixels
@@ -466,7 +476,7 @@ export class Foreground {
       if (bottom <= 1) continue;
       const over = this.hits(this.actors, x, 0, p.w, bottom);
       p.a = step(p.a, over ? FADE : 1, FADE_STEP);
-      this.paint(ctx, p, x, bottom - pic.h * S, p.a, x + p.w / 2, bottom * 0.6);
+      this.paint(ctx, p, x, bottom - pic.h, p.a, x + p.w / 2, bottom * 0.6);
     }
 
     // ---- along the bottom edge: the band, then the rubble at the corners
@@ -494,11 +504,11 @@ export class Foreground {
     ctx.restore();
   }
 
-  // A piece drawn up from its half-size picture, and its rim toward the nearest lamp.
+  // A piece at a whole game pixel, and its rim toward the nearest lamp.
   paint(ctx, p, x, y, a, rx, ry) {
     const pic = this.art(p, 360); if (!pic) return;
-    const w = pic.w * S, h = pic.h * S;
-    x = Math.round(x / S) * S; y = Math.round(y / S) * S;
+    const w = pic.w, h = pic.h;
+    x = Math.round(x); y = Math.round(y);
     ctx.globalAlpha = a;
     ctx.drawImage(pic.body, 0, 0, pic.w, pic.h, x, y, w, h);
     // the nearest lamp (the actors' own lights and the glints along the edges are not lamps)
@@ -508,12 +518,13 @@ export class Foreground {
       const lx = l.x - this.ox, ly = l.y - this.oy, d = Math.hypot(lx - rx, ly - ry);
       if (d < bd && d < l.r * 2.2) { bd = d; best = l; }
     }
-    let dir = 6, col = this.rimDefault, k = 0.3;
-    if (best) {
-      const ang = Math.atan2(best.y - this.oy - ry, best.x - this.ox - rx);
-      dir = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
-      col = best.color; k = 0.6 * clamp(1.25 - bd / (best.r * 2), 0.4, 1);
-    }
+    // with no lamp near it a piece stays a plain silhouette: a rim in some default colour would be off the
+    // scene's palette
+    if (!best) { ctx.globalAlpha = 1; return; }
+    const ang = Math.atan2(best.y - this.oy - ry, best.x - this.ox - rx);
+    let dir = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+    const col = best.color;
+    let k = 0.6 * clamp(1.25 - bd / (best.r * 2), 0.4, 1);
     // what stands at the bottom only ever catches light on its upper edges: a side light would outline
     // every blade and post, and the outline would float over the dark rock it stands in front of; the
     // band of weeds and fencing along the bottom is left a plain silhouette, its blades too fine to rim

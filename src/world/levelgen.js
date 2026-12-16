@@ -638,7 +638,11 @@ function populate(biome, level, rng, ctx) {
     for (const m of ms) {
       const p = world(m);
       switch (m.g) {
-        case 'P': level.playerStart = p; level.playerStartCell = { x: m.x, y: m.y }; break;
+        case 'P':
+          level.playerStart = p; level.playerStartCell = { x: m.x, y: m.y };
+          // he starts facing into his room, not the wall beside him
+          p.facing = m.x + 0.5 < room.x + room.w / 2 ? 1 : -1;
+          break;
         case 'X': level.exits.push({ ...p, index: room.exit, to: (biome.exits[room.exit] || biome.exits[0]).to, gate: room.gate, room: room.id, locked: !!biome.boss }); break;
         case '1': case '2': {
           const e = biome.exits[m.g === '1' ? 0 : 1];
@@ -694,6 +698,9 @@ function populate(biome, level, rng, ctx) {
       eliteWander: level.rooms.some((r) => r.role === 'elite') ? 0 : (sc.eliteWander ?? 0), extraElites: diffStep('extraElites', difficulty),
       minTotal: biome.boss || biome.rest ? 0 : sc.minEnemies || 0, combatBefore,
     });
+    // no fight within 12 cells of a shop's wares or its keeper: the buy prompt never comes up mid-fight
+    const shops = spawns.filter((q) => q.type === 'merchant' || q.type === 'shopItem');
+    placed.mobs = placed.mobs.filter((m) => !shops.some((q) => Math.hypot(q.x - m.x, q.y - m.y) < 12 * T));
     for (const m of placed.mobs) {
       spawns.push({ type: 'enemy', x: m.x, y: m.y, room: m.room, enemy: m.enemy, elite: m.elite, tier: m.tier, air: !!m.air, ceiling: !!m.ceiling });
       enemyCount++;

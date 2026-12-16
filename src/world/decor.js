@@ -97,6 +97,33 @@ function makeNoise(seed) {
 // the biomes out on the walls, where gallows stand along the floors
 const GALLOWS = new Set(['gallows']);
 
+// Each biome's own fixtures (drawn by render/dress.js, as 'dress' props): what stands on the floors of its
+// rooms (ground; open: out under the sky), hangs on its back walls (wall) and from its ceilings (ceil).
+// Pieces claim their cells before the generic furniture and junk, so those fill in round them.
+const DRESS = {
+  undercroft: { ground: ['coffin', 'urns', 'urns', 'coffin'], wall: ['loculus'] },
+  rookery: { ground: ['crate', 'nest'], open: ['nest', 'perch', 'nest', 'crate'] },
+  sump: { ground: ['barrel', 'barrel'], wall: ['pipe'] },
+  founder: { ground: ['mould', 'bell', 'clay', 'tools', 'mould'] },
+  foundry: { ground: ['crucible', 'slagcart', 'ingots', 'crucible'], ceil: ['chain'] },
+  reliquary: { ground: ['case', 'candles', 'kneeler', 'case'] },
+  chandlery: { ground: ['vat', 'tallow', 'vat'], wall: ['rack'] },
+  gallows: { ground: ['barrel', 'notice'], open: ['gibbet', 'notice', 'barrel', 'gibbet'] },
+  weir: { ground: ['sluice', 'sluice', 'barrel'], ceil: ['moss'], wallChance: 0 },
+  gaol: { ground: ['straw', 'celldoor', 'cellbars', 'bucket', 'straw', 'cellbars'], wall: ['bars', 'shackles'] },
+  bellframe: { ground: ['rope', 'timber', 'smallbell'], wall: ['pulley'] },
+  crown: { ground: ['hammer', 'smallbell', 'rope'] },
+  lull: { ground: ['bench', 'barrel'] },
+};
+// each piece's cells (wide, tall); its picture fits inside them
+const DRESS_SIZE = {
+  straw: [2, 1], celldoor: [2, 3], cellbars: [2, 4], bucket: [1, 1], bars: [2, 2], shackles: [1, 2], mould: [3, 2], bell: [2, 2], clay: [2, 1], tools: [1, 3],
+  crucible: [2, 2], slagcart: [3, 2], ingots: [2, 1], sluice: [3, 3], moss: [2, 2], loculus: [3, 2], coffin: [3, 1], urns: [2, 1],
+  nest: [2, 1], perch: [1, 3], crate: [1, 1], barrel: [1, 2], pipe: [2, 2], grate: [2, 2], case: [2, 2], candles: [1, 2], kneeler: [2, 1],
+  vat: [3, 2], tallow: [2, 1], rack: [3, 2], gibbet: [2, 4], notice: [1, 3], rope: [2, 1], timber: [3, 1], smallbell: [2, 2], pulley: [1, 3],
+  hammer: [1, 3], bench: [2, 1], chain: [1, 1],
+};
+
 export function dressLevel(level, biome, seed = level.seed) {
   const W = level.w, H = level.h, rng = new ParkMiller(((seed * 7919) ^ 0x5eed) >>> 0 || 1);
   const N = makeNoise(rng.int(1, 1e6));
@@ -183,7 +210,11 @@ export function dressLevel(level, biome, seed = level.seed) {
       // the whole room is NoDeco: the chest stands alone between two torches, with a soft fill above it
       for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) set(x, y, K.NoDeco | K.NoSmoke);
       const chest = ss.find((s) => s.type === 'chest' || s.type === 'cursedChest');
+      // only its own two torches: the template's lamps go (step 10), and the chest stands twice the size
+      // on a plinth (props.js)
+      for (const s of ss) if (s.type === 'torch' && !s.kit) s.drop = true;
       if (chest) {
+        chest.grand = true;
         const cx = Math.floor(chest.x / T), cy = Math.floor((chest.y - 1) / T);
         for (const d of [-7, 7]) {
           let tx = cx + d; const ty = cy - 4;
@@ -282,6 +313,67 @@ export function dressLevel(level, biome, seed = level.seed) {
     }
   }
 
+  // ---- 5b. the biome's own fixtures (DRESS), from their own generator so the rest of the dressing keeps
+  //          its numbers: up to two on a zone's floor (one per 7 cells), one on its back wall, and a few
+  //          hung from the ceilings; never in treasure rooms or secret pockets
+  const DS = DRESS[biome.id] || null;
+  if (DS) {
+    const dr = new ParkMiller(((seed * 40503) ^ 0xd2e55) >>> 0 || 1);
+    const skip = (r) => !r || r.role === 'treasure' || r.role === 'secret';
+    const push = (kind, x, y, room) => level.spawns.push({ type: 'dress', kind, x, y, seed: dr.int(0, 9999), flip: dr.chance(0.5), room });
+    for (const z of out.zones) {
+      if (skip(level.rooms[z.room])) continue;
+      const list = z.back ? DS.ground : DS.open;
+      for (let k = 0, n = list ? Math.min(2, Math.floor(z.w / 7)) : 0; k < n; k++) {
+        if (!dr.chance(0.75)) continue;
+        const kind = dr.pick(list), [w, h] = DRESS_SIZE[kind];
+        if (w + 1 > z.w) continue;
+        for (let t = 0; t < 5; t++) {
+          const cx = z.x + dr.int(0, z.w - w);
+          if (!freeRow(cx, z.floor, w, h)) continue;
+          claim(cx, z.floor, w, h, K.GroundUsed | K.Decorated | K.WallUsed);
+          push(kind, (cx + w / 2) * T, (z.floor + 1) * T, z.room);
+          break;
+        }
+      }
+      if (z.back && DS.wall && dr.chance(DS.wallChance ?? 0.55)) {
+        const kind = dr.pick(DS.wall), [w, h] = DRESS_SIZE[kind];
+        for (let t = 0; t < 5 && w + 1 <= z.w; t++) {
+          const cx = z.x + dr.int(0, z.w - w), cy = z.floor - h;
+          if (!freeArch(cx, cy, w, h)) continue;
+          claim(cx, cy + h - 1, w, h, K.WallUsed);
+          push(kind, (cx + w / 2) * T, (cy + h / 2) * T, z.room);
+          break;
+        }
+      }
+    }
+    // from the ceilings: one per ~160 cells of room (3 at most), 6 cells apart, over 3 cells of clear air
+    if (DS.ceil) for (const r of level.rooms) {
+      if (skip(r) || r.open) continue;
+      const want = Math.min(3, Math.round(r.w * r.h / 160)), got = [];
+      const cands = [];
+      for (let y = r.y + 1; y < r.y + r.h - 3; y++) for (let x = r.x + 1; x < r.x + r.w - 2; x++) {
+        if (room(x, y) !== r) continue;
+        let ok = true;
+        for (let dx = 0; dx < 2 && ok; dx++) {
+          const v = f(x + dx, y);
+          if (!(v & K.Ceiling) || !(v & K.BgWall) || (v & (K.NoDeco | K.Door | K.Ladder | K.WallUsed | K.Water | K.OneWay))) ok = false;
+          for (let k = 1; k <= 3 && ok; k++) if (f(x + dx, y + k) & (K.Collision | K.Door | K.Ladder | K.OneWay | K.NoDeco)) ok = false;
+        }
+        if (ok) cands.push([x, y]);
+      }
+      for (const [x, y] of dr.shuffle(cands)) {
+        if (got.length >= want) break;
+        if (got.some(([gx, gy]) => Math.abs(gx - x) < 6 && Math.abs(gy - y) < 4)) continue;
+        got.push([x, y]);
+        const kind = dr.pick(DS.ceil);
+        if (kind === 'chain') { level.spawns.push({ type: 'chain', x: (x + 0.5) * T, y: y * T, room: r.id, len: dr.int(2, 4) }); continue; }
+        claim(x, y + 1, 2, 2, K.WallUsed | K.CeilingStamped);
+        push(kind, (x + 1) * T, y * T, r.id);
+      }
+    }
+  }
+
   // ---- 6. per zone: furniture claims first, then floor junk, then wall junk (by the junk mode)
   const deckFloor = (z) => {
     const m = V.junkMode;
@@ -304,7 +396,7 @@ export function dressLevel(level, biome, seed = level.seed) {
       }
     }
     // furniture: by zone size, repeated evenly with n = floor(W / space)
-    if (kit.furniture.length && z.w >= 4 && rng.chance(0.45)) {
+    if (kit.furniture.length && z.w >= 4 && rng.chance(DS && DS.ground ? 0.25 : 0.45)) {
       const fits = kit.furniture.filter((k) => FURNITURE[k].w + 2 <= z.w && FURNITURE[k].h <= z.h - 2 && (z.back || k !== 'statue'));
       if (fits.length) {
         const key = rng.pick(fits), P = FURNITURE[key], n = Math.max(1, Math.floor(z.w / P.space)), flip = rng.chance(0.5);
@@ -562,6 +654,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   const kept = [];
   level.spawns = level.spawns.filter((s) => {
     if (s.type !== 'torch') return true;
+    if (s.drop) return false;
     const cx = Math.floor(s.x / T), cy = Math.floor(s.y / T);
     if (f(cx, cy) & (K.Collision | K.Ladder | K.WallUsed)) return false;
     if (kept.some((k) => Math.hypot(k.x - s.x, k.y - s.y) < KIT.decorLightSpacing)) return false;
@@ -637,7 +730,8 @@ export function dressLevel(level, biome, seed = level.seed) {
           }
         }
       }
-      const want = Math.min(AC.max ?? 3, Math.max(1, Math.round(r.w * r.h / (AC.cells ?? KIT.accentCells))));
+      // (fungus grows in clusters of clusters: two a room at the least, 8+ cells apart)
+      const want = Math.min(AC.max ?? 3, Math.max(AC.kind === 'fungus' ? 2 : 1, Math.round(r.w * r.h / (AC.cells ?? KIT.accentCells))));
       let n = 0;
       for (const c of ar.shuffle(cands)) {
         const px = (c.x + 0.5) * T, py = c.up === -1 ? c.y * T : c.up === 1 ? (c.y + 1) * T : (c.y + 0.5) * T;

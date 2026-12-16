@@ -151,7 +151,7 @@ export class Game {
     this.trials = L.rooms.filter((r) => (r.flags || []).includes('trial'));
     for (const r of this.trials) r.trial = 'idle';
     this.fx.clear(); this.boss = null; this.nearProp = null; this.nearLabel = null; this.mapOpen = false; this.teleport = null;
-    p.x = L.playerStart.x; p.y = L.playerStart.y; p.reset(); p.facing = 1;
+    p.x = L.playerStart.x; p.y = L.playerStart.y; p.reset(); p.facing = L.playerStart.facing || 1;
     const shopRng = new RNG(seed ^ 0x5bd1);
     const pool = this.lootPool(), forge = this.forgeChances();
     // [m] each shop is a weapon shop with chance 0.5 + 0.25 x streak, else a skill shop; the streak
