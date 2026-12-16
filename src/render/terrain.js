@@ -191,6 +191,14 @@ const LIP_WOOD = ['#1e1208', '#3e2814', '#5e4024', '#8a6238', '#c49462'];
 const LIP_IRON = ['#14181c', '#2a3036', '#4a545c', '#7a8690', '#c4ccd2'];
 const LIP_MARBLE = ['#3a4448', '#6e7a7c', '#a4aca8', '#cacec6', '#f0eee2'];
 const GILT = '#d8a84a', SLAG_CORE = '#ff8a2a', SLAG_HOT = '#ffd28a', SLAG_CRUST = '#6a1a08';
+// The slag seams in a foundry's plate wall (planSlag): a channel 2-4 px wide in the slag's body colour
+// round a 1-px white-hot core, a dark crust either side, cooling to a dull orange where it has crusted
+// over. The glow over it breathes 0.7 -> 1 over 1.5 s, the pulse travelling along x (slagPulse), and a
+// light rides every 2 cells of seam (level.slagLights). No screen holds more than three seams.
+const SLAG_BODY = '#ff7a1a', SLAG_WHITE = '#ffd08a', SLAG_DEEP = '#dc520e', SLAG_DARK = '#2a0c06', SLAG_RIND = '#4a1408', SLAG_COOL = '#a8380c';
+const SLAG_PERIOD = 1.5, SLAG_PHX = 0.02, SLAG_CAP = 3, SLAG_LIGHT_STEP = 2 * T;
+// The slag's breathing at world x and time t (s): 0.7 .. 1. The light map's slag lights use the same.
+export function slagPulse(x, t) { return 0.85 + 0.15 * Math.sin(TAU * t / SLAG_PERIOD - x * SLAG_PHX); }
 function rockMaterial(p, R) {
   const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = Math.round(0.299 * r + 0.587 * g + 0.114 * b); return mixHex(hex, '#' + [l, l, l].map((v) => v.toString(16).padStart(2, '0')).join(''), k); };
   const t = R.tones || [mixHex(p.deep, p.wallLo || p.wall, 0.5), mixHex(p.wallHi || p.wall, p.haze, 0.25)];
@@ -356,6 +364,175 @@ export class Terrain {
     if (this.hasHoles) this.findHoles();
     this.topShade = this.roomShade();
     this.findPillars();
+    this.planSlag();
+  }
+
+  // The slag seams of a foundry's plate wall, planned once for the level. Each is a channel run along the
+  // joint between two rows of plates for two to four plates, starting at a joint of the row above, and
+  // now and then stepping down a joint to run on along the row below; some drip. They keep off the
+  // breakers, the spans, the holes, the platforms, ladders and rock, and the dressing on the wall, and no
+  // screen (640 x 360) shows more than SLAG_CAP of them. A light rides every 2 cells along each:
+  // level.slagLights, [{ x, y, r, i, color, ph }] in world px (ph: the pulse's phase, slagPulse).
+  planSlag() {
+    const L = this.level, S = this.wallStyle, seams = [], lights = [];
+    this.slag = seams; L.slagLights = lights; this.slagLights = lights;
+    if (!S.slag || S.pattern !== 'plates') return;
+    const R = this.wallRows[0], ch = R.h, slot = R.slot, st = R.stagger || 0, seed = this.seed + 150;
+    const D = this.dec, hole = D && D.hole, Wt = L.w, Hh = L.h;
+    const shiftOf = (row) => Math.round((row & 1) * slot * st);
+    const keep = [];
+    for (const p of this.breakers.posts) keep.push([p.x - 6, p.top - 18, p.x + p.w + 6, p.bot + 4]);
+    for (const s of this.breakers.spans) keep.push([s.x0 - 6, s.top - 18, s.x1 + 6, s.bot + 4]);
+    if (D) {
+      for (const it of D.wallJunk) keep.push([it.x - it.size * T, it.y - it.size * T, it.x + it.size * T, it.y + it.size * T]);
+      for (const it of D.furniture) keep.push([it.x - 2 * T, it.y - 3 * T, it.x + 2 * T, it.y + 4]);
+      for (const it of D.stamps) keep.push([it.x * T, it.y * T, (it.x + it.size) * T, (it.y + it.size) * T]);
+      for (const it of D.arches || []) keep.push([it.x - it.w * T, it.y - (it.h + 1) * T, it.x + it.w * T, it.y + 4]);
+      for (const it of D.ceil) keep.push([it.x - 2 * T, it.y - 4, it.x + 2 * T, it.y + 5 * T]);
+    }
+    // a cell the seam may cross: open back wall, no tile, no hole in it or beside it
+    const free = (gx, gy) => {
+      if (gx < 1 || gy < 1 || gx >= Wt - 1 || gy >= Hh - 1) return false;
+      const i = gy * Wt + gx;
+      if (!(L.flags[i] & F_BACK) || L.tiles[i] !== EMPTY || (L.flags[i] & F_SECRET)) return false;
+      if (hole) for (let k = 0; k < 9; k++) if (hole[i + ((k / 3) | 0) * Wt - Wt + (k % 3) - 1]) return false;
+      return true;
+    };
+    const clear = (b) => {
+      for (let gy = Math.floor(b[1] / T); gy <= Math.floor(b[3] / T); gy++) for (let gx = Math.floor(b[0] / T); gx <= Math.floor(b[2] / T); gx++) if (!free(gx, gy)) return false;
+      for (const k of keep) if (b[0] < k[2] && b[2] > k[0] && b[1] < k[3] && b[3] > k[1]) return false;
+      return true;
+    };
+    const boxOf = (pts, m) => {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      return [x0 - m, y0 - m, x1 + m, y1 + m];
+    };
+    // no screen with more than SLAG_CAP seams in it (a seam counts if any of it shows)
+    const fits = (b) => {
+      const near = seams.filter((s) => s.x1 > b[0] - 640 && s.x0 < b[2] + 640 && s.y1 > b[1] - 360 && s.y0 < b[3] + 360);
+      if (near.length < SLAG_CAP) return true;
+      for (let wy = b[1] - 359; wy < b[3]; wy += 12) for (let wx = b[0] - 639; wx < b[2]; wx += 12) {
+        let n = 1;
+        for (const s of near) if (s.x1 > wx && s.x0 < wx + 640 && s.y1 > wy && s.y0 < wy + 360) n++;
+        if (n > SLAG_CAP) return false;
+      }
+      return true;
+    };
+    // a candidate seam at a cell, its shapes in the order tried: one picked by the cell's hash (a step down
+    // a joint to the row below, a run that spills down a joint at its end, or one fed from a joint above,
+    // or a plain run), then plain runs, long and short, either way
+    const shapesAt = (cx, cy, h) => {
+      const n = Math.round((cy * T + T / 2) / ch), jy = n * ch, dir = h(3) < 0.5 ? 1 : -1, sa = shiftOf(n - 1), sb = shiftOf(n);
+      const xa = Math.round((cx * T - sa) / slot) * slot + sa;
+      const plates = 2 + Math.min(2, Math.floor(h(4) * 3)), trim = 5 + Math.floor(h(5) * 12), shapes = [], kind = h(6);
+      const xe = xa + dir * (plates * slot - trim), xv = Math.round((xa + dir * (plates - 0.5) * slot - sb) / slot) * slot + sb;
+      const d = 10 + Math.floor(h(7) * 14);
+      if (kind < 0.25) { if ((xv - xa) * dir >= slot) shapes.push([[xa, jy], [xv, jy], [xv, jy + ch], [xv + dir * Math.round(slot * (0.8 + h(9) * 0.9)), jy + ch]]); }
+      else if (kind < 0.55) { if ((xv - xa) * dir >= slot) shapes.push([[xa, jy], [xv, jy], [xv, jy + d]]); }
+      else if (kind < 0.8) shapes.push([[xa, jy - d], [xa, jy], [xe, jy]]);
+      shapes.push([[xa, jy], [xe, jy]]);
+      if (plates > 2) shapes.push([[xa, jy], [xa + dir * (2 * slot - trim), jy]]);
+      shapes.push([[xa, jy], [xa - dir * (2 * slot - trim), jy]]);
+      return shapes;
+    };
+    // one try per block of the level (13 x 9 cells), in a shuffled order, at up to six of its open cells
+    const GX = 13, GY = 9, blocks = [];
+    for (let gj = 0; gj * GY < Hh; gj++) for (let gi = 0; gi * GX < Wt; gi++) if (hash2(gi, gj, seed) < 0.62) blocks.push([hash2(gi, gj, seed + 1), gi, gj]);
+    blocks.sort((a, b) => a[0] - b[0]);
+    for (const [, gi, gj] of blocks) {
+      const open = [];
+      for (let y = gj * GY; y < Math.min(Hh, gj * GY + GY); y++) for (let x = gi * GX; x < Math.min(Wt, gi * GX + GX); x++) if (free(x, y) && free(x - 1, y) && free(x + 1, y)) open.push(x, y);
+      let done = false;
+      for (let tr = 0; tr < 6 && !done && open.length; tr++) {
+        const h = (k) => hash2(gi * 7 + k + tr * 31, gj * 13 + k * 3, seed + k);
+        const pick = Math.floor(h(2) * (open.length / 2)) * 2, cx = open[pick], cy = open[pick + 1];
+        for (const pts of shapesAt(cx, cy, h)) {
+          const box = boxOf(pts, 7);
+          // drips: a trickle hanging from the channel here and there along a level run
+          const drips = [];
+          for (let k = 0; k + 1 < pts.length; k++) {
+            const [ax, ay] = pts[k], [bx, by] = pts[k + 1];
+            if (ay !== by || Math.abs(bx - ax) < 30 || h(20 + k) > 0.55) continue;
+            const f = 0.25 + h(22 + k) * 0.5, x = Math.round(ax + (bx - ax) * f), len = 3 + Math.floor(h(24 + k) * 7);
+            drips.push({ x, y: ay + 2, len });
+            box[3] = Math.max(box[3], ay + 2 + len + 4);
+          }
+          if (!clear(box) || !fits(box)) continue;
+        let len = 0;
+        for (let k = 0; k + 1 < pts.length; k++) len += Math.abs(pts[k + 1][0] - pts[k][0]) + Math.abs(pts[k + 1][1] - pts[k][1]);
+        const id = seams.length;
+        seams.push({ id, pts, drips, len, x0: box[0], y0: box[1], x1: box[2], y1: box[3] });
+        for (let at = 14; at < len; at += SLAG_LIGHT_STEP) {
+          const p = this.slagAt(seams[id], at);
+          lights.push({ x: p.x, y: p.y, r: 60, i: 1, color: SLAG_BODY, ph: -p.x * SLAG_PHX });
+        }
+        done = true;
+        break;
+      }
+      }
+    }
+  }
+  // The point at arc length `at` along a seam, which way the channel runs there, and its width and the
+  // first row (or column) of it: 1 px at the very ends, 2 near them, otherwise 2-4 by a slow noise.
+  slagAt(s, at) {
+    const pts = s.pts;
+    let x = pts[0][0], y = pts[0][1], horiz = true, left = at;
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const [ax, ay] = pts[k], [bx, by] = pts[k + 1], l = Math.abs(bx - ax) + Math.abs(by - ay);
+      horiz = ay === by;
+      if (left <= l || k + 2 === pts.length) { const f = l ? Math.min(1, left / l) : 0; x = Math.round(ax + (bx - ax) * f); y = Math.round(ay + (by - ay) * f); break; }
+      left -= l;
+    }
+    const e = Math.min(at, s.len - at), v = smooth(at / 7, s.id * 5.3, this.seed + 171);
+    const w = e < 2 ? 1 : e < 5 ? 2 : v < 0.4 ? 2 : v < 0.62 ? 3 : 4;
+    const j = horiz ? y : x, lo = j - 1 - (w >= 4 ? 1 : 0);
+    return { x, y, horiz, w, lo, core: lo + (w >> 1) };
+  }
+  // One seam into a chunk's back wall (after the value pass, so its colours stay exact and slagGlow can
+  // pick them out): soot above it, the dark crust, the channel and its core, the drips.
+  slagSeam(b, s, ox, oy) {
+    const seed = this.seed + 160 + s.id * 31;
+    const P = (x, y, c) => { b.fillStyle = c; b.fillRect(x - ox, y - oy, 1, 1); };
+    // soot climbing the plate above each level run
+    b.fillStyle = '#000000';
+    for (let k = 0; k + 1 < s.pts.length; k++) {
+      const [ax, ay] = s.pts[k], [bx, by] = s.pts[k + 1];
+      if (ay !== by) continue;
+      const x0 = Math.min(ax, bx), w = Math.abs(bx - ax);
+      for (let r = 0; r < 4; r++) { b.globalAlpha = 0.07; b.fillRect(x0 + 2 + r * 2 - ox, ay - 4 - r * 3 - oy, w - 4 - r * 4, 3 + r * 3); }
+    }
+    b.globalAlpha = 1;
+    for (let at = 0; at <= s.len; at++) {
+      const p = this.slagAt(s, at), h = hash2(at, s.id, seed);
+      // crusted over in short stretches: a dark rind across the channel, a dull glow left at its middle
+      const crust = smooth(at / 9, s.id * 3.1, seed + 1) > 0.7 && at > 6 && at < s.len - 6;
+      const put = (o, c) => (p.horiz ? P(p.x, o, c) : P(o, p.y, c));
+      // the crust either side, lumpy: a rind pixel beyond it here and there
+      put(p.lo - 1, SLAG_DARK); put(p.lo + p.w, SLAG_DARK);
+      if (h < 0.22) put(p.lo - 2, SLAG_RIND);
+      else if (h > 0.84) put(p.lo + p.w + 1, SLAG_RIND);
+      for (let o = p.lo; o < p.lo + p.w; o++) {
+        const edge = o === p.lo || o === p.lo + p.w - 1, hh = hash2(at, o, seed + 2);
+        let c;
+        if (crust) c = o === p.core ? SLAG_COOL : SLAG_RIND;
+        else if (o === p.core && p.w > 2) c = SLAG_WHITE;
+        else if (edge && p.w > 2 && hh < 0.2) c = SLAG_COOL;
+        else c = hh < 0.22 ? SLAG_DEEP : SLAG_BODY;
+        put(o, c);
+      }
+    }
+    const bead = (x, y) => {
+      P(x - 2, y, SLAG_DARK); P(x - 1, y, SLAG_BODY); P(x, y, SLAG_WHITE); P(x + 1, y, SLAG_BODY); P(x + 2, y, SLAG_DARK);
+      P(x - 1, y + 1, SLAG_DARK); P(x, y + 1, SLAG_DEEP); P(x + 1, y + 1, SLAG_DARK); P(x, y + 2, SLAG_DARK);
+    };
+    for (const d of s.drips) {
+      for (let k = 0; k < d.len; k++) { P(d.x - 1, d.y + k, SLAG_DARK); P(d.x, d.y + k, k < d.len - 2 ? SLAG_BODY : SLAG_COOL); P(d.x + 1, d.y + k, SLAG_DARK); }
+      bead(d.x, d.y + d.len);
+    }
+    // a run that ends going down a joint ends in a bead where it stopped
+    const [ax, ay] = s.pts[s.pts.length - 2], [ex, ey] = s.pts[s.pts.length - 1];
+    if (ax === ex && ey > ay) bead(ex, ey - 1);
   }
 
   // The narrow piers of rock: a cell of a run no more than 2 cells across with open air on both sides, in a
@@ -590,7 +767,7 @@ export class Terrain {
       const ch = this.chunk(cx, cy);
       ctx.drawImage(layer === 'back' ? ch.back : ch.front, cx * CPX - camX, cy * CPX - camY);
     }
-    if (layer === 'front') this.drawGlow(ctx, camX, camY, c0, c1, r0, r1, 'glowF');
+    if (layer === 'front') this.drawGlow(ctx, camX, camY, c0, c1, r0, r1, 'glowF', 0.62);
   }
 
   // The depth beyond the rock: where the rock is cut away (colourRock, past DEEP) and beyond the level's
@@ -620,9 +797,10 @@ export class Terrain {
     ctx.drawImage(this.deepCv, 0, 0);
   }
 
-  // The back wall's slag seams, glowing over the light map, less what stands in front of them (the props).
+  // The back wall's slag seams, glowing over the light map, with the heat shimmering at their edges, less
+  // what stands in front of them (the props).
   drawWallGlow(ctx, ox, oy, vw, vh, front) {
-    if (!this.wallStyle.slag) return;
+    if (!this.slag || !this.slag.length) return;
     const L = this.level;
     const c0 = Math.max(0, Math.floor(ox / CPX)), c1 = Math.min(Math.ceil(L.w / CHUNK) - 1, Math.floor((ox + vw) / CPX));
     const r0 = Math.max(0, Math.floor(oy / CPX)), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((oy + vh) / CPX));
@@ -633,24 +811,54 @@ export class Terrain {
     if (!this.glowCv || this.glowCv.width !== cw || this.glowCv.height !== chh) this.glowCv = makeCanvas(cw, chh);
     const gx = this.glowCv.getContext('2d');
     gx.setTransform(1, 0, 0, 1, 0, 0); gx.globalCompositeOperation = 'source-over'; gx.globalAlpha = 1; gx.clearRect(0, 0, cw, chh);
-    this.drawGlow(gx, ox, oy, c0, c1, r0, r1, 'glowB', 1.6);
+    this.drawGlow(gx, ox, oy, c0, c1, r0, r1, 'glowB', 1);
+    this.slagShimmer(gx, ox, oy, vw, vh);
     if (front) { gx.globalCompositeOperation = 'destination-out'; gx.globalAlpha = 1; gx.drawImage(front, 0, 0); gx.globalCompositeOperation = 'source-over'; }
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(this.glowCv, 0, 0); ctx.restore();
   }
+  // The heat over the slag: single pixels just off the channel's crust, mostly above it, each lit for a
+  // frame or two of a 14 Hz flicker, a few to every seam at a time.
+  slagShimmer(g, ox, oy, vw, vh) {
+    const t = (this.bgRef && this.bgRef.t) || 0, f = Math.floor(t * 14);
+    g.globalAlpha = 1;
+    for (const s of this.slag) {
+      if (s.x1 < ox || s.x0 > ox + vw || s.y1 < oy || s.y0 > oy + vh) continue;
+      const n = Math.max(4, Math.round(s.len / 10));
+      for (let k = 0; k < n; k++) {
+        const ff = f + (k % 3), key = s.id * 97 + k, h0 = hash2(key, ff, 991);
+        if (h0 > 0.5) continue;
+        const p = this.slagAt(s, hash2(key, ff, 992) * s.len);
+        if (p.w < 2) continue;
+        const up = hash2(key, ff, 993) < 0.72, far = hash2(key, ff, 994) < 0.4 ? 1 : 0;
+        const o = up ? p.lo - 2 - far : p.lo + p.w + 1 + far, along = hash2(key, ff, 995) < 0.5 ? 0 : 1;
+        const X = p.horiz ? p.x + along : o, Y = p.horiz ? o : p.y + along;
+        g.globalAlpha = 0.35 + h0 * 1.2;
+        g.fillStyle = h0 < 0.14 ? SLAG_WHITE : '#ff9a3a';
+        g.fillRect(X - ox, Y - oy, 1, 1);
+      }
+    }
+    g.globalAlpha = 1;
+  }
 
-  // The slag's glowing core, breathing slowly (0.7 to 1 over about 1.5 s, each chunk a little out of step),
-  // added over what is already drawn: in the rock (glowF, after the rock) and in the back wall's seams
-  // (glowB, after the light map, which would otherwise dim it).
+  // The slag's glow, breathing 0.7 to 1 over 1.5 s with the pulse travelling along x (slagPulse), added
+  // over what is already drawn: in the rock (glowF, after the rock) and in the back wall's seams (glowB,
+  // after the light map, which would otherwise dim it). A chunk's glow is drawn by the 16-px strips that
+  // hold any, each at the pulse of its own x.
   drawGlow(ctx, camX, camY, c0, c1, r0, r1, key, gain = 1) {
-    const t = (this.bgRef && this.bgRef.t) || 0;
+    const t = (this.bgRef && this.bgRef.t) || 0, sk = key + 'S';
     let saved = false;
     for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
       const ch = this.chunks.get(cx + ',' + cy), g = ch && ch[key];
       if (!g) continue;
       if (!saved) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; saved = true; }
-      const ph = hash2(cx, cy, 977) * TAU;
-      ctx.globalAlpha = Math.min(1, gain * (0.42 + 0.16 * Math.sin(t * 4.2 + ph) + 0.1 * Math.sin(t * 1.3 + ph * 2)));
-      ctx.drawImage(g, cx * CPX - camX, cy * CPX - camY);
+      const X = cx * CPX, Y = cy * CPX, st = ch[sk];
+      if (!st) { ctx.globalAlpha = Math.min(1, gain * slagPulse(X + CPX / 2, t)); ctx.drawImage(g, X - camX, Y - camY); continue; }
+      for (let i = 0; i < st.length; i++) {
+        if (!st[i]) continue;
+        const sx = i * 16;
+        ctx.globalAlpha = Math.min(1, gain * slagPulse(X + sx + 8, t));
+        ctx.drawImage(g, sx, 0, 16, CPX, X + sx - camX, Y - camY, 16, CPX);
+      }
     }
     if (saved) ctx.restore();
   }
@@ -685,6 +893,8 @@ export class Terrain {
     ch.holes = this.masonry(b, x0, y0, ox, oy, ch.holes) || null;
     // the wall's value structure (occlusion, the rooms' dark tops, grime, platform shadows), on the wall only
     if (this.walled) this.valuePass(b, x0, y0, ox, oy);
+    // the slag seams, over the value pass so their colours stay exact (slagGlow picks them out)
+    if (this.walled) for (const s of this.slag) if (s.x1 > ox && s.x0 < ox + CPX && s.y1 > oy && s.y0 < oy + CPX) this.slagSeam(b, s, ox, oy);
     this.backDressing(b, cx, cy, ox, oy);
     b.fillStyle = INK; b.strokeStyle = INK;
     const done = new Set();
@@ -707,25 +917,47 @@ export class Terrain {
       this.ladderArt(b, xs * T - ox, ys * T - oy, k, m, xs, ys);
     }
     // the slag in the wall's seams, picked out by its colour (what was drawn over it has covered it)
-    ch.glowB = this.wallStyle.slag ? this.slagGlow(ch.back, ch.glowB) : null;
+    const got = this.slag.length ? this.slagGlow(ch.back, ch.glowB) : null;
+    ch.glowB = got && got.cv; ch.glowBS = got && got.strips;
   }
+  // The glow over the slag: its core and body at full strength, a halo of heat 4 px round them on the
+  // plates, and which 16-px strips of the chunk hold any of it (drawGlow pulses each by its own x).
   slagGlow(src, c) {
-    const s = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, CPX, CPX).data, [r, g, bl] = hexToRgb(SLAG_CORE), [r2, g2, b2] = hexToRgb(SLAG_HOT);
+    const s = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, CPX, CPX).data, [r, g, bl] = hexToRgb(SLAG_BODY), [r2, g2, b2] = hexToRgb(SLAG_WHITE), [r3, g3, b3] = hexToRgb(SLAG_DEEP);
     const m = new Uint8Array(CPX * CPX);
     let any = false;
-    for (let i = 0, o = 0; i < m.length; i++, o += 4) if (s[o + 3] === 255 && ((s[o] === r && s[o + 1] === g && s[o + 2] === bl) || (s[o] === r2 && s[o + 1] === g2 && s[o + 2] === b2))) { m[i] = 1; any = true; }
-    if (!any) return null;
-    if (!c) c = makeCanvas(CPX, CPX);
-    const x = c.getContext('2d'), img = x.createImageData(CPX, CPX), d = img.data;
-    for (let y = 0; y < CPX; y++) for (let xx = 0; xx < CPX; xx++) {
-      const i = y * CPX + xx;
-      let a = m[i] ? 255 : 0;
-      if (!a && ((xx > 0 && m[i - 1]) || (xx < CPX - 1 && m[i + 1]) || (y > 0 && m[i - CPX]) || (y < CPX - 1 && m[i + CPX]))) a = 90;
-      if (!a) continue;
-      const o = i * 4; d[o] = r; d[o + 1] = g; d[o + 2] = bl; d[o + 3] = a;
+    for (let i = 0, o = 0; i < m.length; i++, o += 4) {
+      if (s[o + 3] !== 255) continue;
+      if (s[o] === r && s[o + 1] === g && s[o + 2] === bl) { m[i] = 2; any = true; } else if (s[o] === r2 && s[o + 1] === g2 && s[o + 2] === b2) { m[i] = 3; any = true; }
+      else if (s[o] === r3 && s[o + 1] === g3 && s[o + 2] === b3) { m[i] = 1; any = true; }
     }
+    if (!any) return null;
+    // the halo: rings 1, 2 and 3 px out (4-neighbour steps)
+    const d = new Uint8Array(CPX * CPX);
+    for (let i = 0; i < d.length; i++) d[i] = m[i] ? 0 : 9;
+    for (let pass = 1; pass <= 4; pass++) {
+      const q = pass - 1;
+      for (let y = 0; y < CPX; y++) for (let x = 0; x < CPX; x++) {
+        const i = y * CPX + x;
+        if (d[i] === 9 && ((x > 0 && d[i - 1] === q) || (x < CPX - 1 && d[i + 1] === q) || (y > 0 && d[i - CPX] === q) || (y < CPX - 1 && d[i + CPX] === q))) d[i] = pass + 16;
+      }
+      for (let k = 0; k < d.length; k++) if (d[k] > 16) d[k] -= 16;
+    }
+    if (!c) c = makeCanvas(CPX, CPX);
+    const x = c.getContext('2d'), img = x.createImageData(CPX, CPX), out = img.data, strips = new Uint8Array(CPX / 16), halo = [0, 20, 46, 26, 12];
+    for (let i = 0; i < m.length; i++) {
+      const k = d[i];
+      if (k === 9) continue;
+      const o = i * 4;
+      if (m[i] === 3) { out[o] = r2; out[o + 1] = g2; out[o + 2] = b2; out[o + 3] = 255; }
+      else if (m[i] === 2) { out[o] = r; out[o + 1] = g; out[o + 2] = bl; out[o + 3] = 200; }
+      else if (m[i] === 1) { out[o] = r3; out[o + 1] = g3; out[o + 2] = b3; out[o + 3] = 130; }
+      else { out[o] = 255; out[o + 1] = 96; out[o + 2] = 20; out[o + 3] = halo[k]; }
+      strips[((i % CPX) / 16) | 0] = 1;
+    }
+    x.clearRect(0, 0, CPX, CPX);
     x.putImageData(img, 0, 0);
-    return c;
+    return { cv: c, strips };
   }
 
   // The back wall, in the biome's own material (BIOME_WALL): rows of brick or dressed ashlar with string
@@ -1096,6 +1328,7 @@ export class Terrain {
       }
       case 'plate': {
         // a riveted iron plate, some pressed with a panel, rust running from a rivet; soot in the foundries
+        // (the slag in its seams is planned for the whole wall: planSlag, slagSeam)
         const I = C.iron;
         F(C.mortar, x, y, w, h); F(I[ti], x + 1, y + 1, w - 2, h - 2);
         F(C.hi, x + 1, y + 1, w - 2, 1); F(I[Math.min(4, ti + 1)], x + 1, y + 2, 1, h - 3);
@@ -1104,14 +1337,6 @@ export class Terrain {
         if (u > 0.55 && w > 20 && h > 20) { const px = x + 7, py = y + 8, pw = w - 14, ph = h - 16; F(C.lo, px, py, pw, 1); F(C.lo, px, py, 1, ph); F(C.hi, px + 1, py + ph - 1, pw - 1, 1); F(C.hi, px + pw - 1, py + 1, 1, ph - 1); }
         for (let rx = x + 3; rx <= x + w - 5; rx += 8) { rivet(rx, y + 3, I[4]); rivet(rx, y + h - 5, I[4]); }
         if (H(1) < 0.4) { const rx = x + 3 + 8 * ((H(2) * Math.max(1, (w - 8) / 8)) | 0), len = 5 + ((H(3) * (h - 12)) | 0); F(C.rust, rx, y + h - 3 - len, 1, len); F(C.rust, rx + 1, y + h - 3 - len, 1, (len * 0.5) | 0); }
-        if (S.slag && H(7) < 0.14 && w > 12) {
-          // a slag seam along the plate's foot: a crust either side of the glowing core (its core pixels
-          // are picked out after the bake for the glow, bakeBack)
-          F(SLAG_CRUST, x, y + h - 4, w, 4);
-          // the core runs hot in stretches, crusted over between them
-          for (let k = x + 1; k < x + w - 1;) { const run = 3 + ((hash2(k, wy, seed + 147) * 12) | 0), e = Math.min(x + w - 1, k + run); if (hash2(k, wy, seed + 148) < 0.68) { F(SLAG_CORE, k, y + h - 3, e - k, 2); if (run > 8) F(SLAG_HOT, k + 2, y + h - 3, 2, 1); } k = e + 1; }
-          if (H(9) < 0.3) { F(SLAG_CRUST, x + w - 4, y + 2, 4, h - 4); F(SLAG_CORE, x + w - 3, y + 5, 2, h - 12); }
-        }
         if (S.slag && u < 0.32) { b.globalAlpha = 0.5; F(C.mortar, x + 1, y + 1, w - 2, (h * 0.35) | 0); b.globalAlpha = 0.25; F(C.mortar, x + 1, y + 1 + ((h * 0.35) | 0), w - 2, (h * 0.25) | 0); b.globalAlpha = 1; }
         if (H(4) < 0.2) { const dx = x + 5 + ((H(5) * (w - 12)) | 0), dy = y + 6 + ((H(6) * (h - 14)) | 0); F(C.lo, dx, dy, 3, 1); F(C.hi, dx, dy + 1, 3, 1); }
         break;
@@ -1884,6 +2109,7 @@ export class Terrain {
     const got = this.colourRock(t, ox, oy);
     ch.deep = got.deep ? this.maskCanvas(ch.deep, this.deepMask, '#ffffff', 0) : null;
     ch.glowF = got.glow ? this.maskCanvas(ch.glowF, this.glowMask, SLAG_CORE, 0.45) : null;
+    ch.glowFS = ch.glowF ? this.maskStrips(this.glowMask) : null;
     this.colourTimber(t2);
     // the coloured pieces go on after the silhouettes are coloured: platforms, braces and foliage
     if (deck === 'chain') {
@@ -1929,6 +2155,15 @@ export class Terrain {
 
   // A mask of the work canvas (W x W, a byte a pixel) cut to the chunk as a canvas in one colour, with a
   // halo of `halo` alpha one pixel round it; null when none of it falls inside the chunk.
+  // Which 16-px strips of the chunk a mask (on the work canvas) touches, with a pixel's margin.
+  maskStrips(mask) {
+    const st = new Uint8Array(CPX / 16);
+    for (let y = PAD - 1; y < PAD + CPX + 1; y++) for (let x = PAD - 1, i = y * W + x; x < PAD + CPX + 1; x++, i++) if (mask[i]) st[Math.max(0, Math.min(st.length - 1, ((x - PAD) / 16) | 0))] = 1;
+    // a glow pixel on a strip's edge has its halo in the next
+    const out = st.slice();
+    for (let k = 0; k < st.length; k++) if (st[k]) { if (k > 0) out[k - 1] = 1; if (k < st.length - 1) out[k + 1] = 1; }
+    return out;
+  }
   maskCanvas(c, mask, col, halo) {
     let any = false;
     for (let y = PAD; y < PAD + CPX && !any; y++) for (let x = PAD, i = y * W + PAD; x < PAD + CPX; x++, i++) if (mask[i]) { any = true; break; }
@@ -2162,8 +2397,8 @@ export class Terrain {
           const r = Math.floor(wy / bh), ly = wy - r * bh, shift = (r & 1) * (bw >> 1), j = Math.floor((wx - shift) / bw), lx = wx - shift - j * bw;
           // a channel of slag along the foot of some plates (a plate's width long), now and then down a side
           if (slag && dd < 64) {
-            if (H(j, r, seed + 70) < 0.13 && ly >= bh - 3 && lx >= 1) return ly === bh - 2 && H(wx >> 2, r, seed + 73) < 0.7 ? -2 : -1;
-            if (H(j, r, seed + 71) < 0.06 && lx >= bw - 3 && ly >= 1) return lx === bw - 2 && H(wy >> 2, j, seed + 74) < 0.7 ? -2 : -1;
+            if (H(j, r, seed + 70) < 0.03 && ly >= bh - 4 + (H(wx >> 2, r, seed + 75) < 0.5 ? 1 : 0) && lx >= 1) return ly === bh - 2 && H(wx >> 2, r, seed + 73) < 0.75 ? -2 : -1;
+            if (H(j, r, seed + 71) < 0.012 && lx >= bw - 3 && ly >= 1) return lx === bw - 2 && H(wy >> 2, j, seed + 74) < 0.75 ? -2 : -1;
           }
           if (ly < 2 || lx < 2) return ly < 1 || lx < 1 ? 0 : 0.12;
           const hj = H(j, r, seed + 72);
@@ -2312,7 +2547,7 @@ export class Terrain {
         if (u >= depth + 1) return 0;
         if (lx === 0 && u > 2) return 0;
         if (u === 1) return 4; if (u === 2) return 3; if (u === 3) return 1;
-        if (slag && H(k, 2, seed) < 0.22 && u >= 3 && u <= 5 && lx > 3 && lx < 40) return u === 4 ? -2 : -1;
+        if (slag && H(k, 2, seed) < 0.035 && u >= 3 && u <= 5 + (H(wx >> 2, k, seed + 9) < 0.4 ? 1 : 0) && lx > 3 + ((H(k, 5, seed) * 6) | 0) && lx < 30 + ((H(k, 6, seed) * 12) | 0)) return u === 4 ? -2 : -1;
         if (u === 4 && (lx % 9) === 4) return -4;
         if (u === 5 && (lx % 9) === 4) return 0;
         return u === depth ? 1 : 2;
