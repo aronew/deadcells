@@ -59,7 +59,7 @@ const HAIR = [[138, 144, 160], [122, 128, 144], [74, 80, 96], [26, 28, 38]];
 // the head disc, from the top of the face: its centre (dx, dy), radius, how far the tuft may reach, and the cut
 const HEAD = { dx: 0.5, dy: -0.5, r: 4.6, reach: 13, cut: 3 };
 const LEG = [[40, 41, 53], [60, 62, 78], [82, 85, 104], [106, 109, 131], [122, 126, 148], [150, 154, 178], [26, 26, 34]];
-export function remapHeroPixels(d, W, H, name, size = 64, dbg = null) {
+export function remapHeroPixels(d, W, H, name, size = 64) {
   const n = Math.floor(W / size), N = size * size;
   const cls = new Uint8Array(N), comp = new Int32Array(N), pc = new Int32Array(N), leg = new Uint8Array(N), stack = new Int32Array(N), out = new Uint8ClampedArray(N * 4);
   const tuft = new Uint8Array(N), tnew = new Int8Array(N);
@@ -136,7 +136,6 @@ export function remapHeroPixels(d, W, H, name, size = 64, dbg = null) {
           for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < size && Y < size && tuft[Y * size + X] === 1) t++; }
           if (t >= 2) tuft[k] = 1;
         }
-        if (dbg) dbg.push({ f, hx, hy, fTop, tuft: Array.from(tuft) });
         let cx = 0, cy = 0, cn = 0;
         const ls = [];
         for (let k = 0; k < N; k++) if (tuft[k] === 1) { cx += k % size; cy += (k / size) | 0; cn++; ls.push(L8(k)); }
