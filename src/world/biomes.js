@@ -474,7 +474,8 @@ for (const [id, v] of Object.entries(VISUALS)) if (BIOMES[id]) BIOMES[id].visual
 // Light and colour per biome (src/render/lighting.js, the renderer, the lamps in game/props.js).
 //   ramp     the kit's grading ramp: 5 stops dark to light (makeRamp puts them at luma 0.10-0.59), made to
 //            cross hue so a scene is never one colour: its shadows, mids and highlights sit 80-140 deg
-//            apart. Backdrops take it at `grade`, the back walls and the rock at the kit's playfield /
+//            apart. No stop in 90-170 deg (green) but in the Sump; a cool stop next to a warm one is
+//            blue (B > G), so the blend between them passes through grey, not green. Backdrops take it at `grade`, the back walls and the rock at the kit's playfield /
 //            front-wall 0.4, characters never.
 //   gradePlay how far the back walls are pulled onto the ramp when baked (the kit's playfield 0.4 by
 //            default; more for the biomes whose walls are painted in one hue)
@@ -482,7 +483,10 @@ for (const [id, v] of Object.entries(VISUALS)) if (BIOMES[id]) BIOMES[id].visual
 //            and in the brightest pools (lighting.js grade)
 //   lightTint how far a lamp's pool recolours the wall to the lamp's own hue (lighting.js tint, 0.6):
 //            less where the walls must keep their own colour under the lamps (the Foundry's cold iron)
-//   ambientLuma the ambient's brightness (lighting.js, 0.21 by default; a boss room's bossAmbient 0.42)
+//   ambientLuma the ambient's brightness (lighting.js, 0.36 by default; a boss room's bossAmbient 0.3)
+//   green    the biome's own colour is green (the Sump): the light map's green guard is off
+//   exposure the back walls' exposure, fixed (else lighting.js measures it once, from the walls in view)
+//   skyRim   the rim the characters take on their upper back edge out in the open
 //   shadow   the hue the ambient leans to (the ramp's dark end), shadowK how far
 //   warm     the colour of the biome's flames, pulled toward the ramp's highlight end
 //   accent   one complementary accent light, a small glowing thing on the walls and floors (props.js
@@ -493,14 +497,15 @@ for (const [id, v] of Object.entries(VISUALS)) if (BIOMES[id]) BIOMES[id].visual
 //            floor below), and what stands on each: the kit's presets, lantern 200/1.8 (swinging), torch
 //            160/2, candle 115/4, brazier 200/2
 const LIGHTS = {
-  undercroft: { ramp: ['#141a3c', '#253f6e', '#3d6c86', '#6e9e98', '#d6d8b0'], grade: 0.8, shadow: '#1e2a66', warm: '#ffa850', accent: { kind: 'brazier', color: '#ff8a3a' },
+  undercroft: { ramp: ['#121836', '#24386a', '#4a5e86', '#b08a66', '#f0d8a8'], grade: 0.8, shadow: '#1e2a66', warm: '#ffa850', accent: { kind: 'brazier', color: '#ff8a3a' },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
-  rookery: { ramp: ['#2a1838', '#5a2a4a', '#a04a5a', '#e08a6a', '#ffd8a0'], grade: 0.6, shadow: '#3a2050', warm: '#ffc070', accent: { kind: 'crystal', color: '#6ae0d8' },
+  rookery: { ramp: ['#2a1838', '#5a2a4a', '#a04a5a', '#e08a6a', '#ffd8a0'], grade: 0.6, skyRim: '#ffc89a', shadow: '#3a2050', warm: '#ffc070', accent: { kind: 'crystal', color: '#6ae0d8' },
     lamps: { order: ['wall', 'floor', 'hang'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
   // teal shadows, moss mids, a sickly yellow where the lanterns hang, and big magenta fungus pools
+  // (green is the Sump's own: the light map's green guard is off here; the fungus is a small local glow)
   sump: { ramp: ['#0b1a22', '#103a40', '#2f5a35', '#7a8a36', '#d8d27a'], grade: 0.8, gradePlay: 0.55, shadow: '#0a2c3a', warm: '#e8d070',
-    lightTint: 0.45,
-    accent: { kind: 'fungus', color: '#ff4ad8', r: 210, i: 1.8, cells: 120, max: 4 },
+    lightTint: 0.45, green: true,
+    accent: { kind: 'fungus', color: '#ff4ad8', cells: 120, max: 4 },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
   // plum in the shadows, oxblood, orange, a pale gold at the heart of the fire
   founder: { ramp: ['#140a1e', '#4a1a22', '#9a3a20', '#e08a3a', '#ffe39a'], grade: 0.7, gradePlay: 0.65, shadow: '#2a1240', warm: '#ffa040',
@@ -511,27 +516,27 @@ const LIGHTS = {
   foundry: { ramp: ['#0d1318', '#26323a', '#5a6a6e', '#c07a44', '#ffc27a'], grade: 0.7, gradePlay: 0.55, shadow: '#16283a', warm: '#ffb888', lightGradeHi: 0.1, lightTint: 0.2,
     accent: { kind: 'coolant', color: '#ff7a1a' },
     lamps: { order: ['floor', 'hang', 'wall'], hang: 'torch', wall: 'torch', floor: 'brazier' } },
-  // indigo shadows, violet and rose mids, candle gold
-  reliquary: { ramp: ['#101838', '#2c2a64', '#6a3a7a', '#b8708a', '#f0d490'], grade: 0.8, gradePlay: 0.5, shadow: '#141e58', warm: '#ffd27a', accent: { kind: 'crystal', color: '#6af0c8' },
+  // indigo shadows, violet and rose mids, candle gold; one violet accent, no teal
+  reliquary: { ramp: ['#0e1232', '#2a2860', '#54407e', '#c08a6a', '#f4d8a0'], grade: 0.8, gradePlay: 0.5, shadow: '#141e58', warm: '#ffd27a', accent: { kind: 'crystal', color: '#8a5cff' },
     lamps: { order: ['floor', 'wall', 'hang'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
-  chandlery: { ramp: ['#1a1428', '#3e2418', '#7a4a1e', '#c8842e', '#ffe0a0'], grade: 0.8, shadow: '#20203e', warm: '#ffd070', accent: { kind: 'ghost', color: '#7ab0ff' },
+  chandlery: { ramp: ['#141428', '#2a2234', '#6a4428', '#c8842e', '#ffe0a0'], grade: 0.8, shadow: '#20203e', warm: '#ffd070', accent: { kind: 'ghost', color: '#7ab0ff' },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
   // a storm-dark sky with a value anchor low, warm lanterns on the walk (posts in the open, decor pass)
-  gallows: { ramp: ['#08061a', '#221c44', '#4a3e70', '#8a7898', '#f0c890'], grade: 0.6, shadow: '#141038', warm: '#ffa850', accent: { kind: 'brazier', color: '#ff7a3a' },
+  gallows: { ramp: ['#08061a', '#221c44', '#4a3e70', '#8a7898', '#f0c890'], grade: 0.6, skyRim: '#d8d0ff', shadow: '#141038', warm: '#ffa850', accent: { kind: 'brazier', color: '#ff7a3a' },
     outdoorLanterns: 12,
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
-  weir: { ramp: ['#08182a', '#0e3446', '#1e6a6a', '#5aa890', '#d8ecc0'], grade: 0.8, shadow: '#0a1e3a', warm: '#ffb060', accent: { kind: 'brazier', color: '#ff8a4a' },
+  weir: { ramp: ['#081628', '#0e2e46', '#1e5470', '#8a98a8', '#f0d8a8'], grade: 0.8, shadow: '#0a1e3a', warm: '#ffb060', accent: { kind: 'brazier', color: '#ff8a4a' },
     lamps: { order: ['hang', 'floor', 'wall'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
-  scriptorium: { ramp: ['#1c1020', '#3e2014', '#74401e', '#c08048', '#f8e0b0'], grade: 0.8, shadow: '#24183a', warm: '#ffd080', accent: { kind: 'ghost', color: '#5ad0e0' },
+  scriptorium: { ramp: ['#161020', '#2e1e2c', '#74401e', '#c08048', '#f8e0b0'], grade: 0.8, shadow: '#24183a', warm: '#ffd080', accent: { kind: 'ghost', color: '#5ad0e0' },
     lamps: { order: ['wall', 'floor', 'hang'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
   // cold slate under sodium-yellow lamps
   gaol: { ramp: ['#0c1116', '#1c242c', '#3c4854', '#6d7a86', '#ffd98a'], grade: 0.8, gradePlay: 0.55, shadow: '#101c2c', warm: '#ffc35a', accent: { kind: 'brazier', color: '#ff7a30' },
     lamps: { order: ['wall', 'floor', 'hang'], hang: 'torch', wall: 'torch', floor: 'torch' } },
   bellframe: { ramp: ['#0c1028', '#1e2c50', '#3e5478', '#8a8a86', '#f0d8a0'], grade: 0.8, shadow: '#141c44', warm: '#ffc060', accent: { kind: 'brazier', color: '#ff9a40' },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
-  crown: { ramp: ['#060e28', '#0e3052', '#1e6a80', '#6ab4b4', '#e8f0d8'], grade: 0.6, shadow: '#0a1640', warm: '#ffc070', accent: { kind: 'brazier', color: '#ffa040' },
+  crown: { ramp: ['#0a1420', '#18324a', '#3e5a6a', '#c89a4a', '#ffe2a0'], grade: 0.6, shadow: '#0a1640', warm: '#ffc070', accent: { kind: 'brazier', color: '#ffa040' },
     lamps: { order: ['floor', 'wall', 'hang'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
-  lull: { ramp: ['#081a24', '#12404a', '#2a7068', '#70a888', '#e8ecc0'], grade: 0.6, shadow: '#0c2438', warm: '#ffd090', accent: { kind: 'crystal', color: '#7ae8d0' },
+  lull: { ramp: ['#081a26', '#12364c', '#3a5a78', '#9a968a', '#f0e0b0'], grade: 0.6, shadow: '#0c2438', warm: '#ffd090', accent: { kind: 'crystal', color: '#7ae8d0' },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
 };
 for (const [id, v] of Object.entries(LIGHTS)) if (BIOMES[id]) BIOMES[id].visuals = { ...(BIOMES[id].visuals || {}), ...v };

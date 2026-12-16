@@ -1,4 +1,9 @@
 // All sound is synthesised: short recipes for effects and a small generative score per biome.
+
+// Sound draws its own randomness (noise, pitch jitter, the music's walk) so that scheduling audio against
+// the real clock never moves the game's Math.random stream: a seeded run then plays out the same.
+let aseed = 0x2545f491;
+const arnd = () => { aseed ^= aseed << 13; aseed ^= aseed >>> 17; aseed ^= aseed << 5; return (aseed >>> 0) / 4294967296; };
 const SCALES = {
   aeolian: [0, 2, 3, 5, 7, 8, 10], dorian: [0, 2, 3, 5, 7, 9, 10], phrygian: [0, 1, 3, 5, 7, 8, 10],
   harmonic: [0, 2, 3, 5, 7, 8, 11], lydian: [0, 2, 4, 6, 7, 9, 11],
@@ -32,7 +37,7 @@ export class Sound {
       sd.connect(slp); slp.connect(sfb); sfb.connect(sd); slp.connect(sw); sw.connect(this.sfxBus);
       this.sfxEcho = sd;
       const n = a.createBuffer(1, a.sampleRate, a.sampleRate), ch = n.getChannelData(0);
-      for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+      for (let i = 0; i < ch.length; i++) ch[i] = arnd() * 2 - 1;
       this.noiseBuf = n;
       if (this.pendingMusic) { const m = this.pendingMusic; this.pendingMusic = null; this.setMusic(m); }
     } catch (e) { this.ctx = null; }
@@ -64,7 +69,7 @@ export class Sound {
     const v = o.vol ?? 0.3, at = o.attack ?? 0.002;
     g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + at); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(f); f.connect(g); g.connect(o.bus || this.sfxBus); if (o.echo) g.connect(this.sfxEcho);
-    src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.02);
+    src.start(t, arnd() * 0.5); src.stop(t + dur + 0.02);
   }
   bell(t, f, dur, vol, bus, echo) {
     for (const [m, v] of [[1, 1], [2.76, 0.45], [5.4, 0.22], [0.5, 0.3]]) this.tone(t, f * m, f * m, dur / (m > 1 ? m * 0.6 : 1), { vol: vol * v, attack: 0.002, bus, echo });
@@ -76,7 +81,7 @@ export class Sound {
     const now = a.currentTime, lastT = this.last.get(name) || 0;
     if (now - lastT < 0.035) return;
     this.last.set(name, now);
-    const t = now + 0.001, v = vol, p = pitch * (0.96 + Math.random() * 0.08);
+    const t = now + 0.001, v = vol, p = pitch * (0.96 + arnd() * 0.08);
     const N = (dur, o) => this.noise(t + (o.at || 0), dur, { ...o, vol: (o.vol ?? 0.3) * v, f0: (o.f0 || 1000) * p, f1: o.f1 ? o.f1 * p : 0 });
     const O = (f0, f1, dur, o = {}) => this.tone(t + (o.at || 0), f0 * p, f1 * p, dur, { ...o, vol: (o.vol ?? 0.3) * v });
     switch (name) {
@@ -197,8 +202,8 @@ export class Sound {
         if (s === 8 && !spec.calm) this.note(m, t, chord + 4, -2, stepDur * 6, 0.14, 'triangle');
         // a wandering bell line; busier when there is a fight on
         const dens = spec.calm ? 0.16 : 0.12 + I * 0.3;
-        if (s % 2 === 0 && Math.random() < dens) {
-          m.walk += Math.random() < 0.5 ? -1 : 1; if (Math.random() < 0.25) m.walk += Math.random() < 0.5 ? -2 : 2;
+        if (s % 2 === 0 && arnd() < dens) {
+          m.walk += arnd() < 0.5 ? -1 : 1; if (arnd() < 0.25) m.walk += arnd() < 0.5 ? -2 : 2;
           m.walk = Math.max(0, Math.min(9, m.walk));
           this.note(m, t, chord + [0, 2, 4][m.walk % 3] + Math.floor(m.walk / 3) * 7 - 7, 1, spec.calm ? 2.4 : 1.5, 0.07 + I * 0.03, 'bell');
         }

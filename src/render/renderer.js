@@ -16,7 +16,7 @@ import { Foreground } from './foreground.js';
 import { Water } from './water.js';
 import { Gallows } from './gallows.js';
 import { KIT, flicker } from '../world/decor.js';
-import { Lighting, LIGHT, lightAt, luma, occluded, falloff } from './lighting.js';
+import { Lighting, LIGHT, lightAt, luma, occluded, falloff, lightColour } from './lighting.js';
 import * as VFX from './vfx.js';
 
 export const VIEW_W = 640;
@@ -33,6 +33,10 @@ const CAM = {
   feet: 0.76, deadzone: 40, look: 48, edge: 1, floor: 2.5, doorNear: 3, doorFar: 13,
   reachX: 96, reachY: 72, rock: 0.24, zone: [0.24, 0.76, 0.5, 0.86],
 };
+// the characters' rim (rimLight): the strongest light within reach px, at a of its colour (a light must give
+// at least min); a faint cool rim from above (cool) with no lamp near; a mob pressed dark against a bright
+// wall keeps its rim at darkLuma or more, at dark
+const RIM = { reach: 200, min: 0.12, a: 0.7, cool: 0.35, dark: 0.9, darkLuma: 0.62 };
 
 const lightSprites = new Map();
 function lightSprite(color) {
@@ -126,6 +130,11 @@ export class Renderer {
     this.gallows = new Gallows(g.level, pal);
     this.lighting.setLevel(g.level, g.level.biomeDef);
     this.rockSum = rockTable(g.level);
+    // the rims the characters take where no lamp is near: the sky's out in the open, a pale cool one inside
+    this.skyRim = g.level.outdoor ? vis.skyRim || mixHex(pal.shaft || pal.haze, '#ffffff', 0.3) : vis.skyRim || null;
+    this.coolRim = mixHex(this.lighting.ambientHex, '#dfe6ff', 0.6);
+    // the hero's halo on the walls is a fill: the room's ambient, lifted (lighting.js build)
+    this.heroFill = lightColour(mixHex(this.lighting.ambientHex, '#ffffff', 0.45));
     this.bg.flashToLight = true;
     this.entLights.clear();
     this.snap(g);
@@ -340,7 +349,7 @@ export class Renderer {
       if (!vis(e) || e.dead) continue;
       // (its own light, the accent's or an elite's, does not count as the one it is lit by)
       others.length = 0; for (const l of LS) if (l.owner !== e) others.push(l);
-      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = e.lq = lightAt(lg.S, others, e.x, cy, amb);
+      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = e.lq = lightAt(lg.S, others, e.x, cy, amb, LIGHT.shadow.actor);
       q.open = amb >= 0.95;
       const top = e.def.brain === 'ceiling' ? e.anchorY : e.y - (e.drawH || e.h), bot = e.def.brain === 'ceiling' ? e.anchorY + 30 : e.y - 2;
       const W = wp.at(e.x - e.w / 2 - 3, top - 4, e.x + e.w / 2 + 3, bot);
@@ -365,7 +374,7 @@ export class Renderer {
     if (!g.hidePlayer) {
       const f = p.figure(), cy = p.y - p.h / 2, amb = lg.ambientAt(p.x, cy), own = this.heroLights || (this.heroLights = []);
       own.length = 0; for (const l of LS) if (l.owner !== p) own.push(l);
-      const q = lightAt(lg.S, own, p.x, cy, amb);
+      const q = lightAt(lg.S, own, p.x, cy, amb, LIGHT.shadow.actor);
       const over = g.enemies.some((e) => !e.dead && vis(e) && Math.abs(e.x - p.x) < (e.w * (e.def.boss ? 1.6 : 1) + p.w) / 2 + 6 && e.y - (e.drawH || e.h) * (e.def.boss ? 1.3 : 1) - 8 < p.y && p.y - p.h < e.y);
       const bg = wp.rgbAt(p.x - 32, p.y - p.h - 32, p.x + 32, p.y + 4);
       this.heroLayer.draw(ac, p, f, { amb, key: q.key, dir: q.dir, toon: lg.toon, bg }, over, drawFigure);
@@ -505,10 +514,18 @@ export class Renderer {
   collectLights(g, x0, y0, x1, y1, vis) {
     const L = g.level, LS = this.frameLights, time = g.time, p = g.player;
     LS.length = 0;
-    const push = (l) => { l.luma = luma(l.color); LS.push(l); };
+    // (each goes on the light map half white, its tint capped: lightColour; its own colour is kept for its flame)
+    const push = (l) => { l.map = lightColour(l.color); l.luma = luma(l.map); LS.push(l); };
+    const AC = LIGHT.accent;
     for (const pr of g.props) {
       if (pr.dead || pr.x < x0 - 300 || pr.x > x1 + 300 || pr.y < y0 - 300 || pr.y > y1 + 300 || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
       const li = pr.light(g); if (!li) continue;
+      // a biome's accent (fungus, coolant, crystals, a spirit flame) is a small local glow, not a lamp: the
+      // accent preset, its intensity keeping the flicker the prop gives it
+      if (pr.type === 'glim' && pr.sort !== 'brazier') { li.i = AC.i * (li.i ?? 1) / ((pr.preset && pr.preset.i) || li.i || 1); li.r = AC.r; li.decay = AC.decay; }
+      else if (pr.type === 'bossFire') { li.i *= LIGHT.altar.i; li.decay = LIGHT.altar.decay; }
+      else if (pr.type === 'torch' && pr.dim < 1) li.i *= LIGHT.altar.lamp;
+      else if (!li.decay && li.r >= LIGHT.pool.r) li.decay = LIGHT.pool.decay;
       push({ x: li.x, y: li.y, r: li.r, i: li.i ?? 1, color: li.color, cast: !!li.cast, key: li.cast ? pr : undefined, depth: li.depth, flame: !!li.flame, decay: li.decay });
     }
     for (const z of g.zones) if (z.type === 'fire') push({ x: z.x, y: z.y - 6, r: z.w * 1.3, i: 1.4, color: '#ff9a4a', flame: true });
@@ -521,7 +538,8 @@ export class Renderer {
         if (l.elite && !g.enemies.some((e) => e.elite && !e.dead && e.room === l.room)) continue;
         const base = l.i ?? 1, glint = l.why === 'cliff edge' || l.why === 'overhang';
         // the edge highlights are glints for the eye, not lamps: no bloom, no rim on the actors
-        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: l.color, depth: l.depth, decay: l.decay, cast: true, key: l, ...(glint ? { bloom: false, rim: false } : {}) });
+        // (and on the walls a glint is a touch, not a pool: a run of ledges lit at full made a flat gold sheet)
+        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: l.color, depth: l.depth, decay: l.decay, cast: true, key: l, ...(glint ? { bloom: false, rim: false, wall: LIGHT.glintWall } : {}) });
       }
     }
     // pickups glow: currency 100 px / 6, gold 11 cells
@@ -558,6 +576,7 @@ export class Renderer {
     for (const [e, st] of this.entLights) {
       if (st.seen !== this.frameNo) { st.a *= LIGHT.deathFade; if (st.a < 0.02) { this.entLights.delete(e); continue; } }
       push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, wall: st.wall, depth: st.depth, rim: st.rim, owner: e });
+      if (e === p) { const l = LS[LS.length - 1]; l.fill = true; l.map = this.heroFill; }
       if (st.pool) push({ x: st.x, y: st.y + st.pool.dy, r: st.pool.r, i: st.pool.i * st.a, color: st.color, bloom: false, rim: false, owner: e });
     }
     // shots: 5 cells, 1.2
@@ -574,7 +593,7 @@ export class Renderer {
     ac.globalCompositeOperation = 'source-atop';
     for (const e of cast) {
       if (e.celBaked) continue;                             // its sprite was shaded by this light already (pixel.js)
-      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = lightAt(lg.S, LS, e.x, cy, amb), dh = e.drawH || e.h;
+      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = lightAt(lg.S, LS, e.x, cy, amb, LIGHT.shadow.actor), dh = e.drawH || e.h;
       const pad = 14, bx = e.x - e.w / 2 - pad, by = e.y - dh - pad, bw = e.w + pad * 2, bh = dh + pad + 4;
       if (amb >= 0.95 && q.key < 0.25) continue;            // out in the open: daylight, no band
       if (q.key < 0.25) { ac.globalAlpha = LIGHT.celDark; ac.fillStyle = toon; ac.fillRect(bx, by, bw, bh); continue; }
@@ -585,41 +604,53 @@ export class Renderer {
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
   }
 
-  // The rim: a 1-px edge in the colour of the strongest light near an actor (not its own), on the side
-  // that faces it, so a figure reads against the wall it stands in front of and takes the room's colour.
-  // The figure's silhouette is filled with the light's colour, then a copy shifted one pixel away from
-  // the light cuts its inside out: what is left is the edge the light falls on.
+  // The rim: a 1-px edge in the colour of the strongest light near an actor (not its own, within RIM.reach,
+  // taken at the characters' shadow share where a shadow lies between), at RIM.a, on the side that faces
+  // it, so a figure reads against the wall it stands in front of and takes the room's colour. Out in the
+  // open a sky rim (the biome's skyRim) lies on the upper back edge as well; with no lamp near, a faint cool
+  // one from above. A mob pressed dark against a bright wall reads by its rim: it is kept at RIM.darkLuma or
+  // more, near full. The figure's silhouette is filled with the colour, then a copy shifted one pixel away
+  // from the light cuts its inside out: what is left is the edge the light falls on.
   rimLight(ac, cast, LS, ox, oy) {
-    const S = this.lighting.S;
-    let rc = this.rimCv, rx = this.rimCx;
+    const S = this.lighting.S, lg = this.lighting, R = RIM;
     for (const e of cast) {
       const cx = e.x, cy = e.y - e.h / 2;
-      let best = null, bv = 0.22;
+      let best = null, bv = R.min;
       for (const l of LS) {
         if (l.owner === e || l.rim === false) continue;
         const dx = l.x - cx, dy = l.y - cy, d = Math.hypot(dx, dy);
-        if (d >= l.r || d < 6) continue;
-        const v = l.i * LIGHT.gain * falloff(d, l.r) * (0.4 + (l.luma ?? 1) * 0.6);
-        if (v <= bv || (l.cast !== false && S && occluded(S, l.x, l.y, cx, cy))) continue;
+        if (d >= l.r || d < 6 || d > R.reach) continue;
+        let v = l.i * LIGHT.gain * falloff(d, l.r) * (0.4 + (l.luma ?? 1) * 0.6);
+        if (v <= bv) continue;
+        if (l.cast !== false && S && occluded(S, l.x, l.y, cx, cy)) { v *= LIGHT.shadow.actor; if (v <= bv) continue; }
         best = l; bv = v;
       }
-      if (!best) continue;
-      const dx = best.x - cx, dy = best.y - cy, d = Math.hypot(dx, dy);
-      const sx = Math.abs(dx) > d * 0.38 ? Math.sign(dx) : 0, sy = Math.abs(dy) > d * 0.38 ? Math.sign(dy) : 0;
-      const dh = e.drawH || e.h, pad = 16, bx = Math.floor(cx - e.w / 2 - pad - ox), by = Math.floor(e.y - dh - pad - oy), bw = Math.ceil(e.w + pad * 2), bh = Math.ceil(dh + pad + 6);
-      if (bx + bw <= 0 || by + bh <= 0 || bx >= RW || by >= RH) continue;
-      if (!rc || rc.width < bw || rc.height < bh) { rc = this.rimCv = makeCanvas(Math.max(bw, 96), Math.max(bh, 96)); rx = this.rimCx = rc.getContext('2d'); rx.imageSmoothingEnabled = false; }
-      rx.globalCompositeOperation = 'source-over'; rx.globalAlpha = 1; rx.clearRect(0, 0, bw, bh);
-      rx.drawImage(this.actCv, bx, by, bw, bh, 0, 0, bw, bh);
-      rx.globalCompositeOperation = 'source-in'; rx.fillStyle = mixHex(best.color, '#ffffff', 0.3); rx.fillRect(0, 0, bw, bh);
-      rx.globalCompositeOperation = 'destination-out';
-      rx.drawImage(this.actCv, bx, by, bw, bh, -sx, -sy, bw, bh);
-      ac.save(); ac.setTransform(1, 0, 0, 1, 0, 0);
-      ac.globalCompositeOperation = 'source-atop'; ac.globalAlpha = clamp(0.35 + bv * 0.35, 0.35, 0.85);
-      ac.drawImage(rc, 0, 0, bw, bh, bx, by, bw, bh);
-      ac.restore();
+      const open = lg.ambientAt(cx, cy) >= 0.95, dark = !!e.darkLook;
+      if (open && this.skyRim) this.rim(ac, e, this.skyRim, -(e.facing || 1), -1, dark ? R.dark : R.a, ox, oy);
+      if (best) {
+        const dx = best.x - cx, dy = best.y - cy, d = Math.hypot(dx, dy);
+        const sx = Math.abs(dx) > d * 0.38 ? Math.sign(dx) : 0, sy = Math.abs(dy) > d * 0.38 ? Math.sign(dy) : 0;
+        let c = mixHex(best.color, '#ffffff', 0.3);
+        if (dark && luma(c) < R.darkLuma) c = mixHex(c, '#ffffff', (R.darkLuma - luma(c)) / Math.max(0.05, 1 - luma(c)));
+        this.rim(ac, e, c, sx, sy, dark ? R.dark : R.a, ox, oy);
+      } else if (!open) this.rim(ac, e, dark ? '#c8d2f0' : this.coolRim, 0, -1, dark ? R.dark : R.cool, ox, oy);
     }
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
+  }
+  rim(ac, e, colour, sx, sy, a, ox, oy) {
+    const dh = e.drawH || e.h, pad = 16, bx = Math.floor(e.x - e.w / 2 - pad - ox), by = Math.floor(e.y - dh - pad - oy), bw = Math.ceil(e.w + pad * 2), bh = Math.ceil(dh + pad + 6);
+    if (bx + bw <= 0 || by + bh <= 0 || bx >= RW || by >= RH) return;
+    let rc = this.rimCv, rx = this.rimCx;
+    if (!rc || rc.width < bw || rc.height < bh) { rc = this.rimCv = makeCanvas(Math.max(bw, 96), Math.max(bh, 96)); rx = this.rimCx = rc.getContext('2d'); rx.imageSmoothingEnabled = false; }
+    rx.globalCompositeOperation = 'source-over'; rx.globalAlpha = 1; rx.clearRect(0, 0, bw, bh);
+    rx.drawImage(this.actCv, bx, by, bw, bh, 0, 0, bw, bh);
+    rx.globalCompositeOperation = 'source-in'; rx.fillStyle = colour; rx.fillRect(0, 0, bw, bh);
+    rx.globalCompositeOperation = 'destination-out';
+    rx.drawImage(this.actCv, bx, by, bw, bh, -sx, -sy, bw, bh);
+    ac.save(); ac.setTransform(1, 0, 0, 1, 0, 0);
+    ac.globalCompositeOperation = 'source-atop'; ac.globalAlpha = a;
+    ac.drawImage(rc, 0, 0, bw, bh, bx, by, bw, bh);
+    ac.restore();
   }
 
   // A boss stands in the light rather than pasted on it. Behind him (lip false, before the actors go on):
@@ -632,6 +663,8 @@ export class Renderer {
       if (e.dead || !e.def.boss || !vis(e) || !e.onGround) continue;
       const fx = Math.round(e.x) - ox, fy = Math.round(e.y) - oy, rx = e.w * B.contactW + 6;
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      // behind him the shadow lies on the back wall only: never on the rock, nor below the floor line
+      if (!lip && !this.wallClip(ctx, g.level, e, fx, fy, ox, oy)) { ctx.restore(); continue; }
       if (lip) {
         ctx.beginPath(); ctx.rect(fx - rx - 2, fy, rx * 2 + 4, B.lip + 2); ctx.clip();
         ctx.translate(fx, fy); ctx.scale(1, B.lip / rx);
@@ -669,6 +702,24 @@ export class Renderer {
       ctx.fillStyle = gr; ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
       ctx.restore();
     }
+  }
+
+  // The clip of a boss's shadow on the wall: the open (back-wall) cells around him, above his feet.
+  wallClip(ctx, L, e, fx, fy, ox, oy) {
+    const r = Math.ceil(Math.max(e.w, e.drawH || e.h) * 1.6 / T) + 2, c0 = Math.floor(e.x / T) - r, c1 = Math.floor(e.x / T) + r;
+    const r1 = Math.floor((e.y - 1) / T), r0 = r1 - Math.ceil((e.drawH || e.h) * 1.4 / T) - 2;
+    ctx.beginPath(); let n = 0;
+    for (let y = r0; y <= r1; y++) {
+      let x = c0;
+      while (x <= c1) {
+        if (isDrawnSolid(L.tile(x, y))) { x++; continue; }
+        const xs = x; while (x <= c1 && !isDrawnSolid(L.tile(x, y))) x++;
+        const top = y * T - oy, bot = Math.min((y + 1) * T - oy, fy);
+        if (bot > top) { ctx.rect(xs * T - ox, top, (x - xs) * T, bot - top); n++; }
+      }
+    }
+    if (n) ctx.clip();
+    return n > 0;
   }
 
   // Screens the collected lights over what has been drawn so far, then forgets them.
