@@ -40,7 +40,7 @@ export class Hud {
     if (!(n > 0)) return;
     this.pulses[k] = 1; this.rolling[k] = true;
     const pl = this.plus[k];
-    if (pl && pl.age < 0.4) { pl.n += n; pl.age = Math.min(pl.age, 0.12); } else this.plus[k] = { n, age: 0 };
+    if (pl && pl.last < 0.5) { pl.n += n; pl.last = 0; } else this.plus[k] = { n, age: 0, last: 0 };
     if (!(this.bumps[k] < 0.1)) this.bumps[k] = 0;
   }
   // the count shown for a purse: it rolls up after a gain, and follows any other change (spending) at once
@@ -158,7 +158,7 @@ export class Hud {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.cv.width, this.cv.height);
     for (const k in this.pulses) this.pulses[k] = Math.max(0, this.pulses[k] - dt * 3);
-    for (const k in this.plus) if (this.plus[k] && (this.plus[k].age += dt) > 0.5) this.plus[k] = null;
+    for (const k in this.plus) { const q = this.plus[k]; if (q) { q.age += dt; if ((q.last += dt) > 0.5) this.plus[k] = null; } }
     for (const k in this.bumps) this.bumps[k] += dt;
     const playing = g.state === 'play' || g.state === 'dying';
     g.fx.uiScale = this.s; g.fx.uiRects.length = 0;
@@ -307,8 +307,9 @@ export class Hud {
     if (!this.img('icon/brass', icx - iw / 2, icy - ih / 2, iw, ih)) this.rect(icx - 2.5 * sc, icy - 2.5 * sc, 5 * sc, 5 * sc, '#e0a83a');
     const pl = this.plus.brass;
     if (pl) {
-      // "+N" in Tally with a dark outline, rising 8 px over 0.5 s and gone over its last 0.2 s
-      const k = clamp(pl.age / 0.5, 0, 1), rise = 8 * (1 - (1 - k) * (1 - k)), a = clamp((0.5 - pl.age) / 0.2, 0, 1), S = this.s;
+      // "+N" in Tally with a dark outline, rising 8 px over 0.5 s; it fades out over 0.2 s once 0.3 s have passed
+      // without more coming in
+      const k = clamp(pl.age / 0.5, 0, 1), rise = 8 * (1 - (1 - k) * (1 - k)), a = clamp((0.5 - pl.last) / 0.2, 0, 1), S = this.s;
       drawBodyText(this.ctx, '+' + pl.n, Math.round((icx - 9 * 0.7 - 3) * S), Math.round((y - 1 - rise) * S), this.px(1), { fill: ['#fff4c0', '#ffd25a'], outline: OUTLINE, shadow: false, align: 'right', alpha: a });
     }
     this.display(res, x, y + 13, ru, ['#c8fff6', TEAL], 'right');
@@ -845,18 +846,23 @@ export function pixelKeyArt(shaded = false) {
     const a = shadeAt((y + 0.5) / H) * 0.92;
     for (let q = 0; q < W; q++) { const i = (y * W + q) * 4; d[i] += (3 - d[i]) * a; d[i + 1] += (5 - d[i + 1]) * a; d[i + 2] += (9 - d[i + 2]) * a; }
   }
-  // the palette: boxes of colours split at the median of their widest channel (wide, full boxes first)
-  const pts = [];
-  for (let i = 0; i < d.length; i += 4) pts.push([d[i], d[i + 1], d[i + 2]]);
-  let boxes = [pts];
-  while (boxes.length < 32) {
-    let bi = -1, br = -1, bc = 0;
-    boxes.forEach((b, i) => { if (b.length < 2) return; for (let ch = 0; ch < 3; ch++) { let lo = 255, hi = 0; for (const p of b) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; } const r = (hi - lo) * Math.sqrt(b.length); if (r > br) { br = r; bi = i; bc = ch; } } });
-    if (bi < 0) break;
-    const b = boxes[bi].sort((p, q) => p[bc] - q[bc]), m = b.length >> 1;
-    boxes.splice(bi, 1, b.slice(0, m), b.slice(m));
-  }
-  const pal = boxes.map((b) => { const s = [0, 0, 0]; for (const p of b) { s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; } return s.map((v) => Math.round(v / b.length)); });
+  // the palette: boxes of colours split at the median of their widest channel (wide, full boxes first); the
+  // warm few (the lit windows, the glow on the horizon) get five of the 32 to themselves, so they survive
+  const cut = (pts, n) => {
+    let boxes = [pts];
+    while (boxes.length < n) {
+      let bi = -1, br = -1, bc = 0;
+      boxes.forEach((b, i) => { if (b.length < 2) return; for (let ch = 0; ch < 3; ch++) { let lo = 255, hi = 0; for (const p of b) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; } const r = (hi - lo) * Math.sqrt(b.length); if (r > br) { br = r; bi = i; bc = ch; } } });
+      if (bi < 0) break;
+      const b = boxes[bi].sort((p, q) => p[bc] - q[bc]), m = b.length >> 1;
+      boxes.splice(bi, 1, b.slice(0, m), b.slice(m));
+    }
+    return boxes.map((b) => { const s = [0, 0, 0]; for (const p of b) { s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; } return s.map((v) => Math.round(v / b.length)); });
+  };
+  const cool = [], warm = [], isWarm = (r, b) => r > b + 24 && r > 70;
+  for (let i = 0; i < d.length; i += 4) (isWarm(d[i], d[i + 2]) ? warm : cool).push([d[i], d[i + 1], d[i + 2]]);
+  const nw = warm.length > 40 && cool.length > 40 ? 5 : 0;
+  const pal = nw ? [...cut(cool, 32 - nw), ...cut(warm, nw)] : cut([...cool, ...warm], 32), hot = pal.map((p) => isWarm(p[0], p[2]));
   const lut = new Int16Array(32768).fill(-1), idx = new Uint8Array(W * H);
   const near = (r, g, b) => {
     const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
@@ -865,10 +871,12 @@ export function pixelKeyArt(shaded = false) {
     return v;
   };
   for (let i = 0; i < W * H; i++) idx[i] = near(d[i * 4] | 0, d[i * 4 + 1] | 0, d[i * 4 + 2] | 0);
-  // a pixel whose four neighbours (three at the edge of the frame) all share another colour takes it
+  // a pixel whose four neighbours (three at the edge of the frame) all share another colour takes it (a warm
+  // accent keeps its own)
   const out = idx.slice();
   for (let y = 0; y < H; y++) for (let q = 0; q < W; q++) {
     const i = y * W + q, v = idx[i], nb = [];
+    if (hot[v]) continue;
     if (q > 0) nb.push(idx[i - 1]); if (q < W - 1) nb.push(idx[i + 1]); if (y > 0) nb.push(idx[i - W]); if (y < H - 1) nb.push(idx[i + W]);
     if (nb.every((c) => c === nb[0]) && nb[0] !== v) out[i] = nb[0];
   }
