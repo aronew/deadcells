@@ -312,7 +312,7 @@ export class Hud {
     const L = g.level;
     if (!this.mini || this.miniLevel !== L) { this.mini = makeCanvas(L.w, L.h); this.miniLevel = L; }
     const mc = this.mini.getContext('2d'), img = mc.createImageData(L.w, L.h), d = img.data;
-    let ex0 = L.w, ey0 = L.h, ex1 = -1, ey1 = -1;
+    let ex0 = L.w, ey0 = L.h, ex1 = -1, ey1 = -1, ox0 = L.w, oy0 = L.h, ox1 = -1, oy1 = -1;
     const pal = g.palette, open = hex(mixHex(pal.wallHi, '#8090a8', 0.35)), plat = hex(mixHex(pal.rim, '#ffffff', 0.2)), edge = hex(pal.rim);
     for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
       const i = y * L.w + x;
@@ -321,11 +321,13 @@ export class Hud {
       const t = L.tiles[i]; let c = null;
       if (isDrawnSolid(t)) { if (!isDrawnSolid(L.tile(x, y - 1)) || !isDrawnSolid(L.tile(x, y + 1)) || !isDrawnSolid(L.tile(x - 1, y)) || !isDrawnSolid(L.tile(x + 1, y))) c = edge; }
       else if (isLadderTile(t) || isOneWayTile(t)) c = plat; else c = open;
+      if (!isDrawnSolid(t)) { if (x < ox0) ox0 = x; if (x > ox1) ox1 = x; if (y < oy0) oy0 = y; if (y > oy1) oy1 = y; }
       if (!c) continue;
       d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = c === edge ? 235 : c === plat ? 255 : 170;
     }
     mc.putImageData(img, 0, 0);
     this.miniBox = ex1 >= 0 ? [ex0, ey0, ex1 + 1, ey1 + 1] : null;     // the explored cells' bounds
+    this.openBox = ox1 >= 0 ? [ox0, oy0, ox1 + 1, oy1 + 1] : this.miniBox;   // and the open ones' (the full map's frame)
   }
   mapIcons(g, toXY, big) {
     const L = g.level, sz = big ? 3 : 2.5;
@@ -470,7 +472,8 @@ export class Hud {
     const t = g.toasts.find((q) => q.controls);
     if (!t) { this.hint = null; return; }
     if (this.hint !== t) { this.hint = t; this.hintUsed = {}; this.hintFade = {}; this.hintBorn = g.realTime; this.hintLast = null; this.hintDuck = 0; }
-    if (g.state !== 'play' || g.menu || g.mapOpen) return;
+    // a menu or the map open: the strip steps out of their way
+    if (g.state !== 'play' || g.menu || g.mapOpen) { this.hintDuck = 1; return; }
     const H = g.input.held, p = g.player, u = this.hintUsed;
     const use = (id, on) => { if (on && !u[id]) { u[id] = true; this.hintLast = g.realTime; } };
     use('move', H.left || H.right); use('jump', H.jump); use('roll', H.roll || p.state === 'roll'); use('attack', H.attack || !!p.atk);
@@ -536,7 +539,7 @@ export class Hud {
   // filled in its room's shade; a 1-px light line runs round each room's open space wherever it meets rock, so
   // a doorway shows as a gap in it; one-way platforms and ladders are 1-px lines. Remade every 0.3 s.
   buildMap(g, z) {
-    const L = g.level, bb = this.miniBox;
+    const L = g.level, bb = this.openBox;
     if (!bb) return null;
     const bw = bb[2] - bb[0], bh = bb[3] - bb[1], W = bw * z + 2, H = bh * z + 2;
     if (!this.mapCv || this.mapCv.width !== W || this.mapCv.height !== H) this.mapCv = makeCanvas(W, H);
@@ -545,7 +548,6 @@ export class Hud {
     const fillA = pack(mixHex(pal.wallHi, '#24324a', 0.55), 235), fillB = pack(mixHex(pal.wallHi, '#2c3c56', 0.45), 235);
     const line = pack(mixHex(pal.rim, '#f4f0e8', 0.45)), plat = pack(mixHex(pal.rim, '#ffffff', 0.25), 200), deep = pack('#05070b', 255);
     const open = (x, y) => x >= 0 && y >= 0 && x < L.w && y < L.h && L.explored[y * L.w + x] && !isDrawnSolid(L.tiles[y * L.w + x]);
-    const rock = (x, y) => x < 0 || y < 0 || x >= L.w || y >= L.h || isDrawnSolid(L.tiles[y * L.w + x]);
     const put = (x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H) D[y * W + x] = c; };
     for (let cy = bb[1]; cy < bb[3]; cy++) for (let cx = bb[0]; cx < bb[2]; cx++) {
       if (!open(cx, cy)) continue;
@@ -554,11 +556,12 @@ export class Hud {
       for (let y = 0; y < z; y++) for (let x = 0; x < z; x++) D[(Y + y) * W + X + x] = f;
       if (isLadderTile(t) || isOneWayTile(t)) for (let x = 0; x < z; x++) D[Y * W + X + x] = plat;
     }
-    // the outline: on the rock side of each open cell's edges, so the open space keeps its size
+    // the outline: round the explored open space (rock or the unseen past it), drawn on the far side of each
+    // edge so the open space keeps its size; a door is open on both sides and so stays a gap
     for (let cy = bb[1]; cy < bb[3]; cy++) for (let cx = bb[0]; cx < bb[2]; cx++) {
       if (!open(cx, cy)) continue;
       const X = (cx - bb[0]) * z + 1, Y = (cy - bb[1]) * z + 1;
-      const up = rock(cx, cy - 1), dn = rock(cx, cy + 1), lf = rock(cx - 1, cy), rt = rock(cx + 1, cy);
+      const up = !open(cx, cy - 1), dn = !open(cx, cy + 1), lf = !open(cx - 1, cy), rt = !open(cx + 1, cy);
       if (up) for (let x = -1; x <= z; x++) put(X + x, Y - 1, line);
       if (dn) for (let x = -1; x <= z; x++) put(X + x, Y + z, line);
       if (lf) for (let y = -1; y <= z; y++) put(X - 1, Y + y, line);
@@ -582,7 +585,7 @@ export class Hud {
     this.rect(0, 0, VIEW_W, VIEW_H, '#04060a', 0.9);
     const side = 150, ax = 22, ay = 50, mw = VIEW_W - side - 50, mh = VIEW_H - ay - 30;
     this.framedPanel(ax - 8, ay - 8, mw + 16, mh + 16, '#2c3648', PANEL, 18);
-    const bb = this.miniBox || [0, 0, L.w, L.h], bw = bb[2] - bb[0], bh = bb[3] - bb[1];
+    const bb = this.openBox || [0, 0, L.w, L.h], bw = bb[2] - bb[0], bh = bb[3] - bb[1];
     const z = clamp(Math.floor(Math.min(mw / (bw * 1.3), mh / (bh * 1.3))), 1, 6);
     if (this.mapZ !== z || this.mapLevel !== L || (this.mapT -= this.dt || 0) <= 0 || !this.mapCv) { this.mapZ = z; this.mapLevel = L; this.mapT = 0.3; this.buildMap(g, z); }
     const ox = Math.round(ax + mw / 2 - bw * z / 2) - 1, oy = Math.round(ay + mh / 2 - bh * z / 2) - 1;
@@ -595,7 +598,7 @@ export class Hud {
     const toXY = (wx, wy) => [ox + 1 + (wx / T - bb[0]) * z, oy + 1 + (wy / T - bb[1]) * z];
     this.mapIcons(g, toXY, true);
     const [px, py] = toXY(p.x, p.y - 16);
-    this.rect(Math.round(px) - 2, Math.round(py) - 2, 4, 4, '#05070b', 0.9); this.rect(Math.round(px) - 1, Math.round(py) - 1, 2, 2, '#ffffff', 0.6 + Math.sin(g.realTime * 8) * 0.4);
+    this.rect(Math.round(px) - 3, Math.round(py) - 3, 6, 6, '#05070b', 0.9); this.rect(Math.round(px) - 2, Math.round(py) - 2, 4, 4, '#fff6dc', Math.sin(g.realTime * 8) > -0.4 ? 1 : 0.55);
     if (tp) {
       const d = tp.list[tp.sel], [tx, ty] = toXY(d.x, d.y - 12), r = 6 + Math.round(Math.sin(g.realTime * 6) * 1.5);
       const x0 = Math.round(tx) - r, y0 = Math.round(ty) - r;
@@ -750,14 +753,15 @@ export class Hud {
     // two columns sized to what they hold
     const col = Math.ceil(rows.length / 2), A = rows.slice(0, col), B = rows.slice(col), LH = 12;
     const kw = (list) => Math.max(...list.map(([k]) => this.width(k, 6.5))) + 10, dw = (list) => Math.max(...list.map(([, v]) => this.width(v, 6.5)));
-    const w1 = kw(A) + dw(A), w2 = B.length ? kw(B) + dw(B) : 0, gap = 30, pw = w1 + gap + w2 + 40, ph = col * LH + 34;
+    const w1 = kw(A) + dw(A), w2 = B.length ? kw(B) + dw(B) : 0, gap = 30, pw = w1 + gap + w2 + 40, ph = col * LH + 46;
     const bx = Math.round(cx - pw / 2 + 20), by = 236;
     if (!this.ornate(bx - 20, by - 18, pw, ph, 16, 0.94)) this.panel(bx - 20, by - 18, pw, ph, '#2c3648', 'rgba(6,8,13,0.7)');
     const put = (list, x0) => list.forEach(([k, v], i) => { const y = by + i * LH; this.text(k, x0, y, 6.5, GOLD); this.text(v, x0 + kw(list), y, 6.5, INK); });
     put(A, bx); put(B, bx + w1 + gap);
     const dj = dev === 'touch' ? 'Pad down + JUMP' : dev === 'pad' ? 'Down + A' : 'S + Space';
     const pl = dev === 'touch' ? 'pad down + ATK' : dev === 'pad' ? 'down + X' : 'S + J';
-    this.text(`${dj} drops through platforms  \u00b7  ${pl} (or down twice) in the air plunges`, cx, by + col * LH + 4, 6, DIM, 'center');
+    this.text(`${dj} drops through platforms`, cx, by + col * LH + 3, 6, DIM, 'center');
+    this.text(`${pl} (or down twice) in the air plunges`, cx, by + col * LH + 14, 6, DIM, 'center');
   }
 
   summary(g) {
@@ -803,7 +807,7 @@ export function pixelKeyArt() {
   const pts = [];
   for (let i = 0; i < d.length; i += 4 * 3) pts.push([d[i], d[i + 1], d[i + 2]]);
   let boxes = [pts];
-  while (boxes.length < 40) {
+  while (boxes.length < 64) {
     let bi = -1, br = -1, bc = 0;
     boxes.forEach((b, i) => { if (b.length < 2) return; for (let ch = 0; ch < 3; ch++) { let lo = 255, hi = 0; for (const p of b) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; } const r = (hi - lo) * Math.sqrt(b.length); if (r > br) { br = r; bi = i; bc = ch; } } });
     if (bi < 0) break;
@@ -820,7 +824,7 @@ export function pixelKeyArt() {
   };
   const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
   for (let y = 0; y < H; y++) for (let q = 0; q < W; q++) {
-    const i = (y * W + q) * 4, o = (BAYER[(y & 3) * 4 + (q & 3)] / 16 - 0.47) * 22;
+    const i = (y * W + q) * 4, o = (BAYER[(y & 3) * 4 + (q & 3)] / 16 - 0.47) * 9;
     const p = near(clamp(d[i] + o, 0, 255) | 0, clamp(d[i + 1] + o, 0, 255) | 0, clamp(d[i + 2] + o, 0, 255) | 0);
     d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
   }
@@ -829,18 +833,18 @@ export function pixelKeyArt() {
   return c;
 }
 // the title's shade: dark at the top (behind the logo) and the bottom (behind the controls), clear between,
-// in steps of a 4x4 dither so it stays pixels
+// in eight steps with a 4x4 dither between them, so it stays pixels
 let shadeCv = null;
 function titleShade() {
   if (shadeCv) return shadeCv;
   const W = VIEW_W, H = VIEW_H, c = shadeCv = makeCanvas(W, H), x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
   const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-  const at = (v) => { const k = [[0, 0.62], [0.2, 0.18], [0.36, 0.05], [0.52, 0.3], [0.64, 0.72], [1, 0.9]]; for (let i = 1; i < k.length; i++) if (v <= k[i][0]) { const u = (v - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u; } return 0.9; };
+  const at = (v) => { const k = [[0, 0.66], [0.18, 0.4], [0.31, 0.38], [0.42, 0.06], [0.52, 0.22], [0.64, 0.72], [1, 0.9]]; for (let i = 1; i < k.length; i++) if (v <= k[i][0]) { const u = (v - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u; } return 0.9; };
   for (let y = 0; y < H; y++) {
     const a = at(y / H);
     for (let q = 0; q < W; q++) {
-      // four levels of shade, the step between two picked by the dither
-      const lv = a * 4, lo = Math.floor(lv), f = lv - lo, th = (BAYER[(y & 3) * 4 + (q & 3)] + 0.5) / 16, s = Math.min(4, lo + (f > th ? 1 : 0)) / 4;
+      // eight levels of shade, the step between two picked by the dither
+      const lv = a * 8, lo = Math.floor(lv), f = lv - lo, th = (BAYER[(y & 3) * 4 + (q & 3)] + 0.5) / 16, s = Math.min(8, lo + (f > th ? 1 : 0)) / 8;
       const i = (y * W + q) * 4; d[i] = 3; d[i + 1] = 5; d[i + 2] = 9; d[i + 3] = Math.round(255 * s * 0.92);
     }
   }
@@ -924,8 +928,11 @@ function pixelOrnament(w) {
   for (const d of [20, Math.round(m * 0.55)]) {
     for (let y = -3; y <= 3; y++) for (let q = -1; q <= 1; q++) both(d + q, cy + y, Math.abs(y) === 3 || Math.abs(q) === 1 ? '#160c06' : y < 0 ? '#ffe090' : '#b07428');
   }
-  const SCROLL = ['.####.', '#....#', '#.##.#', '#.#..#', '#..#.#', '.##..#'];
-  for (let r = 0; r < SCROLL.length; r++) for (let q = 0; q < 6; q++) if (SCROLL[r][q] === '#') { both(30 + q, cy - 7 + r + (r > 2 ? 0 : 0), '#d8a040'); }
+  // small studs between them: a gold diamond on the rail
+  for (const d of [Math.round(m * 0.32), Math.round(m * 0.78)]) for (let y = -2; y <= 2; y++) for (let q = -2; q <= 2; q++) {
+    const a = Math.abs(y) + Math.abs(q);
+    if (a <= 2) both(d + q, cy + y, a === 2 ? '#160c06' : y < 0 || (y === 0 && q < 0) ? '#fff0c0' : '#c88a30');
+  }
   // the gem
   for (let y = -4; y <= 4; y++) for (let q = -4; q <= 4; q++) {
     const a = Math.abs(y) + Math.abs(q);
