@@ -118,6 +118,7 @@ function mirrored(img) {
 
 const LW = 1024;                       // layers repeat every 1024px
 
+function hexToRgbB(hex) { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
 function layerCanvas(w, h, draw) { const c = makeCanvas(w, h); draw(c.getContext('2d'), w, h); return c; }
 const R = (x, a, b, c, d) => x.fillRect(Math.round(a), Math.round(b), Math.round(c), Math.round(d));
 const cut = (x, fn) => { x.save(); x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000'; x.strokeStyle = '#000'; fn(); x.restore(); };
@@ -514,6 +515,13 @@ export class Background {
         for (let k = mx + bx; k < bx + bw; k += 512) x.drawImage(this.fog, Math.round(k), Math.round(hy - 40 + fy));
         x.globalAlpha = 1;
       }
+      // the biome's own backdrop, two planes deep
+      for (const A of V.arch) {
+        const c = A.c, cw = c.width;
+        let ax = -((ox * A.z + r(20 + A.z * 10) * cw) % cw); if (ax > 0) ax -= cw;
+        const ay = Math.round(hy - c.height * (0.5 + r(21) * 0.15) + py(A.z));
+        for (let k = ax; k < bx + bw; k += cw) if (k + cw > bx) x.drawImage(c, Math.round(k), ay);
+      }
       // mid: the hall beyond in two values
       if (V.mid) {
         const MW = V.mid.width;
@@ -596,7 +604,81 @@ export class Background {
     { const sx = shape.getContext('2d'), im = sx.getImageData(0, 0, HW, HH), d = im.data; for (let o = 3; o < d.length; o += 4) d[o] = d[o] > 110 ? 255 : 0; sx.putImageData(im, 0, 0); }
     const tint = (c) => layerCanvas(HW, HH, (x, w, h) => { x.drawImage(shape, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = c; x.fillRect(0, 0, w, h); });
     V.mid = layerCanvas(HW, HH, (x) => { const l = tint(lit); x.drawImage(l, -1, -1); x.drawImage(l, 0, -1); x.drawImage(l, -1, 0); x.drawImage(tint(body), 0, 0); });
+    // two more planes from the biome's own painted backdrop (its far and middle layers), sunk into the
+    // void's haze: the far one barely above it, the middle one a little darker with its lights kept, so a
+    // hole looks out over the biome's own halls, towers or works and not only the kit's piers
+    V.arch = [];
+    const src = this.art ? this.art.layers : [];
+    const [vr, vg, vb] = hexToRgbB(V.void[1]);
+    // each painting's values are remapped into the vista's own (luma lo at l0, rising k a step), keeping a
+    // little of its own colour about the void's hue
+    const fl = Math.max(1, 0.299 * vr + 0.587 * vg + 0.114 * vb);
+    for (const P of [{ k: 0, z: 0.55, lo: 10, hi: 64 * wk, sat: 0.4 }, { k: 1, z: 0.7, lo: 5, hi: 54 * wk, sat: 0.45 }]) {
+      const L = src[P.k]; if (!L || !L.c) continue;
+      const w = L.c.width, h = L.c.height, c = makeCanvas(w, h), x = c.getContext('2d');
+      x.drawImage(L.c, 0, 0);
+      const im = x.getImageData(0, 0, w, h), d = im.data, f = [vr, vg, vb];
+      // the painting's own range (its 4th to 97th percentile of luma) is stretched over lo..hi, so its
+      // structure reads even where it was painted pale and hazy
+      const hist = new Uint32Array(256); let tot = 0;
+      for (let o = 0; o < d.length; o += 16) if (d[o + 3] > 200) { hist[Math.round(0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2])]++; tot++; }
+      let l0 = 0, l1 = 255;
+      for (let i = 0, acc = 0; i < 256; i++) { acc += hist[i]; if (acc < tot * 0.04) l0 = i; if (acc < tot * 0.97) l1 = i; }
+      const kk = (P.hi - P.lo) / Math.max(20, l1 - l0);
+      for (let o = 0; o < d.length; o += 4) {
+        if (!d[o + 3]) continue;
+        const l = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2], tl = Math.min(P.hi * 1.3, P.lo + Math.max(0, l - l0) * kk), sk = tl / Math.max(1, l), hk = tl / fl;
+        for (let q = 0; q < 3; q++) { const hue = f[q] * hk; d[o + q] = Math.min(255, hue + (d[o + q] * sk - hue) * P.sat); }
+      }
+      x.putImageData(im, 0, 0);
+      V.arch.push({ c, z: P.z });
+    }
     return (this.vistaV = V);
+  }
+
+  // The depth seen where the rock is cut away and past the level's edges (Terrain.drawDeep): this biome's
+  // own backdrop, its far and middle planes greyed and sunk into a dim haze, at about 35% of their
+  // brightness over a floor that never goes to black, so a slab of rock reads as a slab with the city
+  // beyond it rather than a hole. Made once.
+  deepPlanes() {
+    if (this.deepP) return this.deepP;
+    const p = this.pal, src = this.art ? this.art.layers.map((L) => ({ c: L.c, z: L.z })) : (this.layers || []).map((L) => ({ c: L.c, z: L.z }));
+    const lum = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+    const [fr, fg, fb] = (() => { const h = mixHex(mixHex(p.deep || p.sky[0], p.haze, 0.22), '#000000', 0.1), n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; })();
+    // the haze it sinks into: the biome's deep colour, lifted to a set brightness (luma ~0.09)
+    const fl = Math.max(1, lum(fr, fg, fb)), fk = 22 / fl, fog = [fr * fk, fg * fk, fb * fk].map((v) => Math.min(255, v));
+    const out = [];
+    // far: the sky or the far hall, a glow over the haze; middle: the biome's architecture as dark shapes
+    // a step under it, their lit edges kept faintly, so the depth has a structure and not a flat fog
+    const plan = [{ k: 0, gain: 0.34, base: 1, sat: 0.35, z: 0.3 }, { k: 1, gain: 0.3, base: 0.9, sat: 0.4, z: 0.55 }];
+    for (const P of plan) {
+      const s = src[P.k]; if (!s) continue;
+      const w = s.c.width, h = s.c.height, c = makeCanvas(w, h), x = c.getContext('2d');
+      x.drawImage(s.c, 0, 0);
+      const im = x.getImageData(0, 0, w, h), d = im.data;
+      for (let o = 0; o < d.length; o += 4) {
+        if (!d[o + 3]) continue;
+        const l = lum(d[o], d[o + 1], d[o + 2]), lo = (o / 4 / w) / h;
+        // haze gathers low in the far plane
+        const hz = P.k ? 1 : 0.9 + lo * 0.25;
+        for (let q = 0; q < 3; q++) { const g = l + (d[o + q] - l) * P.sat; d[o + q] = (fog[q] * P.base + g * P.gain) * hz; }
+      }
+      x.putImageData(im, 0, 0);
+      out.push({ c, z: P.z });
+    }
+    return (this.deepP = { fog: `rgb(${fog.map((v) => Math.round(v)).join(',')})`, layers: out });
+  }
+  // Paint the depth into the masks already on dx (a canvas the size of the view).
+  drawDeep(dx, camX, camY, w, h, levelW, levelH) {
+    const D = this.deepPlanes(), fy = Math.min(1, Math.max(0, camY / Math.max(1, levelH - h)));
+    dx.globalCompositeOperation = 'source-in'; dx.globalAlpha = 1; dx.fillStyle = D.fog; dx.fillRect(0, 0, w, h);
+    dx.globalCompositeOperation = 'source-atop';
+    for (const L of D.layers) {
+      const c = L.c, cw = c.width;
+      let ox = -((camX * L.z) % cw); if (ox > 0) ox -= cw;
+      const oy = Math.round(-(c.height - h) * fy + (h - c.height) * 0.0);
+      for (let x = ox; x < w; x += cw) dx.drawImage(c, Math.round(x), oy);
+    }
   }
 
   // A flash washes over the backdrop only, so the rock and the actors stand out black against it. Out on
