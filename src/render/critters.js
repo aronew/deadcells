@@ -1,11 +1,56 @@
 // Harmless ambient life, placed by the decor pass (src/world/decor.js) to the kit's rules: rats on indoor
-// floors, crows on outdoor ones, and bat nests in big open air. All of them are black silhouettes; they
-// shy away from the hero and never touch the game.
+// floors, crows on outdoor ones, and bat nests in big open air. Each is a small hand-made pixel sprite in
+// three tones of its own material with a dark outline (never a flat black blot): a rat sniffs on a
+// two-frame idle, trots, and stretches out low when it bolts; a crow pecks on two frames and flaps off.
+// They shy away from the hero and never touch the game.
 import { T } from '../world/tiles.js';
 import { clamp, hash2 } from '../core/util.js';
+import { makeCanvas } from './art.js';
 
 const TAU = Math.PI * 2;
-const R = (ctx, x, y, w, h) => ctx.fillRect(Math.round(x), Math.round(y), w, h);
+
+// Sprites face right; o is the outline, d/m/h the shadow, lit and highlight tones, the rest accents.
+const PAL = {
+  rat: { o: '#17121a', d: '#4e3e42', m: '#76615a', h: '#a48a78', p: '#d0908c', t: '#8e6e68', e: '#fff0d0' },
+  crow: { o: '#0b0b14', d: '#232838', m: '#363e56', h: '#64709a', b: '#a89a7a', e: '#f0e6c0', l: '#5a5a66' },
+  bat: { o: '#100c18', d: '#33284a', m: '#54426e', h: '#7c6898', e: '#ff8a6a' },
+};
+// [palette, anchor x, rows]: the anchor is the sprite column over the critter's x; its feet are the last row.
+const ART = {
+  ratIdleA: ['rat', 6, ['........oo..', '...oooooppo.', '..ohhhhhmmeo', '.ommmmmmmmmpo', 'tooddddddoo..', 't..oo...oo...']],
+  ratIdleB: ['rat', 6, ['............', '...ooooooo..', '..ohhhhhmpo.', '.ommmmmmmmeo', 'tooddddddmmpo', 't..oo...oo...']],
+  ratRunA: ['rat', 6, ['.........oo.', '...oooooopp.o', '..ohhhhhhmmeo', 'tommmmmmmmmmpo', '.tooddddddoo.', '...o.o...o.o.']],
+  ratRunB: ['rat', 6, ['.........oo.', '...oooooopp.o', '..ohhhhhhmmeo', 'tommmmmmmmmmpo', '.tooddddddoo.', '....oo....oo.']],
+  ratFleeA: ['rat', 7, ['...........oo..', '....oooooooppoo', 'ttoohhhhhhhhmmeo', '...ommmmmmmmmmpo', '....ooddddddoo..', '..oo.........oo.']],
+  ratFleeB: ['rat', 7, ['...........oo..', '....oooooooppoo', 'ttoohhhhhhhhmmeo', '...ommmmmmmmmmpo', '....ooddddddoo..', '.......oo..oo...']],
+  crowStand: ['crow', 5, ['......ooo..', '.....ohmeo.', '.....ommmbbo', '..oooommoo..', '.ohhhmmmmo..', 'oommmmmmdo..', 'o.oddddoo...', '...ol.lo....', '...l..l.....']],
+  crowPeck: ['crow', 5, ['...........', '...........', '...oooo....', '.ohhhmmoooo.', 'oommmmmmhmeo', 'o.oddddmmmbbo', '...oddooo...', '...ol.lo....', '...l..l.....']],
+  crowUp: ['crow', 6, ['ooo......ooo', 'ohhoo..oohho', '.ommhooohmmo', '..odmmmmmeboo', '...oddddmmo..', '....oooooo...']],
+  crowDown: ['crow', 6, ['............', '....oooooo...', '..oohhmmmmeoo', '.ommmmmmmmbbo', 'ohmddooodmmho', 'ooo......ooo.']],
+  batUp: ['bat', 4, ['oo.....oo', 'ohoo.oohho', '.ommoemmo.', '..oommoo..', '....oo....']],
+  batDown: ['bat', 4, ['...o.o...', '..oohoo..', '.ohmemmho.', 'ommoddommo', 'oo.....oo.']],
+};
+const sprites = new Map();
+function sprite(name, dir) {
+  const k = name + (dir < 0 ? '<' : '>');
+  let s = sprites.get(k);
+  if (s) return s;
+  const [pal, ax, rows] = ART[name], P = PAL[pal];
+  const w = Math.max(...rows.map((r) => r.length)), h = rows.length;
+  const cv = makeCanvas(w, h), x = cv.getContext('2d');
+  for (let y = 0; y < h; y++) for (let i = 0; i < rows[y].length; i++) {
+    const c = P[rows[y][i]];
+    if (!c) continue;
+    x.fillStyle = c; x.fillRect(dir < 0 ? w - 1 - i : i, y, 1, 1);
+  }
+  s = { cv, w, h, ax: dir < 0 ? w - 1 - ax : ax };
+  sprites.set(k, s);
+  return s;
+}
+function put(ctx, name, dir, x, y) {
+  const s = sprite(name, dir);
+  ctx.drawImage(s.cv, Math.round(x) - s.ax, Math.round(y) - s.h);
+}
 
 export class Critters {
   constructor(decor) {
@@ -63,34 +108,23 @@ export class Critters {
   }
 
   draw(ctx, t, x0, y0, x1, y1) {
-    ctx.fillStyle = '#000';
     const vis = (x, y) => x > x0 && x < x1 && y > y0 && y < y1;
     for (const r of this.rats) {
       if (r.gone || !vis(r.x, r.y)) continue;
-      const x = r.x, y = r.y, f = r.dir, step = r.vx ? (Math.floor(r.t * 14) & 1) : 0;
-      R(ctx, x - 4, y - 4, 8, 3); R(ctx, x + f * 4 - (f < 0 ? 3 : 0), y - 4, 3, 2); R(ctx, x + f * 6 - (f < 0 ? 1 : 0), y - 3, 1, 1);
-      R(ctx, x - 3 + step, y - 1, 1, 1); R(ctx, x + 2 - step, y - 1, 1, 1);
-      // the tail
-      R(ctx, x - f * 5 - (f > 0 ? 3 : 0), y - 3, 3, 1); R(ctx, x - f * 8 - (f > 0 ? 2 : 0), y - 2, 2, 1);
+      const fast = Math.abs(r.vx) > 100, step = Math.floor(r.t * (fast ? 18 : 12)) & 1;
+      // at rest it lifts its nose and sniffs in little bursts
+      const sniff = (Math.floor(r.t * 7) & 1) && ((Math.floor(r.t * 0.9) + (r.seed | 0)) & 1);
+      const name = !r.vx ? (sniff ? 'ratIdleB' : 'ratIdleA') : fast ? (step ? 'ratFleeB' : 'ratFleeA') : (step ? 'ratRunB' : 'ratRunA');
+      put(ctx, name, r.dir, r.x, r.y);
     }
     for (const c of this.crows) {
       if (c.gone || !vis(c.x, c.y)) continue;
-      const x = c.x, y = c.y, f = c.dir;
-      if (!c.fly) {
-        const dip = c.peck > 0 ? 2 : 0;
-        R(ctx, x - 3, y - 7, 6, 4); R(ctx, x + f * 2 - 1, y - 9 + dip, 3, 3); R(ctx, x + f * 4 - (f < 0 ? 1 : 0), y - 8 + dip, 2, 1);
-        R(ctx, x - f * 4 - 1, y - 6, 2, 2); R(ctx, x - 1, y - 3, 1, 3); R(ctx, x + 1, y - 3, 1, 3);
-      } else {
-        const up = Math.sin(c.t * 22) > 0;
-        R(ctx, x - 2, y - 2, 5, 3); R(ctx, x + f * 3 - (f < 0 ? 1 : 0), y - 3, 2, 2);
-        if (up) { R(ctx, x - 6, y - 5, 4, 2); R(ctx, x + 2, y - 5, 4, 2); } else { R(ctx, x - 6, y, 4, 2); R(ctx, x + 2, y, 4, 2); }
-      }
+      if (!c.fly) put(ctx, c.peck > 0 && (Math.floor(c.peck * 14) & 1) ? 'crowPeck' : 'crowStand', c.dir, c.x, c.y);
+      else put(ctx, Math.sin(c.t * 22) > 0 ? 'crowUp' : 'crowDown', c.dir, c.x, c.y + 3);
     }
     for (const b of this.bats) {
       if (!vis(b.x, b.yy)) continue;
-      const up = Math.sin(b.t * 18 + b.a) > 0, x = b.x, y = b.yy;
-      R(ctx, x - 1, y - 1, 2, 2);
-      if (up) { R(ctx, x - 4, y - 3, 3, 1); R(ctx, x + 1, y - 3, 3, 1); } else { R(ctx, x - 4, y, 3, 1); R(ctx, x + 1, y, 3, 1); }
+      put(ctx, Math.sin(b.t * 18 + b.a) > 0 ? 'batUp' : 'batDown', 1, b.x, b.yy + 3);
     }
   }
 }
