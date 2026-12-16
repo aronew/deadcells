@@ -190,11 +190,17 @@ export function templateLibrary() {
 //     no combination fails the whole try, which restarts from the root
 //   * up to 2048 tries per map; 5 maps from the same tree, and the one with the fewest repeated
 //     templates wins
+//   * [kit] biome folders on top of a shared pool: a template already used in an earlier biome of the
+//     run costs CROSS_PENALTY (far less than a reuse inside the level). A shared template counts as
+//     used once already, since every biome draws from the shared pool, so a biome's own rooms come
+//     first; ctx.seen (template base -> uses in earlier biomes, see level.templates) adds the run's
+//     real history. The entrance takes one of the biome's own entrances whenever one fits, so the
+//     first screen of every biome is its own.
 // Optional dead-end counts by room and children, for tuning a biome script: collectStats(true).
 let STATS = null;
 export function collectStats(on) { STATS = on ? {} : null; return STATS; }
 export const MAX_TRIES = 2048, GENMAP_TRY = 5, BORDER = 15, ALTERNATIVES = 10;
-const USE_PENALTY = 200, REPEAT_PENALTY = 25000, SPREAD = 90, SKY = 1000;
+const USE_PENALTY = 200, CROSS_PENALTY = 60, REPEAT_PENALTY = 25000, SPREAD = 90, SKY = 1000;
 const CONSTRAINT = {
   All: () => true, NeverDown: (s) => s !== 'D', NeverUp: (s) => s !== 'U', NeverLeft: (s) => s !== 'L', NeverRight: (s) => s !== 'R',
   HorizontalOnly: (s) => s === 'L' || s === 'R', VerticalOnly: (s) => s === 'U' || s === 'D', HorizontalLevelDirOnly: (s) => s === 'R',
@@ -281,7 +287,17 @@ function taste(t, node, rng) {
   return 4 * Math.pow(rng.next(), 1 / w);
 }
 
-function tryMap(biome, nodes, pools, rng) {
+// Uses of a template in earlier biomes of the run (see CROSS_PENALTY). seen: a Map or a plain object
+// of template base -> uses, or a Set of bases.
+function crossUses(t, seen) {
+  let n = 0;
+  if (seen instanceof Map) n = seen.get(t.base) || 0;
+  else if (seen instanceof Set) n = seen.has(t.base) ? 1 : 0;
+  else if (seen) n = seen[t.base] || 0;
+  return t.biomes ? n : Math.max(1, n);
+}
+
+function tryMap(biome, nodes, pools, rng, seen) {
   const rooms = new Array(nodes.length).fill(null);
   const rects = [];                    // { x, y, w, h, node } rooms and the sky kept above open rooms
   const use = new Map();               // template base -> times used
@@ -324,7 +340,9 @@ function tryMap(biome, nodes, pools, rng) {
   const rootPool = pools[0].filter((t) => t.doors.filter((d) => d.kind !== 'enter').length >= root.children.length
     && root.children.every((c) => t.doors.some((d) => d.kind !== 'enter' && CONSTRAINT[nodes[c].constraint](d.dir))));
   if (!rootPool.length) return null;
-  const rt = rng.pick(rootPool);
+  // the first screen of a biome is its own entrance whenever one fits
+  const own = rootPool.filter((t) => t.biomes);
+  const rt = rng.pick(own.length ? own : rootPool);
   put({ node: 0, tpl: rt, x: 0, y: 0, w: rt.w, h: rt.h, use: rt.doors.map(() => -1), entry: -1, pdoor: -1 });
 
   // every way a child can hang on the parent's door pdi, best first
@@ -347,7 +365,7 @@ function tryMap(biome, nodes, pools, rng) {
         else { x = pw.x - cd.pos; y = P.y - t.h; }
         const r = { node: cid, tpl: t, x, y, w: t.w, h: t.h };
         if (!free(r)) return;
-        let score = -USE_PENALTY * ((use.get(t.base) || 0) + (t.kind === 'arena' ? arenas : 0));
+        let score = -USE_PENALTY * ((use.get(t.base) || 0) + (t.kind === 'arena' ? arenas : 0)) - CROSS_PENALTY * crossUses(t, seen);
         if (rooms.filter(Boolean).length > 5) {
           const ex = Math.max(0, box.x0 - x, x + t.w - box.x1), ey = Math.max(0, box.y0 - y, y + t.h - box.y1);
           if (box.x1 - box.x0 + ex > SPREAD || box.y1 - box.y0 + ey > SPREAD) score -= Math.hypot(ex, ey) / 10;
@@ -401,14 +419,14 @@ function tryMap(biome, nodes, pools, rng) {
 }
 
 // Best of GENMAP_TRY maps, each given up to MAX_TRIES tries. A map with no repeated template cannot
-// be beaten, so the search stops there.
-export function stitch(biome, nodes, rng) {
+// be beaten, so the search stops there. seen: the run's earlier uses of each template (CROSS_PENALTY).
+export function stitch(biome, nodes, rng, seen = null) {
   const pools = nodes.map((n) => poolFor(biome, n));
   let best = null, tries = 0, maps = 0;
   for (let m = 0; m < GENMAP_TRY; m++) {
     for (let t = 0; t < MAX_TRIES; t++) {
       tries++;
-      const r = tryMap(biome, nodes, pools, rng);
+      const r = tryMap(biome, nodes, pools, rng, seen);
       if (!r) continue;
       maps++;
       if (!best || r.score > best.score) best = r;
@@ -752,7 +770,7 @@ export function generateLevel(biome, seed, ctx = {}) {
     const difficulty = ctx.difficulty || 0;
     const tree = buildTree(biome, rng, difficulty, { restMinutes: ctx.restMinutes });
     const nodes = flattenTree(biome, tree);
-    const map = stitch(biome, nodes, rng);
+    const map = stitch(biome, nodes, rng, ctx.seen);
     if (!map) { lastErr = `no map after ${MAX_TRIES} tries`; continue; }
     let level;
     try {
@@ -770,6 +788,9 @@ export function generateLevel(biome, seed, ctx = {}) {
     level.maps = map.maps;
     level.repeats = map.repeats;
     level.nodeCount = nodes.length;
+    // the templates this level used (base -> rooms), for the run's history (ctx.seen of later biomes)
+    level.templates = {};
+    for (const r of level.rooms) if (r.base) level.templates[r.base] = (level.templates[r.base] || 0) + 1;
     return level;
   }
   throw new Error(`generateLevel(${biome.id}, ${seed}): ${lastErr}`);
