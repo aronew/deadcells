@@ -69,6 +69,8 @@ function begin(ctx, f) {
 }
 // a weapon at rest: the shared poses hold it hanging (about 2.25 rad); the swings and thrusts never come near it
 const atRest = (w) => w >= 1.9 && w <= 2.9;
+const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
+const NO_LAG = [null, null, null, [0, 0, null], [0, 0, null], [0, 0, null], [0, 0, null]];
 
 // ---------------------------------------------------------------- the Gaoler
 export function gaolerShapes(ctx, f) {
@@ -77,6 +79,8 @@ export function gaolerShapes(ctx, f) {
   const heat = clamp(f.heat || 0, 0, 1), hot = !!f.hot;
   const iron = L.plate, cloth = L.cloth, dark = L.dark, skin = L.skin, leather = L.leather, brass = L.trim;
   const drift = clamp(-(f.vx || 0) * f.facing / 160, -1, 1);
+  // what trails him (enemies.js bossLag): where his chest was 3..6 frames ago, from where it is now
+  const lag = f.lag || NO_LAG, l4 = lag[4], l5 = lag[5], l6 = lag[6];
   const hipX = p.hipX, hipY = p.hipY + (p.lift || 0), lean = p.lean;
   const ux = Math.sin(lean), uy = -Math.cos(lean);          // up the spine
   const fx = Math.cos(lean), fy = Math.sin(lean);            // out of the chest
@@ -106,8 +110,9 @@ export function gaolerShapes(ctx, f) {
   // --- the chain he drags: from the back of the belt to the floor behind him, a shackle at its end
   {
     const [cx0, cy0] = at(0.08, -6);
-    const tail = 8 + Math.max(0, drift) * 6 + Math.sin(t * 1.3) * 0.5;
-    const pts = [...quad(cx0, cy0, cx0 - 4, -0.6, cx0 - 9, -0.9, 8), cx0 - 9 - tail * 0.5, -0.9 + Math.sin(t * 2) * 0.1, cx0 - 9 - tail, -0.9];
+    // the slack swings after the body (5 frames behind) and the shackle drags along the floor after it (6)
+    const tail = 8 + Math.max(0, drift) * 6 + Math.sin(t * 1.3) * 0.5 + clamp(-l6[0], -3, 5) * 0.6;
+    const pts = [...quad(cx0, cy0, cx0 - 4 + l5[0] * 0.7, -0.6 + Math.min(0, l5[1]) * 0.4, cx0 - 9 + l5[0] * 0.3, -0.9, 8), cx0 - 9 - tail * 0.5, -0.9 + Math.sin(t * 2) * 0.1, cx0 - 9 - tail, -0.9];
     chain(ctx, pts, shade(iron, 0.86));
     disc(ctx, cx0 - 10.5 - tail, -2.1, 2.1, shade(iron, 0.7));
     cap(ctx, [cx0 - 9.6 - tail, -3.7, cx0 - 11.4 - tail, -3.7], 0.7, shade(iron, 0.95));
@@ -124,7 +129,7 @@ export function gaolerShapes(ctx, f) {
     ctx.fillStyle = L.cageIn; ctx.beginPath(); ctx.moveTo(-cW / 2, 0); ctx.lineTo(-cW / 2, -cH + 4.2);
     ctx.quadraticCurveTo(-cW / 2, -cH, 0, -cH); ctx.quadraticCurveTo(cW / 2, -cH, cW / 2, -cH + 4.2); ctx.lineTo(cW / 2, 0); ctx.closePath(); ctx.fill();
     // the lamp: a flame on a short chain from the crown of the cage, brighter in a wind-up, red when he rages
-    const sw = Math.sin(t * 1.7) * 0.5, lx = 0.4 + sw, ly = -cH * 0.42;
+    const sw = Math.sin(t * 1.7) * 0.5 + clamp(l4[0], -4, 4) * 0.25, lx = 0.4 + sw, ly = -cH * 0.42;
     cap(ctx, [0, -cH + 0.6, lx * 0.6, ly - 3.4], 0.5, shade(iron, 0.6));
     disc(ctx, lx, ly - 2.9, 1.1, shade(iron, 0.7));
     emit(ctx, true);
@@ -217,9 +222,12 @@ export function gaolerShapes(ctx, f) {
   const wx = armF[2], wy = armF[3];
   {
     ctx.group = G_WEAPON;
-    const rest = atRest(p.weapon), A = rest ? Math.PI / 2 + Math.sin(t * 1.9) * 0.12 + drift * 0.35 : p.weapon;
+    // at rest the keys hang and swing after the body (4 frames behind); swung, the chain and the keys come round
+    // after the haft, along where it pointed 4 frames ago
+    const rest = atRest(p.weapon), w4 = l4[2] ?? p.weapon;
+    const A = rest ? Math.PI / 2 + Math.sin(t * 1.9) * 0.12 + drift * 0.35 - clamp(l4[0] * 0.09, -0.7, 0.7) : atRest(w4) ? p.weapon : p.weapon + clamp(angDiff(w4, p.weapon), -0.9, 0.9) * 0.55;
     const dxw = Math.cos(A), dyw = Math.sin(A);
-    const hA = rest ? 1.2 : A;                                // at rest the haft points down and forward from the fist
+    const hA = rest ? 1.2 : p.weapon;                         // at rest the haft points down and forward from the fist
     const ex = wx + Math.cos(hA) * 4.6, ey = wy + Math.sin(hA) * 4.6;
     cap(ctx, [wx - Math.cos(hA) * 1.6, wy - Math.sin(hA) * 1.6, ex, ey], 1.7, L.haft);
     cap(ctx, [ex - Math.cos(hA) * 0.6, ey - Math.sin(hA) * 0.6, ex, ey], 2.1, shade(iron, 0.9));
@@ -278,6 +286,8 @@ export function hieroShapes(ctx, f) {
   const heat = clamp(f.heat || 0, 0, 1), hot = !!f.hot;
   const robe = L.cloth, under = L.dark, pale = L.coat, gold = L.stole, skin = L.skin;
   const drift = clamp(-(f.vx || 0) * f.facing / 180, -1, 1);
+  // what trails him (enemies.js bossLag): the hem 3 frames behind the body, the censers 4 and 6
+  const lag = f.lag || NO_LAG, l3 = lag[3], l4 = lag[4], l6 = lag[6];
   const hipX = p.hipX, hipY = p.hipY + (p.lift || 0), lean = p.lean;
   const sx = hipX + Math.sin(lean) * b.torso, sy = hipY - Math.cos(lean) * b.torso;
   const ha = lean + (p.head || 0);
@@ -303,8 +313,8 @@ export function hieroShapes(ctx, f) {
     emit(ctx, false);
   }
   // --- a censer floating at his back
-  const censer = (cx, cy, ph) => {
-    const y = cy + Math.sin(t * 1.6 + ph) * 1.3;
+  const censer = (cx0, cy, ph, lg) => {
+    const cx = cx0 + lg[0] * 0.8, y = cy + Math.sin(t * 1.6 + ph) * 1.3 + lg[1] * 0.8;
     chain(ctx, [cx, y - 6.5, cx, y - 2.2], shade(L.censer, 0.9), 1.2, 0.7);
     ring(ctx, cx, y - 7.2, 0.8, 0.6, shade(L.censer, 0.9));
     ctx.fillStyle = shade(L.censer, 1.15); ctx.beginPath(); ctx.ellipse(cx, y - 1.4, 1.9, 1.4, 0, Math.PI, TAU); ctx.closePath(); ctx.fill();
@@ -317,7 +327,7 @@ export function hieroShapes(ctx, f) {
       disc(ctx, cx + Math.sin(t * 2.3 + i * 2 + ph) * 1.2 * k, y - 8 - k * 6, 0.6 + k * 0.5, L.smoke);
     }
   };
-  censer(hipX - 12.5 - drift * 2, hipY - 12, 0);
+  censer(hipX - 12.5 - drift * 2, hipY - 12, 0, l4);
   // --- the back sleeve
   const sleeve = (arm, sh, col, cuff) => {
     const [ex, ey, wx, wy] = arm;
@@ -333,7 +343,7 @@ export function hieroShapes(ctx, f) {
   const fwd = Math.max(p.footF[0], p.footB[0]), bwd = Math.min(p.footF[0], p.footB[0]);
   const sway = Math.sin(t * 2.6) * 0.8;
   const hem = -0.4 + (p.lift || 0);
-  const hemF = fwd + 5 + sway * 0.4, hemB = bwd - 9.5 + drift * 7 + sway;
+  const hemF = fwd + 5 + sway * 0.4 + clamp(l3[0], -5, 5) * 0.45, hemB = bwd - 9.5 + drift * 7 + sway + clamp(l3[0], -5, 5) * 0.9;
   poly(ctx, [sx - 3.2, sy + 0.4, sx + 2.8, sy + 0.6, hipX + 3.6, hipY - 1, hipX + 4.6, hipY + 7, hemF, hem - 0.4, hemF - 2, hem,
     lerp(hemF, hemB, 0.5), hem + 0.2, hemB + 2, hem, hemB, hem - 0.6, hipX - 6 + drift * 3, hipY + 6, hipX - 4, hipY - 1], robe);
   // the deeper under-robe showing at the front of the hem, and the hem's gold border
@@ -407,9 +417,74 @@ export function hieroShapes(ctx, f) {
   disc(ctx, wx, wy, 1.15, skin);
   cap(ctx, [wx - 0.2, wy - 0.9, wx + 0.9, wy - 0.4], 0.6, skin);
   // --- the second censer, floating ahead and low
-  censer(hipX + 11.5 - drift * 2, hipY - 3.5, 2.1);
+  censer(hipX + 11.5 - drift * 2, hipY - 3.5, 2.1, l6);
   ctx.restore();
   return { headX: f.x + hx * f.facing * sc, headY: f.y + hy * sc, handX: f.x + wx * f.facing * sc, handY: f.y + wy * sc, top: (hy - mitreTop) * sc };
 }
 
 export const BOSS_RIGS = { gaoler: gaolerShapes, hierophant: hieroShapes };
+
+// ---------------------------------------------------------------- the whole body in a fight
+// The shared poses (rig.js) move the arms and the weapon; for a boss this puts the body behind them. It reads where
+// the move is from the boss's own attack state (A.t against the move's windup, active and recover: read, never
+// changed) and gives the pose its lean, crouch, squash and stretch:
+//  - the wind-up: a slow gather (a fifth of the coil) until the telegraph, then the coil itself over COIL s (about
+//    5 frames at 30 Hz), all inside the last TELE s before release (enemies.js AI.telegraph, the "!"): the body leans
+//    about 20 deg back from the blow (or down into it, for a backhand or a spell), sinks and squashes 10% (sy 0.9),
+//    and holds there, still squashing a little more, until the plant frame;
+//  - the release: over 2 frames the lean throws through to the other side (into the blow), a 6% stretch that
+//    decays over about 3 frames, held through the active part, then settled back over the recovery;
+//  - a breath when he is not mid-move: the chest up and down about 2.6 px on a 1.8 s cycle;
+//  - a recoil when struck: 3 frames of the body knocked back from the blow (the 3, 2, 1 px of the sprite's own
+//    offset are put on by enemies.js).
+const TELE = 0.32, COIL = 0.18, BREATH = 1.8, BREATH_PX = 1.3;
+const sm01 = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+// per kind of move: the lean at full coil and just after release (rad, + forward), the crouch at full coil and the
+// weight shift back (figure units)
+const KINDS = {
+  chop: { coil: -0.36, rel: 0.3, crouch: 2.4, back: 1.8 },      // overhead, back to front
+  rising: { coil: 0.32, rel: -0.24, crouch: 2.8, back: -0.8 },   // a backhand up from low in front
+  thrust: { coil: -0.34, rel: 0.36, crouch: 2.2, back: 2.4 },    // a bash, a charge, a lunge
+  cast: { coil: 0.3, rel: -0.22, crouch: 3.2, back: 0.6 },       // gathered in, then thrown open
+  throw: { coil: -0.38, rel: 0.3, crouch: 1.8, back: 1.8 },
+};
+export function bossMoveKind(a) {
+  if (a.anim === 'cast') return 'cast';
+  if (a.anim === 'throw') return 'throw';
+  if (a.anim === 'thrust') return 'thrust';
+  return (a.a1 ?? 1) - (a.a0 ?? -2.3) >= 0 ? 'chop' : 'rising';
+}
+const RECOIL = [[0.15, 1.4, 0.03], [0.09, 0.9, 0.02], [0.04, 0.4, 0.01]];
+// s: { A (the attack state, or null), t (the boss's clock), rec (recoil frame 0..2, or -1), recDir (+1: knocked
+// forward in figure space, -1: back), still (not mid-move or moving: breathe fully) }
+export function bossBody(L, p, s) {
+  const A = s.A, sc = L.scale || 1;
+  if (A) {
+    const a = A.a, W = a.windup, act = a.active ?? 0.12, rec = a.recover ?? 0.5, t = A.t, K = KINDS[bossMoveKind(a)];
+    const c0 = Math.max(0, W - TELE), cd = Math.min(COIL, Math.max(0.05, W - c0 - 0.04));
+    let lean, hx, hy, st;
+    if (t < W) {
+      const pre = c0 > 0 ? 0.2 * sm01(t / c0) : 0, k = sm01((t - c0) / cd);
+      const g = pre + (1 - pre) * k, sq = k * (0.86 + 0.14 * sm01((t - c0 - cd) / Math.max(0.01, W - c0 - cd)));
+      lean = K.coil * g; hx = -K.back * g; hy = K.crouch * sq;
+      p.sy *= 1 - 0.1 * sq; p.sx *= 1 + 0.07 * sq;
+      p.head = (p.head || 0) - K.coil * 0.4 * g;                  // the eyes stay on the target
+    } else {
+      const u = t - W, snap = sm01(u / 0.067), r = A.hold ? 0 : sm01((u - act) / Math.max(0.05, rec * 0.8));
+      st = 0.06 * (u < 0.067 ? snap : Math.exp(-(u - 0.067) / 0.09));
+      lean = lerp(K.coil, K.rel, snap) * (1 - r); hx = lerp(-K.back, K.back * 0.7, snap) * (1 - r); hy = lerp(K.crouch, -0.5, snap) * (1 - r);
+      if (bossMoveKind(a) === 'thrust') { p.sx *= 1 + st; p.sy *= 1 - st * 0.4; } else { p.sy *= 1 + st; p.sx *= 1 - st * 0.6; }
+      p.head = (p.head || 0) - K.rel * 0.3 * snap * (1 - r);
+    }
+    // the shared pose's own lean is the arms' business: the body's is this one
+    p.lean = (L.hunch || 0) + lean; p.hipX += hx; p.hipY += hy;
+  }
+  // the breath: fully when he stands, a little under a move
+  const br = Math.sin(s.t * TAU / BREATH), bk = A ? 0.25 : 1;
+  p.hipY -= br * BREATH_PX / sc * bk; p.lean -= br * 0.018 * bk; p.head = (p.head || 0) + br * 0.03 * bk;
+  if (s.rec >= 0 && s.rec < 3) {
+    const [rl, rx, rs] = RECOIL[s.rec], d = s.recDir || -1;
+    p.lean += d * rl; p.hipX += d * rx; p.head = (p.head || 0) + d * rl * 0.6; p.sy *= 1 - rs; p.sx *= 1 + rs;
+  }
+  return p;
+}

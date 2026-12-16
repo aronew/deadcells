@@ -389,6 +389,8 @@ export class Renderer {
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.bossShadows(ctx, g, LS, ox, oy, vis, false);
+    // the grass and tufts over the floors: behind the actors (terrain.js splitFloor)
+    this.terrain.draw(ctx, 'mid', ox, oy, RW, RH);
     {
       // only the part of the screen the actors cover, with room for their swings
       let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;

@@ -455,8 +455,8 @@ export class Terrain {
     // the depth beyond the rock, where it is cut away and past the level's edge, under the rock itself
     if (layer === 'front') this.drawDeep(ctx, camX, camY, vw, vh, c0, c1, r0, r1);
     for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
-      const ch = this.chunk(cx, cy);
-      ctx.drawImage(layer === 'back' ? ch.back : ch.front, cx * CPX - camX, cy * CPX - camY);
+      const ch = this.chunk(cx, cy), im = layer === 'back' ? ch.back : layer === 'mid' ? ch.mid : ch.front;
+      if (im) ctx.drawImage(im, cx * CPX - camX, cy * CPX - camY);
     }
     if (layer === 'front') this.drawGlow(ctx, camX, camY, c0, c1, r0, r1, 'glowF');
   }
@@ -540,6 +540,23 @@ export class Terrain {
     this.bakeFront(cx, cy, ch);
     // the kit's colour grading, once per bake (the renderer sets the biome's ramp and the layer scales)
     if (this.grade) { gradeCanvas(ch.back, this.grade.ramp, this.grade.back); gradeCanvas(ch.front, this.grade.ramp, this.grade.front); }
+    this.splitFloor(cx, cy, ch);
+  }
+  // What grows in the cell over a floor (grass, tufts, ferns, the floor's own top edge) goes on a layer of its
+  // own, ch.mid, drawn before the actors (draw(ctx, 'mid')), so feet stand in front of the grass rather than in it.
+  splitFloor(cx, cy, ch) {
+    const L = this.level, x0 = cx * CHUNK, y0 = cy * CHUNK, cells = [];
+    for (let y = y0; y < y0 + CHUNK; y++) for (let x = x0; x < x0 + CHUNK; x++) {
+      if (x < 0 || y < 0 || x >= L.w || y >= L.h - 1) continue;
+      const i = y * L.w + x, tile = L.tiles[i];
+      if (this.solid(x, y) || isOneWayTile(tile) || tile === SPIKE || (L.flags[i] & F_LIQUID) || !this.solid(x, y + 1)) continue;
+      cells.push((x - x0) * T, (y - y0) * T);
+    }
+    if (!cells.length) { ch.mid = null; return; }
+    const mid = ch.mid || (ch.mid = makeCanvas(CPX, CPX)), m = mid.getContext('2d'), f = ch.front.getContext('2d');
+    m.clearRect(0, 0, CPX, CPX);
+    for (let k = 0; k < cells.length; k += 2) m.drawImage(ch.front, cells[k], cells[k + 1], T, T, cells[k], cells[k + 1], T, T);
+    for (let k = 0; k < cells.length; k += 2) f.clearRect(cells[k], cells[k + 1], T, T);
   }
 
   // ------------------------------------------------------------ behind the actors

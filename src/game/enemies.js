@@ -16,6 +16,7 @@ import { SCALE, BREACH } from './scaling.js';
 import { diffStep } from '../world/world.js';
 import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, figureBox, renderFigure, renderCreature, biomeLook, CREATURES, DARKEN_AT } from '../render/rig.js';
 import { makeSprite, blitSprite, blitAccents, blitOutline, silhouette, sideFill, packHex } from '../render/pixel.js';
+import { bossBody } from '../render/bossrig.js';
 import { dropResonance, dropFood, dropBlueprint } from './entities.js';
 // a hit tints the sprite at most 60% (the rest of its own shading shows through) and keeps its dark outline,
 // so the pose still reads in the white frames
@@ -23,8 +24,21 @@ const FLASH_TINT = 0.6;
 // the white of a blow, frame by frame: small mobs, large sprites (1.5x the hero's height and up), bosses
 const HIT_CURVE = { mob: [0.85, 0.5, 0.25], large: [0.5, 0.5, 0.25], boss: [0.7, 0.5, 0.25] };
 const HIT_OUTLINE = packHex('#0a0a12', 235);
-// an elite's one line round it (drawEliteLine pulses it 70-100% at 1 Hz)
-const ELITE_LINE = packHex('#ff3a3a');
+// an elite's one line round it (drawEliteLine pulses it 70-100% at 1 Hz); on a mob dressed in red the line is two
+// tones, dark inside and red outside, so it stands apart from the red of the body
+const ELITE_LINE = packHex('#ff3a3a'), ELITE_LINE_RED = [packHex('#2a0606'), packHex('#ff3a3a')];
+const redCache = new Map();
+function redLook(hex) {
+  if (!hex) return false;
+  let v = redCache.get(hex);
+  if (v === undefined) {
+    const n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    const d = mx - mn, h = d === 0 ? 0 : mx === r ? ((((g - b) / d) % 6) + 6) % 6 * 60 : mx === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60;
+    v = mx === r && d / Math.max(1, mx) > 0.35 && (h <= 22 || h >= 335);
+    redCache.set(hex, v);
+  }
+  return v;
+}
 // how far each hat stands over the head's top (figure units): the health bar and the cel bands go by drawH
 const HAT_UP = { mitre: 10.5, candle: 9, cowl: 4.5, bellhelm: 7, spike: 2.5, helm: 1.5, hood: 0.5 };
 // elites keep at least this far apart (centre to centre, px): a soft push, so two never stand in one another
@@ -767,20 +781,27 @@ export class Enemy {
     const big = def.boss ? 1.6 : 1;
     // an elite: one 1-px red line round it (its outline, again, on a layer of its own: drawEliteLine puts it down
     // after the rim light, so no light tints it), unless a tell or a blow has the outline
-    const eliteLine = this.elite && !this.dead && !flash && !outline ? ELITE_LINE : 0;
+    const eliteLine = this.elite && !this.dead && !flash && !outline ? (def.look && (redLook(LOOKS[def.look].cloth) || redLook(LOOKS[def.look].trim)) ? ELITE_LINE_RED : ELITE_LINE) : 0;
     // the light it stands in (the renderer's measure, this frame): the dark band goes on the side away from the key
     // light, or over most of each part when no key light reaches it (not out in the open daylight)
     const lq = this.lq, lit = lq && lq.key >= 0.25 ? lq.dir : 0, unlit = !!lq && lq.key < 0.25 && !lq.open;
     const Wq = this.wallLevel(), dk = !!this.darkLook;
+    // a boss struck: three frames (at 30 Hz) of recoil, away from the hero, 3, 2 then 1 px, the body knocked back with it
+    let rk = -1;
+    if (def.boss && !this.dead && hitAge >= 0 && hitAge < 6) {
+      if (this.recFor !== this.hitFrame) { this.recFor = this.hitFrame; this.recDir = Math.sign(this.x - g.player.x) || -this.facing; }
+      rk = hitAge >> 1;
+    }
     const spr = this.spr || (this.spr = (() => { const b = this.spriteBox(); return makeSprite(b.W, b.H, b.ox, b.oy); })());
     const key = ((this.t * 30) | 0) + '|' + this.facing + '|' + ((flash * 8) | 0) + flashColor + (outline || '') + '|' + (A ? A.a.id + (A.released ? 'r' : 'w') : '') + '|'
       + (this.dead ? 'd' : '') + (this.stun > 0 ? 's' : '') + (this.staggerT > 0 ? 'g' : '') + (frozen ? 'f' : '') + (this.onGround ? 'o' : '') + (this.shieldGone ? 'x' : '') + (this.guardFlash > 0 ? 'b' : '')
-      + '|' + lit + (unlit ? 'u' : '') + Wq + (dk ? 'k' : '') + (eliteLine ? 'E' : '');
+      + '|' + lit + (unlit ? 'u' : '') + Wq + (dk ? 'k' : '') + (eliteLine ? 'E' : '') + (rk >= 0 ? 'R' + rk : '');
     const wall = this.wallHex(g);
     const fo = { outline, windK, windColor: windRGB, flashAmt, light: lit, dark: unlit, olLayer: eliteLine };
     this.celBaked = !!lq;
     let ax = this.x, ay = this.y;
     if (def.brain === 'flyer') ay = this.y - 6; else if (def.brain === 'ceiling') ay = this.anchorY;
+    if (rk >= 0) ax += this.recDir * (3 - rk);
     if (spr.key !== key) {
       spr.key = key;
       // how tall it is drawn, from its feet to the top of its head or hat (a heavy stands well over its hitbox):
@@ -797,9 +818,11 @@ export class Enemy {
       } else {
         const L = biomeLook(LOOKS[def.look], wall, Wq, dk);
         const pz = this.pose(L);
+        // a boss's whole body over its moves, its breath and its recoil (bossrig.js), and what trails behind it
+        if (def.boss && !frozen) bossBody(L, pz, { A: this.dead ? null : A, t: this.t, rec: rk, recDir: rk >= 0 ? this.recDir * this.facing : 0 });
         this.lastPose = pz;
         const f = { x: 0, y: 0, facing: this.facing, look: L, pose: pz, flash, flashColor, weapon: def.weapon, offhand: def.offhand, shield: this.shieldGone ? null : def.shield, t: this.t, vx: this.vx, vy: this.vy, scale: this.scale, hot: this.enraged, heat: windK,
-          shieldColor: L.shield || '#6f7986', shieldFlash: this.guardFlash > 0 ? 0.7 : 0 };
+          shieldColor: L.shield || '#6f7986', shieldFlash: this.guardFlash > 0 ? 0.7 : 0, lag: def.boss ? this.bossLag(pz, L) : null };
         if (def.shield && !this.dead) { pz.shieldUp = this.blocks(null, -this.facing) ? 1 : 0; if (pz.shieldUp) { pz.handB = [8, 2]; pz.off = 0; } }
         if (def.offhand === 'bow' && A && A.a.anim === 'shoot') { pz.off = A.aim ? clamp(Math.atan2(Math.sin(A.aim), Math.abs(Math.cos(A.aim))), -1, 1) : 0; pz.handB = [9, -1 + pz.off * 5]; pz.handF = [9 - (pz.draw || 0) * 8, -1 + pz.off * 2]; }
         const r = renderFigure(spr, f, fo);
@@ -836,6 +859,24 @@ export class Enemy {
       ctx.globalAlpha = 0.35; ctx.fillStyle = '#bfefff';
       ctx.fillRect(Math.round(this.x - this.w / 2 - 3), Math.round(this.y - this.h - 3), Math.round(this.w + 6), Math.round(this.h + 3)); ctx.globalAlpha = 1;
     }
+  }
+  // What trails a boss's body (the Gaoler's chain and keys, the Hierophant's censers and hem, the Bellfounder's
+  // apron): where his chest was 3 to 6 frames (30 Hz) ago against where it is now, in figure units (+x the way he
+  // faces), and the weapon's angle then. A ring of the last 8 frames; only the drawing reads it.
+  bossLag(p, L) {
+    const sc = (L.scale || 1) * this.scale, b = L.body, fi = Math.floor(this.t * 30);
+    const cx = this.x + this.facing * sc * (p.hipX + Math.sin(p.lean) * b.torso * 0.7) * (p.sx || 1), cy = this.y + sc * (p.hipY - Math.cos(p.lean) * b.torso * 0.7) * (p.sy || 1);
+    const H = this.lagH || (this.lagH = []);
+    if (!H.length || H[H.length - 1].fi !== fi) { if (H.length && (H[H.length - 1].fi > fi || fi - H[H.length - 1].fi > 8)) H.length = 0; H.push({ fi, x: cx, y: cy, w: p.weapon }); if (H.length > 8) H.shift(); }
+    else { const e = H[H.length - 1]; e.x = cx; e.y = cy; e.w = p.weapon; }
+    const out = this.lagOut || (this.lagOut = [null, null, null, [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+    for (let n = 3; n <= 6; n++) {
+      let e = H[0];
+      for (let i = H.length - 1; i >= 0; i--) if (H[i].fi <= fi - n) { e = H[i]; break; }
+      const o = out[n];
+      o[0] = clamp((e.x - cx) * this.facing / sc, -9, 9); o[1] = clamp((e.y - cy) / sc, -9, 9); o[2] = e.w;
+    }
+    return out;
   }
   // An elite's red line, after the rim light: pulsing 70-100% at 1 Hz.
   drawEliteLine(ctx) {

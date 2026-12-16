@@ -63,7 +63,8 @@ export function remapHeroPixels(d, W, H, name, size = 64) {
   const n = Math.floor(W / size), N = size * size;
   const cls = new Uint8Array(N), comp = new Int32Array(N), pc = new Int32Array(N), leg = new Uint8Array(N), stack = new Int32Array(N), out = new Uint8ClampedArray(N * 4);
   const tuft = new Uint8Array(N), tnew = new Int8Array(N);
-  const E = 0, DARK = 1, MID = 2, LIGHT = 3, SKIN = 4, WARM = 5;
+  // PAINT: pixels a tool drew at alpha 254 in their final colours (the run's legs, tools/hero/run10.py): kept as drawn
+  const E = 0, DARK = 1, MID = 2, LIGHT = 3, SKIN = 4, WARM = 5, PAINT = 6;
   const feet = size - 8;                                 // the row his feet stand on (ay)
   for (let f = 0; f < n; f++) {
     const at = (x, y) => ((y * W) + f * size + x) * 4;
@@ -73,6 +74,7 @@ export function remapHeroPixels(d, W, H, name, size = 64) {
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
       const i = at(x, y), r = d[i], g = d[i + 1], b = d[i + 2], k = y * size + x;
       if (d[i + 3] < 128) { cls[k] = E; continue; }
+      if (d[i + 3] === 254) { cls[k] = PAINT; continue; }
       const l = luma8(r, g, b);
       if (r - b > 40) { const sk = b >= 40 && r > 140; cls[k] = sk ? SKIN : WARM; if (sk) { fx += x; fy += y; fn++; } }
       else cls[k] = l < 51 ? DARK : l < 95 ? MID : LIGHT;
@@ -248,6 +250,7 @@ export function remapHeroPixels(d, W, H, name, size = 64) {
       if (tnew[k] >= 0) { const c = HAIR[tnew[k]]; out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2]; out[o + 3] = 255; continue; }
       if (tuft[k] === 1) { out[o + 3] = 0; continue; }
       if (cls[k] === E) continue;
+      if (cls[k] === PAINT) { out[o + 3] = 255; continue; }
       const r = d[i], g = d[i + 1], b = d[i + 2], l = luma8(r, g, b), lg = leg[k];
       if (trail && lg && y < feet - 3 && cls[k] !== LIGHT) {
         const up = lg === trail ? 1 : 0, cj = cut[lg];
@@ -263,10 +266,12 @@ export function remapHeroPixels(d, W, H, name, size = 64) {
       const cp = comp[k] >= 0 && !lg ? parts[comp[k]] : null;
       if (lg) { if (g >= r) { const c = steel(l * 1.04); out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2]; } continue; }
       if ((cp && cp.hair) || g < r) continue;            // his hair, and the warm greys, as painted
-      // plate: a cooler steel; the pauldron a touch brighter, with a lit top edge; the bracers a tone down
+      // plate: a cooler steel; the pauldron a touch brighter, with a lit top edge; the bracers a tone down. In the
+      // run all of it sits a ramp step lower, so the shoulder and the trailing arm are not a bright bar behind his head
       const isP = comp[k] === paul, ku = y > 0 ? k - size : -1;
       const top = isP && (ku < 0 || cls[ku] === E || (cls[ku] !== LIGHT && cls[ku] !== SKIN));
-      const c = steel(top ? Math.max(l * 1.0, 196) : isP ? l * 0.9 : l * 0.84);
+      const st = name === 'run' ? 0.84 : 1;
+      const c = steel(top ? Math.max(l * st, 196 * st) : isP ? l * 0.9 * st : l * 0.84 * st);
       out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
     }
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const i = at(x, y), o = (y * size + x) * 4; d[i] = out[o]; d[i + 1] = out[o + 1]; d[i + 2] = out[o + 2]; d[i + 3] = out[o + 3]; }
@@ -454,11 +459,18 @@ const XW = 96, XH = 84, XX = LOX - 48, XY = LOY - 76;
 const luma1 = (hex) => { const v = parseInt(hex.slice(1), 16); return luma8((v >> 16) & 255, (v >> 8) & 255, v & 255) / 255; };
 export const HERO_LIGHT = { mean: 0.42, floor: 0.36, maxLift: 0.3, band: 0.33 };
 const XRAY_COPY = 0.35;            // how much of his sprite shows through what covers him
+// what may set it off: nothing in the 8 rows over his feet counts (the grass, a puddle's surface, a floor's lip), and
+// it shows only once at least 12% of his body has been covered for 3 frames running (it goes once under 8%)
+const XRAY_FOOT = 8, XRAY_ON = 0.12, XRAY_OFF = 0.08, XRAY_FRAMES = 3, XRAY_FY = LOY - XY;
+const CW = XW >> 2, CH = Math.ceil(XH / 4);       // the coverage, measured at a quarter size
 export class HeroLayer {
   constructor() {
     const mk = (w = LW, h = LH) => { const c = makeCanvas(w, h), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return [c, x]; };
     [this.cv, this.cx] = mk(); [this.tmp, this.tx] = mk(); [this.ring, this.rx] = mk(XW, XH);
     [this.s0, this.s0x] = mk(XW, XH); [this.s1, this.s1x] = mk(XW, XH); [this.xr, this.xx] = mk(XW, XH); [this.xt, this.xtx] = mk(XW, XH);
+    [this.cA, this.cAx] = mk(XW, XH); [this.cB, this.cBx] = mk(XW, XH); [this.cS, this.cSx] = mk(CW * 2, CH);
+    this.cR = makeCanvas(CW * 2, CH); this.cRx = this.cR.getContext('2d', { willReadFrequently: true });
+    this.covN = 0; this.xon = false; this.cover = 0;
     this.on = false; this.bx = 0; this.by = 0; this.wx = 0; this.wy = 0;
     // every sheet remapped now, at load (the art is in by the time the renderer is made), not mid-run
     for (const n in HERO) heroSheet(n);
@@ -513,6 +525,29 @@ export class HeroLayer {
     }
     this.on = true; this.wx = wx; this.wy = wy;
   }
+  // How much of his body the mask covers (the covered part of his sprite, and all of it, each shrunk to a quarter
+  // on a canvas that is never read, then that small copy read back), and whether the x-ray shows this frame.
+  covered() {
+    const A = this.cAx, B = this.cBx, S = this.cSx, R = this.cRx;
+    A.globalCompositeOperation = 'copy'; A.globalAlpha = 1; A.drawImage(this.xt, 0, 0);
+    A.globalCompositeOperation = 'destination-in'; A.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
+    A.globalCompositeOperation = 'destination-over'; A.fillStyle = '#000000'; A.fillRect(0, 0, XW, XH);
+    B.globalCompositeOperation = 'copy'; B.globalAlpha = 1; B.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
+    B.globalCompositeOperation = 'source-in'; B.fillStyle = '#ffffff'; B.fillRect(0, 0, XW, XH);
+    B.globalCompositeOperation = 'destination-over'; B.fillStyle = '#000000'; B.fillRect(0, 0, XW, XH);
+    S.globalCompositeOperation = 'copy'; S.imageSmoothingEnabled = true; S.imageSmoothingQuality = 'high';
+    S.drawImage(this.cA, 0, 0, XW, XH, 0, 0, CW, CH);
+    S.globalCompositeOperation = 'source-over'; S.drawImage(this.cB, 0, 0, XW, XH, CW, 0, CW, CH);
+    for (const x of [A, B]) x.globalCompositeOperation = 'source-over';
+    R.globalCompositeOperation = 'copy'; R.drawImage(this.cS, 0, 0);
+    const d = R.getImageData(0, 0, CW * 2, CH).data;
+    let cov = 0, body = 0;
+    for (let y = 0; y < CH; y++) for (let x = 0; x < CW; x++) { const i = (y * CW * 2 + x) * 4; cov += d[i]; body += d[i + CW * 4]; }
+    const c = this.cover = body > 0 ? cov / body : 0;
+    this.covN = c >= XRAY_ON ? this.covN + 1 : 0;
+    this.xon = this.xon ? c >= XRAY_OFF : this.covN >= XRAY_FRAMES;
+    return this.xon;
+  }
   copy() { const t = this.tx; t.globalCompositeOperation = 'source-over'; t.globalAlpha = 1; t.clearRect(0, 0, LW, LH); t.drawImage(this.cv, 0, 0); }
   // the frame round him, before (i = 0) and after (i = 1) what may cover him is drawn; (ox, oy): the view
   snap(cv, i, ox, oy) {
@@ -538,6 +573,9 @@ export class HeroLayer {
       S.globalCompositeOperation = 'copy'; S.drawImage(this.xt, 0, 0);
       G.globalCompositeOperation = 'lighter'; G.drawImage(this.s0, 0, 0);
     }
+    // nothing at his feet counts
+    G.globalCompositeOperation = 'source-over'; G.fillStyle = '#000000'; G.fillRect(0, XRAY_FY - XRAY_FOOT, XW, XH);
+    if (!this.covered()) { S.globalCompositeOperation = 'source-over'; G.globalCompositeOperation = 'source-over'; D.globalCompositeOperation = 'source-over'; return; }
     // the colour: his sprite at 35% and the outline, over black, times the mask (xr)
     X.globalCompositeOperation = 'source-over'; X.globalAlpha = 1; X.fillStyle = '#000000'; X.fillRect(0, 0, XW, XH);
     X.globalAlpha = A; X.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
