@@ -468,3 +468,47 @@ const VISUALS = {
   lull: { floorJunk: 0.45, wallJunk: 0.14, vegetation: 0.45, floorStamps: 1, wallStamp: 0.34 },
 };
 for (const [id, v] of Object.entries(VISUALS)) if (BIOMES[id]) BIOMES[id].visuals = v;
+
+// Light and colour per biome (src/render/lighting.js, the renderer, the lamps in game/props.js).
+//   ramp     the kit's grading ramp: 5 stops dark to light (makeRamp puts them at luma 0.10-0.59), made to
+//            cross hue so a scene is never one colour: its shadows, mids and highlights sit 80-140 deg
+//            apart. Backdrops take it at `grade`, the back walls and the rock at the kit's playfield /
+//            front-wall 0.4, characters never.
+//   shadow   the hue the ambient leans to (the ramp's dark end), shadowK how far
+//   warm     the colour of the biome's flames, pulled toward the ramp's highlight end
+//   accent   one complementary accent light, a small glowing thing on the walls and floors (props.js
+//            'glim'): its kind and colour
+//   lamps    the mounts a template's lamp marker tries, in order (hang from a ceiling, on a wall, on the
+//            floor below), and what stands on each: the kit's presets, lantern 200/1.8 (swinging), torch
+//            160/2, candle 115/4, brazier 200/2
+const LIGHTS = {
+  undercroft: { ramp: ['#141a3c', '#253f6e', '#3d6c86', '#6e9e98', '#d6d8b0'], grade: 0.8, shadow: '#1e2a66', warm: '#ffa850', accent: { kind: 'brazier', color: '#ff8a3a' },
+    lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
+  rookery: { ramp: ['#2a1838', '#5a2a4a', '#a04a5a', '#e08a6a', '#ffd8a0'], grade: 0.6, shadow: '#3a2050', warm: '#ffc070', accent: { kind: 'crystal', color: '#6ae0d8' },
+    lamps: { order: ['wall', 'floor', 'hang'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
+  sump: { ramp: ['#0b1a22', '#15383c', '#2f5a35', '#6b8a3a', '#d8d27a'], grade: 0.8, shadow: '#0b2a36', warm: '#ffb24a', accent: { kind: 'fungus', color: '#ff4ad8' },
+    lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
+  founder: { ramp: ['#1e0a1e', '#4a1020', '#8a2a1a', '#d0662a', '#ffc070'], grade: 0.7, shadow: '#2a0c2a', warm: '#ffb050', accent: { kind: 'coolant', color: '#3ad8ff' },
+    lamps: { order: ['floor', 'wall', 'hang'], hang: 'torch', wall: 'torch', floor: 'brazier' } },
+  foundry: { ramp: ['#2a1424', '#5a1a1a', '#a04a1e', '#e08a2a', '#ffd86a'], grade: 0.7, shadow: '#2e1430', warm: '#ffb040', accent: { kind: 'coolant', color: '#3ae8ff' },
+    lamps: { order: ['floor', 'hang', 'wall'], hang: 'torch', wall: 'torch', floor: 'brazier' } },
+  reliquary: { ramp: ['#121634', '#34245e', '#663a78', '#a87088', '#ecd090'], grade: 0.8, shadow: '#1c1a50', warm: '#ffd27a', accent: { kind: 'crystal', color: '#6af0c8' },
+    lamps: { order: ['floor', 'wall', 'hang'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
+  chandlery: { ramp: ['#1a1428', '#3e2418', '#7a4a1e', '#c8842e', '#ffe0a0'], grade: 0.8, shadow: '#20203e', warm: '#ffd070', accent: { kind: 'ghost', color: '#7ab0ff' },
+    lamps: { order: ['hang', 'wall', 'floor'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
+  gallows: { ramp: ['#0e0c26', '#2a2450', '#4e4478', '#8a7aa8', '#ead2b8'], grade: 0.6, shadow: '#1c1848', warm: '#ffb060', accent: { kind: 'brazier', color: '#ff7a3a' },
+    lamps: { order: ['wall', 'floor', 'hang'], hang: 'lantern', wall: 'torch', floor: 'torch' } },
+  weir: { ramp: ['#08182a', '#0e3446', '#1e6a6a', '#5aa890', '#d8ecc0'], grade: 0.8, shadow: '#0a1e3a', warm: '#ffb060', accent: { kind: 'brazier', color: '#ff8a4a' },
+    lamps: { order: ['hang', 'floor', 'wall'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
+  scriptorium: { ramp: ['#1c1020', '#3e2014', '#74401e', '#c08048', '#f8e0b0'], grade: 0.8, shadow: '#24183a', warm: '#ffd080', accent: { kind: 'ghost', color: '#5ad0e0' },
+    lamps: { order: ['wall', 'floor', 'hang'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
+  gaol: { ramp: ['#0c1018', '#1e2a36', '#3e4e5a', '#7a8478', '#e0c898'], grade: 0.8, shadow: '#141e30', warm: '#ffa848', accent: { kind: 'brazier', color: '#ff7a30' },
+    lamps: { order: ['wall', 'floor', 'hang'], hang: 'torch', wall: 'torch', floor: 'torch' } },
+  bellframe: { ramp: ['#0c1028', '#1e2c50', '#3e5478', '#8a8a86', '#f0d8a0'], grade: 0.8, shadow: '#141c44', warm: '#ffc060', accent: { kind: 'brazier', color: '#ff9a40' },
+    lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
+  crown: { ramp: ['#060e28', '#0e3052', '#1e6a80', '#6ab4b4', '#e8f0d8'], grade: 0.6, shadow: '#0a1640', warm: '#ffc070', accent: { kind: 'brazier', color: '#ffa040' },
+    lamps: { order: ['floor', 'wall', 'hang'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
+  lull: { ramp: ['#081a24', '#12404a', '#2a7068', '#70a888', '#e8ecc0'], grade: 0.6, shadow: '#0c2438', warm: '#ffd090', accent: { kind: 'crystal', color: '#7ae8d0' },
+    lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
+};
+for (const [id, v] of Object.entries(LIGHTS)) if (BIOMES[id]) BIOMES[id].visuals = { ...(BIOMES[id].visuals || {}), ...v };

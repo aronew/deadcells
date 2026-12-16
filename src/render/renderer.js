@@ -5,7 +5,7 @@ import { clamp, lerp, TAU, damp, mixHex, easeOut, easeOut3 } from '../core/util.
 import { T, F_LIQUID } from '../world/tiles.js';
 import { Terrain } from './terrain.js';
 import { makeCanvas } from './art.js';
-import { Background } from './background.js';
+import { Background, makeRamp } from './background.js';
 import { drawFigure } from './rig.js';
 import { drawHero } from './hero.js';
 import { drawProjectile, drawZone, drawTrap, drawPickup } from '../game/entities.js';
@@ -14,13 +14,15 @@ import { Critters } from './critters.js';
 import { WindowLight } from './windows.js';
 import { Foreground } from './foreground.js';
 import { KIT, flicker } from '../world/decor.js';
-import { Lighting, LIGHT, lightAt, luma } from './lighting.js';
+import { Lighting, LIGHT, lightAt, luma, occluded, falloff } from './lighting.js';
 import * as VFX from './vfx.js';
 
 export const VIEW_W = 640;
 export const VIEW_H = 360;
 const LIGHT_DIV = 2;
 const RW = VIEW_W + 1, RH = VIEW_H + 1;
+// [m] the kit's gradientScale by layer (backgrounds take the biome's own `grade`, see background.js)
+const GRADE = { playfield: 0.4, props: 0.2, frontWalls: 0.4, characters: 0 };
 
 const lightSprites = new Map();
 function lightSprite(color) {
@@ -74,6 +76,9 @@ export class Renderer {
   setLevel(g) {
     const pal = g.palette;
     this.terrain = new Terrain(g.level, pal);
+    // the kit's colour grading: the back walls (playfield) and the rock in front at 0.4, baked with each chunk
+    const vis = g.level.biomeDef.visuals || {};
+    if (vis.ramp) this.terrain.grade = { ramp: makeRamp(vis.ramp), back: vis.gradePlay ?? GRADE.playfield, front: vis.gradeFront ?? GRADE.frontWalls };
     this.bg = new Background(g.level.biomeDef, RW, RH);
     this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc');
     // the decor pass's lights (room lights, cliff-edge highlights, overhangs, water), filed by 256-px cell
@@ -160,7 +165,8 @@ export class Renderer {
     pc.setTransform(1, 0, 0, 1, 0, 0); pc.clearRect(0, 0, RW, RH); pc.translate(-ox, -oy);
     for (const pr of g.props) {
       if (pr.dead || !vis(pr) || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
-      pr.draw(pc, g); grow(pr.x - 70, pr.y - 110, 140, 130);
+      pr.draw(pc, g);
+      if (pr.box) grow(pr.box[0], pr.box[1], pr.box[2], pr.box[3]); else grow(pr.x - 70, pr.y - 110, 140, 130);
     }
     for (const z of g.zones) { drawZone(pc, z, time); grow(z.x - z.w / 2 - 40, z.y - (z.h || 0) - 60, z.w + 80, (z.h || 0) + 90); }
     for (const tr of g.traps) { drawTrap(pc, tr, time); grow(tr.x - 60, tr.y - 80, 120, 120); }
@@ -192,6 +198,7 @@ export class Renderer {
       if (p.curse > 0 && Math.random() < 0.3) fx.part({ x: p.x + (Math.random() - 0.5) * 12, y: p.y - Math.random() * 34, vx: 0, vy: -24, life: 0.6, max: 0.6, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
     }
     this.toonBands(ac, cast, LS);
+    this.rimLight(ac, cast, LS, ox, oy);
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     {
@@ -319,9 +326,9 @@ export class Renderer {
     for (const pr of g.props) {
       if (pr.dead || pr.x < x0 - 300 || pr.x > x1 + 300 || pr.y < y0 - 300 || pr.y > y1 + 300 || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
       const li = pr.light(g); if (!li) continue;
-      push({ x: li.x, y: li.y, r: li.r, i: li.i ?? 1, color: li.color, cast: !!li.cast, key: li.cast ? pr : undefined, depth: li.depth });
+      push({ x: li.x, y: li.y, r: li.r, i: li.i ?? 1, color: li.color, cast: !!li.cast, key: li.cast ? pr : undefined, depth: li.depth, flame: !!li.flame });
     }
-    for (const z of g.zones) if (z.type === 'fire') push({ x: z.x, y: z.y - 6, r: z.w * 1.3, i: 1.4, color: '#ff9a4a' });
+    for (const z of g.zones) if (z.type === 'fire') push({ x: z.x, y: z.y - 6, r: z.w * 1.3, i: 1.4, color: '#ff9a4a', flame: true });
     // the decor lights; a quarter of them flicker by the kit's formula, phases one radian apart
     const ox = this.ox, oy = this.oy;
     for (let gy = Math.floor((oy - 300) / 256); gy <= Math.floor((oy + RH + 300) / 256); gy++) for (let gx = Math.floor((ox - 300) / 256); gx <= Math.floor((ox + RW + 300) / 256); gx++) {
@@ -329,8 +336,9 @@ export class Renderer {
       for (const l of ls) {
         if (l.x < x0 - l.r || l.x > x1 + l.r || l.y < y0 - l.r || l.y > y1 + l.r || L.hiddenAtPx(l.x, l.y)) continue;
         if (l.elite && !g.enemies.some((e) => e.elite && !e.dead && e.room === l.room)) continue;
-        const base = l.i ?? 1;
-        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: l.color, depth: l.depth, cast: true, key: l });
+        const base = l.i ?? 1, glint = l.why === 'cliff edge' || l.why === 'overhang';
+        // the edge highlights are glints for the eye, not lamps: no bloom, no rim on the actors
+        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: l.color, depth: l.depth, cast: true, key: l, ...(glint ? { bloom: false, rim: false } : {}) });
       }
     }
     // pickups glow: currency 100 px / 6, gold 11 cells
@@ -340,11 +348,11 @@ export class Renderer {
       else if (c.type === 'gem') push({ x: c.x, y: c.y - 8, r: 11 * T, i: 1, color: '#ffd76a' });
     }
     // lights that ride on actors follow with a speed-scaled lerp and fade x0.97 a frame once it dies
-    const want = (e, x, y, r, i, color, cast) => {
+    const want = (e, x, y, r, i, color, cast, bloom) => {
       let st = this.entLights.get(e);
       if (!st) { st = { x, y, a: 1 }; this.entLights.set(e, st); }
       const k = clamp(0.3 + Math.hypot(e.vx || 0, e.vy || 0) / 400, 0.3, 1);
-      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.seen = this.frameNo;
+      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.bloom = bloom; st.seen = this.frameNo;
     };
     this.frameNo = (this.frameNo || 0) + 1;
     for (const e of g.enemies) {
@@ -355,10 +363,11 @@ export class Renderer {
       else if (e.type === 'thrall' || e.type === 'tallow') want(e, e.x, e.y - e.h * 0.8, LIGHT.entity.r, LIGHT.entity.i, '#ffb060');
     }
     // the hero's own light: 250 px, intensity 1, shadows cut every frame
-    if (!g.hidePlayer && !p.dead) want(p, p.x, p.y - 20, KIT.light.hero.r, KIT.light.hero.i, mixHex(g.palette.torch, '#ffffff', 0.5), true);
+    // (it lights the walls around him, but is left out of the bloom: no wash follows him about)
+    if (!g.hidePlayer && !p.dead) want(p, p.x, p.y - 20, KIT.light.hero.r, KIT.light.hero.i, mixHex(g.palette.torch, '#ffffff', 0.5), true, false);
     for (const [e, st] of this.entLights) {
       if (st.seen !== this.frameNo) { st.a *= LIGHT.deathFade; if (st.a < 0.02) { this.entLights.delete(e); continue; } }
-      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast });
+      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, owner: e });
     }
     // shots: 5 cells, 1.2
     for (const s of g.projectiles) if (s.glow && vis(s)) push({ x: s.x, y: s.y, r: LIGHT.projectile.r, i: LIGHT.projectile.i, color: s.color });
@@ -380,6 +389,43 @@ export class Renderer {
       const dir = q.dir || 1, gr = ac.createLinearGradient(e.x + dir * bw / 2, 0, e.x - dir * bw / 2, 0);
       gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0)'); gr.addColorStop(0.58, toon); gr.addColorStop(1, toon);
       ac.globalAlpha = LIGHT.celDark; ac.fillStyle = gr; ac.fillRect(bx, by, bw, bh);
+    }
+    ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
+  }
+
+  // The rim: a 1-px edge in the colour of the strongest light near an actor (not its own), on the side
+  // that faces it, so a figure reads against the wall it stands in front of and takes the room's colour.
+  // The figure's silhouette is filled with the light's colour, then a copy shifted one pixel away from
+  // the light cuts its inside out: what is left is the edge the light falls on.
+  rimLight(ac, cast, LS, ox, oy) {
+    const S = this.lighting.S;
+    let rc = this.rimCv, rx = this.rimCx;
+    for (const e of cast) {
+      const cx = e.x, cy = e.y - e.h / 2;
+      let best = null, bv = 0.22;
+      for (const l of LS) {
+        if (l.owner === e || l.rim === false) continue;
+        const dx = l.x - cx, dy = l.y - cy, d = Math.hypot(dx, dy);
+        if (d >= l.r || d < 6) continue;
+        const v = l.i * LIGHT.gain * falloff(d, l.r) * (0.4 + (l.luma ?? 1) * 0.6);
+        if (v <= bv || (l.cast !== false && S && occluded(S, l.x, l.y, cx, cy))) continue;
+        best = l; bv = v;
+      }
+      if (!best) continue;
+      const dx = best.x - cx, dy = best.y - cy, d = Math.hypot(dx, dy);
+      const sx = Math.abs(dx) > d * 0.38 ? Math.sign(dx) : 0, sy = Math.abs(dy) > d * 0.38 ? Math.sign(dy) : 0;
+      const pad = 16, bx = Math.floor(cx - e.w / 2 - pad - ox), by = Math.floor(e.y - e.h - pad - oy), bw = Math.ceil(e.w + pad * 2), bh = Math.ceil(e.h + pad + 6);
+      if (bx + bw <= 0 || by + bh <= 0 || bx >= RW || by >= RH) continue;
+      if (!rc || rc.width < bw || rc.height < bh) { rc = this.rimCv = makeCanvas(Math.max(bw, 96), Math.max(bh, 96)); rx = this.rimCx = rc.getContext('2d'); rx.imageSmoothingEnabled = false; }
+      rx.globalCompositeOperation = 'source-over'; rx.globalAlpha = 1; rx.clearRect(0, 0, bw, bh);
+      rx.drawImage(this.actCv, bx, by, bw, bh, 0, 0, bw, bh);
+      rx.globalCompositeOperation = 'source-in'; rx.fillStyle = mixHex(best.color, '#ffffff', 0.3); rx.fillRect(0, 0, bw, bh);
+      rx.globalCompositeOperation = 'destination-out';
+      rx.drawImage(this.actCv, bx, by, bw, bh, -sx, -sy, bw, bh);
+      ac.save(); ac.setTransform(1, 0, 0, 1, 0, 0);
+      ac.globalCompositeOperation = 'source-atop'; ac.globalAlpha = clamp(0.35 + bv * 0.35, 0.35, 0.85);
+      ac.drawImage(rc, 0, 0, bw, bh, bx, by, bw, bh);
+      ac.restore();
     }
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
   }

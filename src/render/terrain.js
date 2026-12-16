@@ -293,6 +293,8 @@ export class Terrain {
   bake(cx, cy, ch) {
     this.bakeBack(cx, cy, ch);
     this.bakeFront(cx, cy, ch);
+    // the kit's colour grading, once per bake (the renderer sets the biome's ramp and the layer scales)
+    if (this.grade) { gradeCanvas(ch.back, this.grade.ramp, this.grade.back); gradeCanvas(ch.front, this.grade.ramp, this.grade.front); }
   }
 
   // ------------------------------------------------------------ behind the actors

@@ -34,11 +34,15 @@ export const KIT = {
   corners: { min: 3, big: 6, scan: 8 },
   light: {
     torch: { r: 160, i: 2 }, lantern: { r: 200, i: 1.8 }, candle: { r: 115, i: 4 }, brazier: { r: 200, i: 2 }, fill: { r: 160, i: 0.8 },
-    hero: { r: 250, i: 1 }, highlight: { r: 72, i: 1, depth: 0.9 }, elite: { r: 240, i: 1.8 }, exit: { r: 140, i: 1.5 },
+    hero: { r: 250, i: 1 }, highlight: { r: 72, i: 0.7, depth: 0.9 }, elite: { r: 240, i: 1.8 }, exit: { r: 140, i: 1.5 },
     teleport: { r: 200, i: 0.7 }, teleportOn: { r: 240, i: 4 }, eliteShrine: { r: 160, i: 2 }, shop: { r: 160, i: 0.8 },
     fountain: { r: 250, i: 2 }, fountainEmpty: { r: 200, i: 0.5 }, currency: { r: 100, i: 6 }, rare: { r: 200, i: 7 }, legendary: { r: 160, i: 2.2 },
+    itemAltar: { r: 65, i: 2.2 }, boss: { r: 300, i: 5 }, bossOff: { r: 150, i: 3 },
+    // the biomes' accent glows (fungus, coolant, crystal): inside the measured preset range (radius p25-p75
+    // 100-200 px, intensity 1.5-3)
+    glow: { r: 150, i: 1.6 },
   },
-  flickerShare: 0.25, decorLightSpacing: 144, candleSpacing: 96,
+  flickerShare: 0.25, decorLightSpacing: 144, candleSpacing: 96, accentSpacing: 192, accentCells: 200,
 };
 // A light's intensity as the alpha the renderer screens its light sprite with (a torch, intensity 2, is 0.95).
 export const lightAlpha = (i) => Math.min(1.1, 0.25 + 0.35 * i);
@@ -452,7 +456,7 @@ export function dressLevel(level, biome, seed = level.seed) {
     kept.push(s); set(cx, cy, K.WallUsed); return true;
   });
   for (const s of newSpawns) { if (!kept.some((k) => Math.hypot(k.x - s.x, k.y - s.y) < KIT.decorLightSpacing * 0.5)) { kept.push(s); level.spawns.push(s); } }
-  const candles = [];
+  const candles = [], candleSpawns = [];
   for (let y = 1; y < H - 1; y++) for (let x = 0; x < W; x++) {
     if (!isLadderTile(tile(x, y)) || isLadderTile(tile(x, y + 1)) || !standOn(x, y + 1)) continue;
     for (const d of [1, -1]) {
@@ -461,12 +465,70 @@ export function dressLevel(level, biome, seed = level.seed) {
       const px = (cx + 0.5) * T + d * -4, py = (y + 1) * T;
       if (candles.some((c) => Math.hypot(c.x - px, c.y - py) < KIT.candleSpacing)) break;
       candles.push({ x: px, y: py }); set(cx, y, K.GroundUsed);
-      level.spawns.push({ type: 'candle', x: px, y: py, room: level.roomAt[id(cx, y)] });
+      const sp = { type: 'candle', x: px, y: py, room: level.roomAt[id(cx, y)] };
+      level.spawns.push(sp); candleSpawns.push(sp);
       break;
     }
   }
+  // ---- 10b. the biome's accent light: one complementary colour (green sewer, magenta fungus; brown
+  //          foundry, cyan coolant), a few small glowing things a room, as far from the lamps and each
+  //          other as decor lights keep (accentSpacing, inside the kit's 144-240 px). Their own generator,
+  //          so the rest of the dressing comes out as it did.
+  const ar = new ParkMiller(((seed * 2654435761) ^ 0xacce5) >>> 0 || 1), glims = [];
+  const AC = V.accent, lamps = [...kept, ...candles];
+  if (AC) {
+    const free = (v) => !(v & (K.Collision | K.NoDeco | K.Door | K.Ladder | K.LadderTop | K.Water | K.Secret | K.GroundUsed | K.Spike | K.OneWay));
+    const clearUp = (x, y, n) => { for (let k = 1; k <= n; k++) if (!free(f(x, y - k)) || (f(x, y - k) & K.WallUsed)) return false; return true; };
+    for (const r of level.rooms) {
+      if (['treasure', 'secret', 'shop', 'vault', 'cursed'].includes(r.role) || r.kind === 'boss' || r.open) continue;
+      const cands = [];
+      for (let y = r.y + 1; y < r.y + r.h - 1; y++) for (let x = r.x + 1; x < r.x + r.w - 1; x++) {
+        if (room(x, y) !== r) continue;
+        const v = f(x, y);
+        if (!free(v) || !(v & K.BgWall)) continue;
+        switch (AC.kind) {
+          case 'fungus':
+            if ((v & K.OnGround) && (v & K.NearWall) && clearUp(x, y, 1)) cands.push({ x, y, up: 1 });
+            else if ((v & K.Ceiling) && free(f(x, y + 1)) && free(f(x, y + 2)) && !(v & K.CeilingStamped)) cands.push({ x, y, up: -1 });
+            break;
+          case 'crystal': case 'brazier':
+            if ((v & K.OnGround) && free(f(x - 1, y)) && free(f(x + 1, y)) && clearUp(x, y, 1) && !(v & K.NearCliff)) cands.push({ x, y, up: 1 });
+            break;
+          case 'coolant':
+            if ((v & K.OnGround) && !(v & (K.WallUsed | K.BgWallHole)) && clearUp(x, y, 1) && (f(x, y - 1) & K.BgWall) && !(f(x, y - 1) & K.BgWallHole)) cands.push({ x, y, up: 1 });
+            break;
+          case 'ghost': {
+            if (!(v & K.NearWall) || (v & K.WallUsed) || !(f(x, y + 2) & K.OnGround) || !free(f(x, y + 1))) break;
+            const side = solid(x - 1, y) ? -1 : solid(x + 1, y) ? 1 : 0;
+            if (side) cands.push({ x, y, side });
+            break;
+          }
+        }
+      }
+      const want = Math.min(3, Math.max(1, Math.round(r.w * r.h / KIT.accentCells)));
+      let n = 0;
+      for (const c of ar.shuffle(cands)) {
+        const px = (c.x + 0.5) * T, py = c.up === -1 ? c.y * T : c.up === 1 ? (c.y + 1) * T : (c.y + 0.5) * T;
+        if (lamps.some((k) => Math.hypot(k.x - px, k.y - py) < KIT.accentSpacing) || glims.some((k) => Math.hypot(k.x - px, k.y - py) < KIT.accentSpacing)) continue;
+        const sp = { type: 'glim', kind: AC.kind, color: AC.color, x: px, y: py, room: r.id, up: c.up || 0, side: c.side || 0, wx: c.side > 0 ? (c.x + 1) * T : c.x * T };
+        glims.push(sp); level.spawns.push(sp); set(c.x, c.y, K.GroundUsed | K.WallUsed);
+        if (++n >= want) break;
+      }
+    }
+  }
+  // ---- 10c. the boss altar: a great fire over the arena, 300 px / 5 once the fight is on, 150 / 3 before
+  for (const r of level.rooms) {
+    if (r.kind !== 'boss') continue;
+    const b = level.spawns.find((q) => q.type === 'boss' && q.room === r.id); if (!b) continue;
+    const cx = Math.floor(b.x / T), fy = Math.floor((b.y - 1) / T);
+    let cy = fy; while (cy > fy - 14 && !solid(cx, cy - 1)) cy--;
+    const ceil = solid(cx, cy - 1) ? cy * T : 0, ly = ceil ? Math.min((fy - 3) * T, Math.max(ceil + 3.5 * T, (fy - 6) * T)) : (fy - 6) * T;   // low enough to be seen
+    level.spawns.push({ type: 'bossFire', x: (cx + 0.5) * T, y: ly, ceil, room: r.id });
+  }
   // a quarter of the decor lights flicker; their phase is their index, so neighbours sit 1 radian apart
   out.lights.forEach((l, i) => { l.phase = i; l.flicker = l.flicker ?? (l.why !== 'water' && rng.chance(KIT.flickerShare)); });
+  // and so do a quarter of the lamps, numbered on after them
+  [...kept, ...candleSpawns, ...glims].forEach((s, i) => { s.phase = out.lights.length + i; s.flicker = ar.chance(KIT.flickerShare); });
 
   // ---- 11. critters: rats on indoor floors, crows on outdoor ones, bat nests in big open air
   const runs = [];

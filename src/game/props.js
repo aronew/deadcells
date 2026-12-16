@@ -8,6 +8,11 @@ import { RARITY } from './items.js';
 import { LOOKS, poseIdle, drawFigure, drawWeapon, drawShield } from '../render/rig.js';
 import { dropBrass } from './entities.js';
 import { art, sprite, itemArtKey } from '../render/art.js';
+import * as LAMP from '../render/lamps.js';
+
+// a lamp marker's mounts, tried in order, and the lamp on each (biomes.js `lamps` overrides it)
+const LAMPS = { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' };
+const TREASURE_LAMPS = { order: ['wall', 'floor', 'hang'], hang: 'torch', wall: 'torch', floor: 'torch' };
 
 // Small picture of an item, centred on (x, y). Used in the world and on the HUD.
 export function drawItemIcon(ctx, item, x, y, s = 1) {
@@ -160,66 +165,147 @@ function drawBars(ctx, p, iron, hi, mark) {
 const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 const PROP_TYPES = {
-  // An iron lantern: hung on a chain where there is a ceiling within reach, else a torch in an iron
-  // bracket on a wall close by, else a lantern on a post.
+  // A template's lamp marker. What it becomes follows the biome (visuals.lamps): the mounts it tries in
+  // order (hang from a ceiling within 8 cells, fix to a wall within 2, stand on a floor within 6) and the
+  // lamp each mount takes: a lantern on a chain or a post (the kit's 200 px / 1.8, swinging), a torch on a
+  // wall, a post or in a hanging cresset (160 / 2), candles on a wall shelf, a candelabrum or a chandelier
+  // (115 / 4), or a brazier on the floor (200 / 2). Treasure rooms always get torches. A quarter of the
+  // lamps flicker by the kit's formula (the decor pass sets which, and the phase: the lamp's index).
   torch: {
     init: (p, s, g) => {
-      const L = g.level;
-      p.color = g.palette.torch; p.hang = 0; p.stand = 0; p.wall = 0; p.phase = (p.x * 0.37 + p.y * 0.11) % TAU;
-      for (let k = 1; k <= 8 && !p.hang; k++) if (L.solidAtPx(p.x, p.y - k * T)) p.hang = p.y - 20 - (Math.floor((p.y - k * T) / T) + 1) * T;
-      if (!p.hang) for (const side of [-1, 1]) for (let k = 1; k <= 2 && !p.wall; k++) if (L.solidAtPx(p.x + side * k * T, p.y - 8)) {
-        p.wall = side; p.wx = side > 0 ? Math.floor((p.x + side * k * T) / T) * T : (Math.floor((p.x + side * k * T) / T) + 1) * T;
-      }
-      if (!p.hang && !p.wall) for (let k = 1; k <= 5 && !p.stand; k++) if (L.solidAtPx(p.x, p.y + k * T)) p.stand = Math.floor((p.y + k * T) / T) * T - p.y;
-      // where the flame is
-      if (p.wall) { p.fx = p.wx - p.wall * 8; p.fy = p.y - 13; } else { p.fx = p.x; p.fy = p.y - 8; }
-      // the kit's presets: a torch on a wall or a post (160 px, 2), a hanging lantern that swings (200 px, 1.8)
-      p.preset = p.hang > 0 ? KIT.light.lantern : KIT.light.torch;
+      const L = g.level, V = (L.biomeDef && L.biomeDef.visuals) || {};
+      p.color = V.warm || g.palette.torch;
+      p.phase = s.phase ?? (p.x * 0.37 + p.y * 0.11) % TAU; p.flick = s.flicker ?? true; p.seed = (p.x * 0.13 + p.y * 0.07) % 10;
+      const lamps = s.kit === 'treasure' ? TREASURE_LAMPS : (V.lamps || LAMPS);
+      // what the marker could be fixed to
+      let ceil = 0, wall = 0, wx = 0, floor = 0;
+      for (let k = 1; k <= 8 && !ceil; k++) if (L.solidAtPx(p.x, p.y - k * T)) ceil = (Math.floor((p.y - k * T) / T) + 1) * T;
+      for (const side of [-1, 1]) for (let k = 1; k <= 2 && !wall; k++) if (L.solidAtPx(p.x + side * k * T, p.y - 8)) { wall = side; wx = side > 0 ? Math.floor((p.x + side * k * T) / T) * T : (Math.floor((p.x + side * k * T) / T) + 1) * T; }
+      for (let k = 0; k <= 6 && !floor; k++) if (L.solidAtPx(p.x, p.y + k * T) && !L.solidAtPx(p.x, p.y + (k - 1) * T)) floor = Math.floor((p.y + k * T) / T) * T;
+      const can = { hang: !!ceil, wall: !!wall, floor: !!floor };
+      p.mount = lamps.order.find((m) => can[m]) || (floor ? 'floor' : ceil ? 'hang' : 'free');
+      p.lamp = lamps[p.mount] || 'lantern';
+      p.ceil = ceil; p.wall = p.mount === 'wall' ? wall : 0; p.wx = wx; p.floor = floor;
+      // a lamp that stands on the floor: braziers and candelabra sit on it, posts reach up to the marker
+      p.onFloor = p.mount === 'floor' && (p.lamp === 'brazier' || p.lamp === 'candle');
+      if (p.lamp === 'torch' && p.mount === 'hang') p.lamp = 'cresset';
+      if (p.lamp === 'candle' && p.mount === 'hang') p.lamp = 'chandelier';
+      p.preset = KIT.light[p.lamp === 'cresset' ? 'torch' : p.lamp === 'chandelier' ? 'candle' : p.lamp] || KIT.light.lantern;
+      p.swings = p.mount === 'hang';
+      // where the flame is, until the first draw finds it exactly
+      p.fx = p.wall ? wx - wall * 7 : p.x; p.fy = p.onFloor ? floor - 20 : p.y - 8;
+      const top = p.mount === 'hang' ? ceil : p.y - 40, bot = p.mount === 'floor' ? floor + 2 : p.y + 16;
+      p.box = [Math.min(p.x, p.fx) - 30, Math.min(top, p.fy - 30) - 4, 60 + Math.abs(p.x - p.fx), Math.max(bot, p.fy + 20) - Math.min(top, p.fy - 30) + 8];
     },
-    update: (p, g) => { if (Math.random() < (p.wall ? 0.16 : 0.05)) g.fx.part({ x: p.fx + rnd(-1.5, 1.5), y: p.fy - (p.wall ? 4 : 2), vx: rnd(-6, 6), vy: -rnd(14, 30), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true }); },
+    update: (p, g) => {
+      const big = p.lamp === 'brazier' || p.lamp === 'cresset';
+      if (Math.random() < (big ? 0.3 : p.lamp === 'lantern' ? 0.04 : 0.14)) g.fx.part({ x: p.fx + rnd(-1.5, 1.5) * (big ? 2 : 1), y: p.fy - 4, vx: rnd(-6, 6), vy: -rnd(14, 34), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true });
+    },
     draw: (p, ctx) => {
-      const x = Math.round(p.x), y = Math.round(p.y), f = Math.sin(p.t * 19) * 0.5 + Math.sin(p.t * 31) * 0.3;
-      if (p.wall && art('prop/sconce')) {
-        sprite(ctx, 'prop/sconce', p.wx - p.wall * 6.5, y + 2, 1, 0.5, 1, p.wall > 0);
-      } else if (art('prop/lantern')) {
-        if (p.hang > 0) {
-          // it swings from where its chain is fixed
-          const top = y - 20 - p.hang, a = Math.sin(p.t * 1.4 + p.phase) * 0.09;
-          ctx.save(); ctx.translate(x, top); ctx.rotate(a); ctx.translate(-x, -top);
-          chainLinks(ctx, x, top, y - 19); sprite(ctx, 'prop/lantern', x, y + 4);
-          ctx.restore();
-          glowDisc(ctx, p.fx, p.fy, 5 + f, mixHex(p.color, '#ffffff', 0.35), 0.28);
-          return;
+      const x = Math.round(p.x), y = Math.round(p.y), t = p.t, sw = p.swings ? Math.sin(t * 1.4 + p.phase) * 0.09 : 0;
+      let f = null;
+      switch (p.lamp) {
+        case 'brazier': f = p.onFloor ? LAMP.brazier(ctx, x, p.floor, t, p.seed, p.color) : LAMP.brazier(ctx, x, y + 6, t, p.seed, p.color); break;
+        case 'candle':
+          if (p.mount === 'wall') f = LAMP.wallCandles(ctx, p.wx, y, p.wall, t, p.seed, p.color);
+          else f = LAMP.candelabrum(ctx, x, p.onFloor ? p.floor : y + 6, t, p.seed, p.color);
+          break;
+        case 'chandelier': f = LAMP.chandelier(ctx, x, p.ceil, y, t, p.seed, p.color, sw); break;
+        case 'cresset': f = LAMP.cresset(ctx, x, p.ceil, y, t, p.seed, p.color, sw); break;
+        case 'torch':
+          if (p.mount === 'wall') f = LAMP.wallTorch(ctx, p.wx, y - 12, p.wall, t, p.seed, p.color);
+          else if (p.floor && p.floor - y <= 3 * T) f = LAMP.torchPost(ctx, x, p.floor, p.floor - (y - 10), t, p.seed, p.color);
+          else f = LAMP.sconce(ctx, x, y - 12, t, p.seed, p.color);   // too high for a post: a sconce on the back wall
+          break;
+        default: {
+          // the painted lantern: on its chain it swings from where the chain is fixed
+          if (p.mount === 'hang') {
+            const top = p.ceil;
+            ctx.save(); ctx.translate(x, top); ctx.rotate(sw); ctx.translate(-x, -top);
+            chainLinks(ctx, x, top, y - 19); LAMP.lantern(ctx, x, y, t, p.color);
+            ctx.restore();
+          } else {
+            if (p.mount === 'wall') { ctx.fillStyle = '#000'; ctx.fillRect(Math.min(x, p.wx), y - 22, Math.abs(p.wx - x) + 1, 2); ctx.fillRect(x - 1, y - 22, 2, 4); }
+            else if (p.floor) { ctx.fillStyle = '#000'; ctx.fillRect(x + 7, y - 22, 2, p.floor - y + 22); ctx.fillRect(x, y - 22, 9, 2); ctx.fillRect(x + 4, p.floor - 3, 8, 3); }
+            LAMP.lantern(ctx, x, y, t, p.color);
+          }
+          const len = p.mount === 'hang' ? y - 8 - p.ceil : 0;
+          f = { x: x - Math.sin(sw) * len, y: y - 8 - (1 - Math.cos(sw)) * len };
+          glowDisc(ctx, f.x, f.y, 5 + Math.sin(t * 19) * 0.5, mixHex(p.color, '#ffffff', 0.35), 0.28);
         }
-        else if (p.stand > 0) { ctx.fillStyle = '#000'; ctx.fillRect(x + 7, y - 22, 2, p.stand + 22); ctx.fillRect(x, y - 22, 9, 2); ctx.fillRect(x + 4, y + p.stand - 3, 8, 3); }
-        sprite(ctx, 'prop/lantern', x, y + 4);
-      } else {
-        ctx.fillStyle = '#000'; ctx.fillRect(x - 4, y - 14, 8, 14);
-        ctx.fillStyle = p.color; ctx.fillRect(x - 3, y - 12, 6, 10);
       }
-      // the flame breathes
-      glowDisc(ctx, p.fx, p.fy, 5 + f, mixHex(p.color, '#ffffff', 0.35), 0.28);
+      if (f) { p.fx = f.x; p.fy = f.y; }
     },
     light: (p) => {
-      if (p.hang > 0) { const a = Math.sin(p.t * 1.4 + p.phase) * 0.09, len = p.hang + 12; p.fx = p.x - Math.sin(a) * len; p.fy = p.y - 8 - (1 - Math.cos(a)) * len; }
-      return { x: p.fx, y: p.fy, r: p.preset.r, color: p.color, i: p.hang > 0 ? p.preset.i : flicker(p.preset.i, p.t, p.phase), cast: true };
+      const P = p.preset;
+      return { x: p.fx, y: p.fy, r: P.r, color: p.color, i: p.flick ? flicker(P.i, p.t, p.phase) : P.i, cast: true, flame: true };
     },
   },
-  // Candles at a ladder's foot (the kit: 96 px apart): a few stubs on a dish, 115 px, intensity 4, flickering.
+  // Candles at a ladder's foot (the kit: 96 px apart): a few stubs on a dish, 115 px, intensity 4.
   candle: {
-    init: (p) => { p.phase = (p.x * 0.29) % TAU; p.n = 2 + ((p.x * 7) | 0) % 2; },
-    update: (p, g) => { if (Math.random() < 0.05) g.fx.part({ x: p.x + rnd(-3, 3), y: p.y - 12, vx: rnd(-3, 3), vy: -rnd(8, 18), life: 0.6, max: 0.6, size: 1, color: g.palette.torch, gravity: -20, drag: 1, glow: true, shrink: true }); },
-    draw: (p, ctx, g) => {
-      const x = Math.round(p.x), y = Math.round(p.y);
-      ctx.fillStyle = '#000'; ctx.fillRect(x - 6, y - 2, 12, 2);
-      for (let k = 0; k < p.n; k++) {
-        const cx = x - 4 + k * 4, h = 5 + ((k * 5 + p.n) % 4) * 2;
-        ctx.fillStyle = '#000'; ctx.fillRect(cx - 1, y - 2 - h, 3, h);
-        ctx.fillStyle = mixHex(g.palette.torch, '#ffffff', 0.4); ctx.fillRect(cx, y - 4 - h - ((p.t * 9 + k) % 2 < 1 ? 1 : 0), 1, 2);
-      }
-      glowDisc(ctx, x, y - 10, 4, mixHex(g.palette.torch, '#ffffff', 0.3), 0.2);
+    init: (p, s, g) => {
+      const V = (g.level.biomeDef && g.level.biomeDef.visuals) || {};
+      p.phase = s.phase ?? (p.x * 0.29) % TAU; p.flick = s.flicker ?? true; p.n = 2 + ((p.x * 7) | 0) % 2; p.color = V.warm || g.palette.torch;
     },
-    light: (p, g) => ({ x: p.x, y: p.y - 10, r: KIT.light.candle.r, color: g.palette.torch, i: flicker(KIT.light.candle.i, p.t, p.phase), cast: true }),
+    update: (p, g) => { if (Math.random() < 0.05) g.fx.part({ x: p.x + rnd(-3, 3), y: p.y - 12, vx: rnd(-3, 3), vy: -rnd(8, 18), life: 0.6, max: 0.6, size: 1, color: p.color, gravity: -20, drag: 1, glow: true, shrink: true }); },
+    draw: (p, ctx) => {
+      const x = Math.round(p.x), y = Math.round(p.y);
+      ctx.fillStyle = '#15110e'; ctx.fillRect(x - 6, y - 2, 13, 2); ctx.fillRect(x - 4, y - 3, 9, 1);
+      for (let k = 0; k < p.n; k++) LAMP.candle(ctx, x - 4 + k * 4, y - 3, 4 + ((k * 5 + p.n) % 4) * 2, p.t, p.phase + k, p.color);
+      glowDisc(ctx, x, y - 12, 6, mixHex(p.color, '#ffffff', 0.3), 0.12);
+    },
+    light: (p) => ({ x: p.x, y: p.y - 12, r: KIT.light.candle.r, color: p.color, i: p.flick ? flicker(KIT.light.candle.i, p.t, p.phase) : KIT.light.candle.i, cast: true, flame: true }),
+  },
+  // The biome's accent light (decor pass): a small glowing thing in the complementary colour, fungus on a
+  // floor or a ceiling, a coolant tank on the wall, crystals, a brazier, a pale spirit flame.
+  glim: {
+    init: (p, s) => {
+      p.sort = s.kind; p.color = s.color; p.up = s.up || 1; p.side = s.side || 0; p.wx = s.wx; p.flick = !!s.flicker;
+      p.phase = s.phase ?? 0; p.seed = (p.x * 0.11 + p.y * 0.05) % 10;
+      p.preset = KIT.light.glow;   // an accent, not a lamp: small enough that the lamps keep the room
+      p.fx = p.x; p.fy = p.y - p.up * 8;
+      p.box = [p.x - 30, p.y - 50, 60, 70];
+    },
+    update: (p, g) => {
+      if (p.sort === 'brazier' && Math.random() < 0.3) g.fx.part({ x: p.fx + rnd(-3, 3), y: p.fy - 4, vx: rnd(-6, 6), vy: -rnd(14, 34), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true });
+      else if (p.sort === 'fungus' && Math.random() < 0.04) g.fx.part({ x: p.x + rnd(-6, 6), y: p.y - p.up * 6, vx: rnd(-4, 4), vy: -rnd(4, 10), life: 1.6, max: 1.6, size: 1, color: p.color, gravity: -4, drag: 0.6, glow: true, shrink: true });
+    },
+    draw: (p, ctx) => {
+      const t = p.t; let f;
+      switch (p.sort) {
+        case 'fungus': f = LAMP.fungus(ctx, p.x, p.y, p.up, t, p.seed, p.color); break;
+        case 'coolant': f = LAMP.coolant(ctx, p.x, p.y - 3, t, p.seed, p.color); break;
+        case 'crystal': f = LAMP.crystal(ctx, p.x, p.y, t, p.seed, p.color); break;
+        case 'ghost': f = LAMP.ghostFlame(ctx, p.wx, p.y, p.side, t, p.seed, p.color); break;
+        default: f = LAMP.brazier(ctx, p.x, p.y, t, p.seed, p.color);
+      }
+      if (f) { p.fx = f.x; p.fy = f.y; }
+    },
+    light: (p) => ({ x: p.fx, y: p.fy, r: p.preset.r, color: p.color, i: p.flick ? flicker(p.preset.i, p.t, p.phase) : p.preset.i, cast: true, flame: p.sort === 'brazier' || p.sort === 'ghost' }),
+  },
+  // The boss altar (the kit's room light): a great fire hung over the arena, burning low (150 px / 3) until
+  // the keeper wakes and high (300 / 5) while the fight lasts.
+  bossFire: {
+    init: (p, s, g) => {
+      const V = (g.level.biomeDef && g.level.biomeDef.visuals) || {};
+      p.ceil = s.ceil || 0; p.color = V.warm || g.palette.torch; p.seed = 3.7; p.fx = p.x; p.fy = p.y; p.k = 0;
+      p.box = [p.x - 40, (p.ceil || p.y - 40) - 4, 80, p.y - (p.ceil || p.y - 40) + 30];
+    },
+    update: (p, g, dt) => {
+      const b = g.enemies.find((e) => e.def && e.def.boss && e.room === p.room) || g.enemies.find((e) => e.def && e.def.boss);
+      const on = !!(b && b.awake && !b.dead);
+      p.k += ((on ? 1 : 0) - p.k) * Math.min(1, dt * 2.5);
+      if (Math.random() < 0.1 + p.k * 0.4) g.fx.part({ x: p.fx + rnd(-4, 4), y: p.fy - 6, vx: rnd(-10, 10), vy: -rnd(20, 50), life: 0.8, max: 0.8, size: 1.5, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true });
+    },
+    draw: (p, ctx) => {
+      const f = p.ceil ? LAMP.cresset(ctx, p.x, p.ceil, p.y, p.t, p.seed, p.color, Math.sin(p.t * 0.9) * 0.03) : LAMP.brazier(ctx, p.x, p.y + 20, p.t, p.seed, p.color, 1.4);
+      if (p.k > 0.05) LAMP.flame(ctx, Math.round(f.x), Math.round(f.y + 4), 8 + p.k * 8, 6 + p.k * 4, p.t * 1.2, p.seed + 1, p.color);
+      p.fx = f.x; p.fy = f.y;
+    },
+    light: (p) => {
+      const A = KIT.light.boss, B = KIT.light.bossOff, k = p.k;
+      return { x: p.fx, y: p.fy, r: B.r + (A.r - B.r) * k, i: flicker(B.i + (A.i - B.i) * k, p.t, 0) - 0.16, color: p.color, cast: true, flame: true };
+    },
   },
   // A black chain hanging into the room, swaying a little, with a hook on the end.
   chain: {
@@ -540,7 +626,7 @@ const PROP_TYPES = {
     },
     prompt: (p) => (p.opened ? null : p.cursed ? 'Open the cursed chest' : 'Open'),
     interact: (p, g) => g.openChest(p),
-    light: (p) => (p.opened ? null : { x: p.x, y: p.y - 8, r: 46, color: p.cursed ? '#ff5a8a' : '#e0a83a', i: 1 }),
+    light: (p) => (p.opened ? null : { x: p.x, y: p.y - 8, r: 64, color: p.cursed ? '#ff5a8a' : '#e0a83a', i: 1.4 }),
   },
   scroll: {
     init: (p) => { p.w = 18; p.h = 30; p.used = false; p.icon = 'scroll'; },
@@ -587,7 +673,7 @@ const PROP_TYPES = {
     prompt: (p, g) => (p.price ? `Buy · ${p.price.toLocaleString('en-US')} brass` : p.stand ? 'Take from the altar' : 'Take'),
     interact: (p, g) => g.takeItem(p),
     // the legendary altar: gold, flickering, 160 px, 2.2
-    light: (p) => (p.stand ? { x: p.x, y: p.y - 30, r: KIT.light.legendary.r, color: '#ffd76a', i: flicker(KIT.light.legendary.i, p.t, p.x * 0.01), cast: true } : { x: p.x, y: p.y - (p.price ? 30 : 15), r: 40 + p.item.rarity * 8, color: RARITY[p.item.rarity].color, i: 0.8 }),
+    light: (p) => (p.stand ? { x: p.x, y: p.y - 30, r: KIT.light.legendary.r, color: '#ffd76a', i: flicker(KIT.light.legendary.i, p.t, p.x * 0.01), cast: true } : { x: p.x, y: p.y - (p.price ? 30 : 15), r: KIT.light.itemAltar.r + p.item.rarity * 10, color: RARITY[p.item.rarity].color, i: KIT.light.itemAltar.i * (0.6 + p.item.rarity * 0.15) }),
   },
   merchant: {
     init: (p) => { p.facing = 1; p.w = 60; p.h = 50; p.line = 0; },
