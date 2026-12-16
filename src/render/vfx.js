@@ -1,0 +1,310 @@
+// Combat effects drawn as crisp pixel art: weapon smears (one shape per combo step, a palette per weapon,
+// four short stages), thrusts, the star where a blow lands, spark streaks, dust puffs, the double jump's
+// wings, blood on the floor, the chunks a killed enemy bursts into, and the red edge of taking a hit.
+// Every shape is rasterized once into a small cached canvas, so a frame only blits.
+import { clamp, mixHex } from '../core/util.js';
+import { makeCanvas } from './art.js';
+
+// ------------------------------------------------------------------ palettes
+// core: the hot middle of the band, body: its colour, deep: the inner edge that frays into dither.
+export const PAL = {
+  sabre: { id: 'sabre', core: '#ffffff', body: '#6fe6ff', deep: '#2a7fc8' },
+  steel: { id: 'steel', core: '#ffffff', body: '#b4dcff', deep: '#4a6ec0' },
+  fangs: { id: 'fangs', core: '#fbf2ff', body: '#cfa4ff', deep: '#6a3ab8' },
+  heavy: { id: 'heavy', core: '#ffd890', body: '#ff8a2a', deep: '#a8320e' },
+  pike: { id: 'pike', core: '#ffffff', body: '#c8e6ff', deep: '#56789e' },
+  needle: { id: 'needle', core: '#fffbe8', body: '#ffe29a', deep: '#a8803a' },
+  lash: { id: 'lash', core: '#fff4e0', body: '#e8c8a0', deep: '#8a5a3a' },
+  gold: { id: 'gold', core: '#fffbe0', body: '#ffd24a', deep: '#c8641a' },
+  burn: { id: 'burn', core: '#fff0c0', body: '#ff9a3a', deep: '#c8301a' },
+  frost: { id: 'frost', core: '#ffffff', body: '#a8ecff', deep: '#3a86e0' },
+  bleed: { id: 'bleed', core: '#ffe4e4', body: '#ff5a64', deep: '#a0142e' },
+  foeY: { id: 'foeY', core: '#fffbe8', body: '#ffe08a', deep: '#b07a24' },
+  foeR: { id: 'foeR', core: '#fff0e8', body: '#ff7a5a', deep: '#a8261a' },
+};
+const palFor = new Map();
+// a palette for any colour (enemy slashes pass a colour only)
+export function paletteOf(color) {
+  if (color && typeof color === 'object') return color;
+  if (color === '#ffe9a8') return PAL.foeY;
+  if (color === '#ff8a7a') return PAL.foeR;
+  let p = palFor.get(color);
+  if (!p) { p = { id: 'c' + color, core: mixHex(color, '#ffffff', 0.75), body: color, deep: mixHex(color, '#000000', 0.45) }; palFor.set(color, p); }
+  return p;
+}
+
+// ------------------------------------------------------------------ crescents
+// An elliptical band (radii rx, ry around the canvas centre) swept from angle a0 (the tail) to a1 (the head).
+// Angles: 0 forward, negative up. The band is thin at the tail, thickest near the head and ends in a point.
+// d is the depth into the band from the outer edge (0) to the inner edge (1); u runs tail (0) to head (1).
+const STAGES = [
+  { from: 0, th: 1, a: 1 },          // the full arc
+  { from: 0.34, th: 0.62, a: 1 },    // thinner, the tail eaten away
+  { from: 0.66, th: 0.4, a: 1 },     // the tip only
+  { from: 0.84, th: 0.24, a: 0.6 },  // a last sliver
+];
+const crescents = new Map();
+function rasterCrescent(g, pal, stage) {
+  const key = g.key + '|' + pal.id + '|' + stage;
+  let c = crescents.get(key);
+  if (c) return c;
+  const S = STAGES[stage], th = g.th * S.th, wing = g.profile === 'wing';
+  const hw = Math.ceil(g.rx + 2), hh = Math.ceil(g.ry + 2), W = hw * 2, H = hh * 2;
+  c = makeCanvas(W, H); c.cx = hw; c.cy = hh;
+  const x = c.getContext('2d'), img = x.createImageData(W, H), D = img.data;
+  const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const CORE = rgb(pal.core), BODY = rgb(pal.body), DEEP = rgb(pal.deep);
+  const span = g.a1 - g.a0, A = Math.round(255 * S.a), AB = Math.round(A * 0.86);
+  for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+    const dx = px + 0.5 - hw, dy = py + 0.5 - hh;
+    if (dy > g.clip) continue;
+    const nx = dx / g.rx, ny = dy / g.ry, rho = Math.hypot(nx, ny);
+    if (rho > 1 || rho < 0.2) continue;
+    const ang = Math.atan2(ny, nx), u = (ang - g.a0) / span;
+    if (u < S.from || u > 1) continue;
+    const R = Math.hypot(g.rx * Math.cos(ang), g.ry * Math.sin(ang)), depth = (1 - rho) * R;
+    // thickness along the sweep: smears grow toward the head and end in a point; wings start thick
+    const prof = wing ? Math.pow(1 - u, 0.7) : u < 0.62 ? Math.pow(u / 0.62, 0.6) : u < 0.86 ? 1 : 1 - Math.pow((u - 0.86) / 0.14, 1.5);
+    const t = Math.max(1, th * prof);
+    if (depth > t) continue;
+    const d = depth / t, checker = (px + py) & 1;
+    let col;
+    if (stage === 3) { if (d > 0.6) continue; col = CORE; }
+    else if (depth < 1) col = BODY;                                   // a crisp coloured rim outside
+    else if (d < 0.56) col = (u < 0.2 && !wing) ? BODY : CORE;        // the hot core (the tail cools)
+    else if (d < 0.82) col = BODY;
+    else { if (checker) continue; col = DEEP; }                       // the inner edge frays
+    if (!wing && u < S.from + 0.1 && stage < 3 && checker) continue;  // the tail end dissolves
+    const i = (py * W + px) * 4;
+    D[i] = col[0]; D[i + 1] = col[1]; D[i + 2] = col[2]; D[i + 3] = col === CORE ? A : AB;   // the colour lets a little through
+  }
+  x.putImageData(img, 0, 0);
+  crescents.set(key, c);
+  return c;
+}
+
+// Geometry of a smear for a move, around the hero's weapon pivot, facing right, in pixels from his feet.
+// sweep: a flat horizontal cut; rise: a cut that climbs; slam: an overhead blow down to the floor.
+export function smearShape(m, grounded) {
+  const reach = m.reach || 36, dir = Math.sign((m.a1 ?? 1) - (m.a0 ?? 0)) || 1;
+  const heavy = !!m.heavy, big = !!(m.big || m.heavy);
+  let s;
+  if (big && dir > 0) {
+    const rx = reach + (heavy ? 8 : 6), ry = rx * (heavy ? 0.84 : 0.8), py = -26;
+    s = { kind: 'slam', px: 4, py, rx, ry, a0: -1.68, a1: 1.3, th: reach * (heavy ? 0.46 : 0.4), clip: grounded ? -py + 1 : 999 };
+  } else if (dir < 0) {
+    const rx = reach + 2, py = -26;
+    s = { kind: 'rise', px: 0, py, rx, ry: rx * 0.9, a0: 1.2, a1: -1.35, th: reach * 0.36, clip: grounded ? -py + 1 : 999 };
+  } else {
+    const rx = reach + 8, py = -22;
+    s = { kind: 'sweep', px: -4, py, rx, ry: Math.max(13, reach * 0.4), a0: -1.4, a1: 0.8, th: reach * 0.32, clip: 999 };
+  }
+  s.key = [s.kind, s.rx | 0, s.ry | 0, s.th | 0, s.clip | 0].join(',');
+  return s;
+}
+// An enemy's arc: kept to the half in front of it, so it never wraps round its back.
+function foeShape(sl) {
+  const dir = Math.sign(sl.a1 - sl.a0) || 1, lim = (a) => clamp(a, -1.6, 1.25);
+  const a0 = lim(dir > 0 ? Math.max(sl.a0, -1.5) : sl.a0), a1 = lim(sl.a1);
+  const rx = Math.round(sl.r), ry = Math.round(sl.r * 0.7), th = Math.round(7 * (sl.wide || 1));
+  return { kind: 'foe', px: 0, py: 0, rx, ry, a0, a1, th, clip: 999, key: ['foe', rx, ry, th, a0.toFixed(2), a1.toFixed(2)].join(',') };
+}
+
+// ------------------------------------------------------------------ thrusts
+const thrusts = new Map();
+function rasterThrust(len, w, pal, stage) {
+  const key = len + ',' + w + '|' + pal.id + '|' + stage;
+  let c = thrusts.get(key);
+  if (c) return c;
+  const S = STAGES[stage], W = len + 6, H = w * 2 + 9;
+  c = makeCanvas(W, H); c.cy = (H >> 1);
+  const x = c.getContext('2d'), x0 = Math.round(len * S.from);
+  for (let i = x0; i < len; i++) {
+    const u = i / len, hw = Math.max(0, Math.round(w * S.th * (u < 0.85 ? 0.55 + 0.45 * (u / 0.85) : 1 - (u - 0.85) / 0.15 * 0.9)));
+    if (stage === 3) { x.globalAlpha = S.a; x.fillStyle = pal.core; x.fillRect(i, c.cy, 1, 1); continue; }
+    x.globalAlpha = 1;
+    if (hw > 1 && !((i + stage) & 1)) { x.fillStyle = pal.deep; x.fillRect(i, c.cy - hw - 1, 1, 1); x.fillRect(i, c.cy + hw + 1, 1, 1); }
+    x.fillStyle = pal.body; x.fillRect(i, c.cy - hw, 1, hw * 2 + 1);
+    if (u > 0.15) { x.fillStyle = pal.core; x.fillRect(i, c.cy - (hw > 2 ? 1 : 0), 1, hw > 2 ? 3 : 1); }
+  }
+  // the point
+  x.globalAlpha = S.a; x.fillStyle = pal.core; x.fillRect(len, c.cy, 2, 1);
+  if (stage < 2) for (const dy of [-w - 3, w + 3]) { x.globalAlpha = 0.7; x.fillStyle = pal.body; x.fillRect(Math.round(len * 0.35), c.cy + dy, Math.round(len * 0.45), 1); }
+  thrusts.set(key, c);
+  return c;
+}
+
+const stageOf = (k) => (k < 0.5 ? 0 : k < 0.7 ? 1 : k < 0.87 ? 2 : 3);
+function blit(ctx, spr, x, y, f) {
+  ctx.save(); ctx.translate(x, y); if (f < 0) ctx.scale(-1, 1);
+  ctx.drawImage(spr, -spr.cx, -spr.cy); ctx.restore();
+}
+
+export function drawSlashes(ctx, fx) {
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  for (const s of fx.slashes) {
+    const k = clamp(1 - s.life / s.max, 0, 1), f = s.facing || 1, st = stageOf(k);
+    const bx = Math.round(s.follow ? s.follow.x : s.x), by = Math.round((s.follow ? s.follow.y : s.y) + (s.oy || 0));
+    if (s.thrust) {
+      const pal = paletteOf(s.color), len = Math.round(s.len), w = s.thin ? 2 : 3;
+      const spr = rasterThrust(len, w, pal, st);
+      ctx.save(); ctx.translate(bx + f * 6, by); if (f < 0) ctx.scale(-1, 1);
+      ctx.drawImage(spr, 0, -spr.cy); ctx.restore();
+      continue;
+    }
+    const g = s.geo || (s.geo = foeShape(s)), pal = paletteOf(s.pal || s.color);
+    blit(ctx, rasterCrescent(g, pal, st), bx + f * g.px, by + g.py, f);
+  }
+}
+
+// ------------------------------------------------------------------ the star where a blow lands
+// a hard white star for a frame (a smaller one the next), a cut along the blade's path, a capped glow
+const softDots = new Map();
+function softDot(color) {
+  let c = softDots.get(color);
+  if (!c) {
+    c = makeCanvas(32, 32); const x = c.getContext('2d'), gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+    gr.addColorStop(0, color); gr.addColorStop(0.45, mixHex(color, '#000000', 0.5)); gr.addColorStop(1, '#000000');
+    x.fillStyle = gr; x.fillRect(0, 0, 32, 32); softDots.set(color, c);
+  }
+  return c;
+}
+function star(ctx, x, y, L, w) {
+  ctx.fillRect(x - L, y, L * 2 + 1, 1); ctx.fillRect(x, y - L, 1, L * 2 + 1);
+  const i = Math.round(L * 0.4); ctx.fillRect(x - i, y - 1, i * 2 + 1, 3); ctx.fillRect(x - 1, y - i, 3, i * 2 + 1);
+  if (w) { const d = Math.round(L * 0.42); for (let k = 1; k <= d; k++) { ctx.fillRect(x - k, y - k, 1, 1); ctx.fillRect(x + k, y - k, 1, 1); ctx.fillRect(x - k, y + k, 1, 1); ctx.fillRect(x + k, y + k, 1, 1); } }
+}
+export function drawImpacts(ctx, fx) {
+  for (const im of fx.impacts) {
+    const age = fx.frame - im.born - 1, s = im.size, x = Math.round(im.x), y = Math.round(im.y);
+    if (age > 6) continue;
+    // the glow: never more than 60%, gone in six frames, so both fighters stay readable
+    const ga = 0.5 * (1 - age / 6);
+    if (ga > 0) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = ga; const r = Math.round(12 * s); ctx.drawImage(softDot(im.color), x - r, y - r, r * 2, r * 2); }
+    ctx.globalCompositeOperation = 'source-over';
+    // the cut along the blade's path, two frames
+    if (age < 3) {
+      const len = (im.crit ? 22 : 16) * s * (age === 0 ? 1 : 0.7), c = Math.cos(im.ang), n = Math.sin(im.ang);
+      ctx.globalAlpha = age === 2 ? 0.5 : 1; ctx.fillStyle = age === 0 ? '#ffffff' : im.color;
+      ctx.beginPath(); const wd = age === 0 ? 1.6 : 1;
+      ctx.moveTo(x - c * len, y - n * len); ctx.lineTo(x - n * wd, y + c * wd); ctx.lineTo(x + c * len, y + n * len); ctx.lineTo(x + n * wd, y - c * wd); ctx.closePath(); ctx.fill();
+    }
+    // the star: 24 px for one frame (32 on a crit), half that the next
+    if (age <= 1) {
+      ctx.globalAlpha = 1; ctx.fillStyle = age === 0 ? '#ffffff' : im.color;
+      star(ctx, x, y, Math.round((im.crit ? 16 : 12) * s * (age === 0 ? 1 : 0.5)), age === 0);
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------------ particles
+// squares, spark streaks along their velocity, and soft dust puffs that grow and fade
+const puffs = new Map();
+function puffSprite(r, color) {
+  const key = r + color;
+  let c = puffs.get(key);
+  if (!c) {
+    const D = r * 2 + 1; c = makeCanvas(D, D); const x = c.getContext('2d'), lite = mixHex(color, '#ffffff', 0.35);
+    for (let py = 0; py < D; py++) for (let px = 0; px < D; px++) {
+      const dx = px - r, dy = py - r, d = Math.hypot(dx, dy);
+      if (d > r + 0.3 || (d > r - 1 && r > 3 && ((px + py) & 1))) continue;     // big puffs get a dithered, soft rim
+      x.fillStyle = (dx + dy < -r * 0.5) ? lite : color; x.fillRect(px, py, 1, 1);
+    }
+    puffs.set(key, c);
+  }
+  return c;
+}
+export function drawParts(ctx, fx, glow) {
+  for (const q of fx.parts) {
+    if (!!q.glow !== glow) continue;
+    const k = clamp(q.life / q.max, 0, 1);
+    if (q.streak) {
+      // a streak: a bright head and a tail along the way it flies, 2-4 px
+      const sp = Math.hypot(q.vx, q.vy) || 1, ux = q.vx / sp, uy = q.vy / sp, n = clamp(Math.round(sp / 90), 2, 4);
+      ctx.globalAlpha = k > 0.35 ? 1 : k / 0.35;
+      for (let i = n - 1; i >= 0; i--) { ctx.fillStyle = i === 0 ? q.head || '#ffffff' : q.color; ctx.fillRect(Math.round(q.x - ux * i), Math.round(q.y - uy * i), 1, 1); }
+      continue;
+    }
+    if (q.puff) {
+      const r = Math.max(1, Math.round(q.size + (q.grow || 0) * (1 - k)));
+      ctx.globalAlpha = (q.alpha ?? 0.55) * Math.min(1, k * 1.6);
+      ctx.drawImage(puffSprite(r, q.color), Math.round(q.x) - r, Math.round(q.y) - r);
+      continue;
+    }
+    const sz = q.shrink ? q.size * (0.35 + 0.65 * k) : q.size;
+    ctx.globalAlpha = glow ? 0.5 + 0.5 * k : q.shrink ? 1 : clamp(k * 3, 0, 1); ctx.fillStyle = q.color;
+    const w = Math.max(1, Math.round(sz)), h = q.drop && Math.abs(q.vy) > 120 ? w + 1 : w;   // falling drops stretch
+    ctx.fillRect(Math.round(q.x - w / 2), Math.round(q.y - h / 2), w, h);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------------ the double jump's wings
+// two wing-shaped puffs of air pushed down and out from the feet (arches, thick at the root, the tips
+// bent down), three stages of two frames that spread and thin
+const WING_STAGES = [
+  { rx: 7, ry: 5, th: 4.2 },
+  { rx: 11, ry: 6, th: 3.4 },
+  { rx: 14, ry: 7, th: 2.2 },
+];
+const WING_PAL = { id: 'wing', core: '#ffffff', body: '#cfeef4', deep: '#7fb8c8' };
+export function drawAirBursts(ctx, fx) {
+  for (const b of fx.airs) {
+    const age = fx.frame - b.born - 1, st = age >> 1;
+    if (st < 0 || st > 2) continue;
+    const W = WING_STAGES[st];
+    const g = { kind: 'wing', profile: 'wing', rx: W.rx, ry: W.ry, a0: -2.75, a1: 0.45, th: W.th, clip: 999, key: 'wing' + st };
+    const spr = rasterCrescent(g, WING_PAL, 0), ox = Math.round(W.rx * 0.92) + 1;
+    ctx.globalAlpha = st === 2 ? 0.6 : 1;
+    const x = Math.round(b.x), y = Math.round(b.y) + 2;
+    blit(ctx, spr, x + ox, y, 1);
+    blit(ctx, spr, x - ox, y, -1);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------------ blood on the floor
+export function drawDecals(ctx, fx, ox, oy, RW, RH) {
+  for (const d of fx.decals) {
+    const x = Math.round(d.x - ox), y = Math.round(d.y - oy);
+    if (x < -8 || x > RW + 8 || y < -4 || y > RH + 4) continue;
+    ctx.globalAlpha = clamp(d.life / 1.2, 0, 1) * 0.92;
+    ctx.fillStyle = d.color; ctx.fillRect(x - (d.w >> 1), y - 1, d.w, 1);
+    ctx.fillStyle = d.dark; ctx.fillRect(x - (d.w >> 1) + 1, y, Math.max(1, d.w - 2), 1);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------------ a killed enemy, in pieces
+export function drawGibs(ctx, fx) {
+  for (const G of fx.gibs) {
+    const flashA = clamp(1 - G.t / 0.05, 0, 1);          // the white of the hold, gone in three frames
+    for (const c of G.chunks) {
+      const a = c.t < 0.38 ? 1 : clamp(1 - (c.t - 0.38) / 0.22, 0, 1);
+      if (a <= 0) continue;
+      ctx.save(); ctx.translate(Math.round(c.x), Math.round(c.y)); ctx.rotate(c.rot);
+      ctx.globalAlpha = a; ctx.drawImage(G.cv, c.sx, c.sy, c.sw, c.sh, -c.sw / 2, -c.sh / 2, c.sw, c.sh);
+      if (flashA > 0) { ctx.globalAlpha = a * flashA; ctx.drawImage(G.wcv, c.sx, c.sy, c.sw, c.sh, -c.sw / 2, -c.sh / 2, c.sw, c.sh); }
+      ctx.restore();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------------ taking a hit: a red edge, never a tint
+let hurtCv = null;
+export function drawHurtVignette(ctx, fx, RW, RH) {
+  if (!(fx.hurt > 0)) return;
+  if (!hurtCv) {
+    hurtCv = makeCanvas(RW, RH);
+    const x = hurtCv.getContext('2d'), S = RH / RW;
+    // an elliptical gradient that hugs all four edges: clear in the middle, red at the rim
+    x.save(); x.translate(RW / 2, RH / 2); x.scale(1, S);
+    const gr = x.createRadialGradient(0, 0, RW * 0.38, 0, 0, RW * 0.62);
+    gr.addColorStop(0, 'rgba(190,14,24,0)'); gr.addColorStop(0.5, 'rgba(190,14,24,0.35)'); gr.addColorStop(1, 'rgba(150,6,16,1)');
+    x.fillStyle = gr; x.fillRect(-RW, -RH / S, RW * 2, RH * 2 / S); x.restore();
+  }
+  ctx.globalAlpha = 0.35 * clamp(fx.hurt, 0, 1); ctx.drawImage(hurtCv, 0, 0); ctx.globalAlpha = 1;
+}
+

@@ -8,17 +8,20 @@ import { ITEMS, STATS, RARITY, hasAffix, itemMult, adjLevel, itemCooldown } from
 import { SCALE, heroLife, itemDamageBonus, FLASK, RALLY } from './scaling.js';
 import { hitEnemy, blast, hurtPlayer, newStatus, tickStatus, wallBehind } from './combat.js';
 import { LOOKS, poseIdle, poseRun, poseAir, poseRoll, poseClimb, poseHurt, poseDrink, poseGuard, poseLedge, poseSlam, poseSwing, poseCast, poseThrow, blendPose, swingAngle } from '../render/rig.js';
+import { PAL, smearShape } from '../render/vfx.js';
 
 const ROLL_H = 18;
 
-// The colour of a blade's trail: gold for the rarest, the element it carries, else cold steel.
+// The palette of a weapon's smear: gold for the rarest, the element it carries, else the weapon's own
+// (the sabre white and cyan, heavy weapons orange, ...). render/vfx.js has the colours.
+const OWN = { sabre: PAL.sabre, fangs: PAL.fangs, maul: PAL.heavy, pike: PAL.pike, needle: PAL.needle, lash: PAL.lash, cleaver: PAL.heavy };
 function bladeColour(item) {
   const d = item.def, st = d.moves && d.moves.find((m) => m.status)?.status;
-  if (item.rarity >= 3) return { body: '#ffd76a', glow: '#ff9a3a' };
-  if (hasAffix(item, 'addBurn') || st?.burn) return { body: '#ffa24a', glow: '#ff5a2a' };
-  if (hasAffix(item, 'addFrost') || st?.frost) return { body: '#a8ecff', glow: '#4ab8ff' };
-  if (hasAffix(item, 'addBleed') || st?.bleed) return { body: '#ff8a8a', glow: '#e0304a' };
-  return { body: '#a6dcff', glow: '#4a9aff' };
+  if (item.rarity >= 3) return PAL.gold;
+  if (hasAffix(item, 'addBurn') || st?.burn) return PAL.burn;
+  if (hasAffix(item, 'addFrost') || st?.frost) return PAL.frost;
+  if (hasAffix(item, 'addBleed') || st?.bleed) return PAL.bleed;
+  return OWN[d.hold] || (d.cat === 'heavy' ? PAL.heavy : PAL.steel);
 }
 // The way the blade is travelling when it meets someone, as an angle on screen.
 function cutAngle(m, t, f) {
@@ -268,7 +271,8 @@ export class Player {
     for (const [f, s] of MOVE.landStun) if (floors > f) { stun = s; break; }
     const hard = this.fallPeak > 420 || floors > 0.6;
     this.landT = hard ? 0.16 : 0.09; this.landK = this.landT;
-    g.fx.dust(this.x, this.y, hard ? 8 : 4);
+    g.fx.landDust(this.x, this.y, hard);
+    if (hard) g.fx.dust(this.x, this.y, 3);
     g.audio.play('land', hard ? 1 : 0.5);
     if (hard) g.fx.addShake(stun >= 1 ? 4 : 1.5);
     this.fallPeak = 0;
@@ -291,7 +295,7 @@ export class Player {
     this.vy = -v; this.onGround = false; this.coyote = 0; this.jumping = true; this.fallPeak = 0;
     this.holdLeft = air ? 0 : MOVE.jumpHoldTicks;       // [m] the double jump has no hold bonus
     this.jumpT = 0; if (air) this.djT = 0;
-    if (air) { g.fx.ring(this.x, this.y, { r: 16, r0: 4, color: '#bff5ee', life: 0.22, width: 2 }); g.fx.burst(this.x, this.y, 6, { color: '#bff5ee', speed: 80, dir: Math.PI / 2, spread: 1.6, life: 0.3, gravity: 0 }); g.audio.play('djump'); }
+    if (air) { g.fx.airBurst(this.x, this.y); g.audio.play('djump'); }
     else { g.fx.dust(this.x, this.y, 3); g.audio.play('jump'); }
     if (this.state === 'heal') this.setState('normal');
   }
@@ -515,17 +519,24 @@ export class Player {
       else {
         // each blow of a chain sounds a little different, and the finisher lower
         g.audio.play(m.heavy ? 'swingHeavy' : 'swing', 1, (m.anim === 'thrust' ? 1.25 : 1) * (m.big ? 0.88 : 1 + a.idx * 0.07));
-        const col = bladeColour(a.item);
-        if (m.anim === 'thrust') g.fx.slash({ follow: this, thrust: true, len: m.reach, facing: this.facing, color: col.body, life: m.big ? 0.16 : 0.12, oy: -21 + (m.aim || 0) * 14, thin: !m.big });
-        else if (m.anim === 'whip') g.fx.slash({ follow: this, thrust: true, len: m.reach, facing: this.facing, color: '#e8c8a0', life: 0.16, oy: -20, thin: true });
+        const pal = bladeColour(a.item);
+        if (m.anim === 'thrust') g.fx.slash({ follow: this, thrust: true, len: m.reach, facing: this.facing, color: pal, life: m.big ? 0.16 : 0.12, oy: -21 + (m.aim || 0) * 14, thin: !m.big });
+        else if (m.anim === 'whip') g.fx.slash({ follow: this, thrust: true, len: m.reach, facing: this.facing, color: PAL.lash, life: 0.16, oy: -20, thin: true });
         else {
-          a.trail = g.fx.trail({ follow: this, oy: -22, facing: this.facing, R: m.reach - 2, w: m.heavy ? 20 : m.big ? 17 : 13, color: col.body, glow: col.glow, fade: m.heavy ? 0.16 : 0.12 });
-          g.fx.sample(a.trail, swingAngle(m, m.hit[0]));
+          // a smear frame of the swing, in front of the hero and anchored at his weapon arm: its shape
+          // follows the step (a flat cut, a rising one, an overhead slam), its colours the weapon; the
+          // full arc holds while the blade is cutting, then thins to the tip
+          const geo = smearShape(m, this.onGround), life = Math.min(0.16, (m.hit[1] - m.hit[0]) / a.speed * 0.6 + (m.heavy ? 0.08 : 0.06));
+          g.fx.slash({ follow: this, geo, pal, facing: this.facing, life });
+          if (geo.kind === 'slam' && this.onGround) {
+            // the blow comes down on the floor in front: dust both ways and a few chips
+            const gx = this.x + this.facing * geo.rx * 0.8;
+            for (const s of [-1, 1]) for (let k = 0; k < (m.heavy ? 3 : 2); k++) g.fx.puff(gx + s * (2 + k * 4), this.y - 1 - k, s * rnd(40, 100), -rnd(6, 24), { size: 2 + (k & 1), grow: 3 });
+            g.fx.debris(gx, this.y - 2, m.heavy ? 5 : 3, g.palette.brick);
+          }
         }
       }
     }
-    // the trail follows the blade from the moment it starts to cut until a little into the follow-through
-    if (a.trail) { if (a.t <= m.hit[1] + (m.t - m.hit[1]) * 0.35) g.fx.sample(a.trail, swingAngle(m, a.t)); else a.trail.open = false; }
     // An arc connects once the blade has come round to the front (it starts from behind the shoulder),
     // so the freeze of a hit always shows the blade in the target. Thrusts connect at once.
     if (!m.shot && a.t >= m.hit[0] && a.t <= m.hit[1]) {
@@ -539,7 +550,7 @@ export class Player {
       g.fx.ring(this.x + this.facing * m.reach * 0.8, this.y - 2, { r: m.quake, color: '#ffe9a8', life: 0.3, width: 3 });
       g.fx.debris(this.x + this.facing * m.reach * 0.8, this.y - 2, 10, g.palette.brick); g.audio.play('slam');
     }
-    if (a.t >= m.t) { if (a.trail) a.trail.open = false; this.atk = null; this.setState('normal'); }
+    if (a.t >= m.t) { this.atk = null; this.setState('normal'); }
   }
   meleeHits(a) {
     const g = this.g, m = a.move, L = g.level, f = this.facing;
@@ -555,7 +566,7 @@ export class Player {
       const dist = Math.abs(e.x - this.x);
       const ctx = { player: this, enemy: e, move: m, moveIndex: a.idx, dist, pinned: wallBehind(g, e, f) };
       const crit = !!item.def.crit(ctx) || this.riposte > 0;
-      const res = hitEnemy(g, e, { dmg: m.dmg * mult, crit, critMul: m.critMul, breachBonus: m.breachBonus, dir: f, kb: m.push ?? (m.heavy ? 230 : m.big ? 190 : 110), lift: m.heavy ? 120 : 0, poise: m.poise, item, src: 'melee', status: m.status, ignoreShield: m.ignoreShield, breach: m.breach, big: m.big, cut: cutAngle(m, a.t, f), finisher: m.big || m.heavy, tint: bladeColour(item).body,
+      const res = hitEnemy(g, e, { dmg: m.dmg * mult, crit, critMul: m.critMul, breachBonus: m.breachBonus, dir: f, kb: m.push ?? (m.heavy ? 230 : m.big ? 190 : 110), lift: m.heavy ? 120 : 0, poise: m.poise, item, src: 'melee', status: m.status, ignoreShield: m.ignoreShield, breach: m.breach, big: m.big, cut: cutAngle(m, a.t, f), finisher: m.big || m.heavy, pal: bladeColour(item),
         x: clamp(this.x + f * Math.min(m.reach, dist), e.x - e.w / 2, e.x + e.w / 2), y: clamp(this.y - 22, e.y - e.h, e.y) });
       if (!res.blocked) { n++; if (this.riposte > 0 && crit) this.riposte = 0; }
       else if (!m.heavy) { this.vx = -f * 140; }       // a blocked light blow bounces off
@@ -738,10 +749,11 @@ export class Player {
     if (this.blendT > 0 && this.prevPose && !pose.rot && !this.prevPose.rot) { pose = blendPose(this.prevPose, pose, 1 - this.blendT / this.blendMax); this.blendT -= 1 / 60; }
     this.pose = pose;
     if (sh && !shield && (anim === 'idle' || anim === 'run' || anim === 'air' || anim === 'cast')) shield = 'buckler';   // slung at the hip when not raised
+    const hurtRed = this.g.fx.frame - (this.hurtFrame ?? -99) <= 2;      // two frames red when hit
     const blink = this.invuln > 0 && this.state !== 'roll' && this.state !== 'slam' && this.state !== 'ledge' && !this.dead && (Math.floor(this.animT * 22) & 1);
     return {
       x: this.x, y: this.y + (this.state === 'roll' ? 1 : 0), facing: this.facing, look: L, pose, weapon, offhand, shield, t: this.animT, vx: this.vx, vy: this.vy,
-      flash: this.parryFlash > 0 ? 1 : this.blockFlash > 0 ? 0.6 : 0, flashColor: '#ffffff', alpha: blink ? 0.45 : 1,
+      flash: hurtRed ? 1 : this.parryFlash > 0 ? 1 : this.blockFlash > 0 ? 0.6 : 0, flashColor: hurtRed ? '#ff3a34' : '#ffffff', alpha: hurtRed ? 1 : blink ? 0.45 : 1,
       whipLen: a && a.move.anim === 'whip' ? a.move.reach - 10 : 0, shieldColor: '#7f8a99', shieldFlash: this.parryFlash > 0 ? 0.8 : 0,
     };
   }

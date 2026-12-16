@@ -37,6 +37,8 @@ export function tickStatus(e, dt, g) {
 }
 
 export const BLOOD = { default: '#9de8d8' };
+// hit-stop in frames (a hair under, so the countdown never runs a frame over)
+const FRAMES = (n) => n / 60 - 1e-4;
 
 // A player-owned hit landing on an enemy. Returns {blocked, dmg, killed, crit}.
 const AI_MICRO = 0.1;   // a flinch: at most 0.1 s, blocks starting attacks only
@@ -86,6 +88,7 @@ export function hitEnemy(g, e, h) {
   dmg = Math.max(1, Math.round(dmg));
   e.hp -= dmg;
   e.flash = h.src === 'dot' ? Math.max(e.flash, 0.3) : 1; e.lastHit = g.time;
+  if (h.src !== 'dot') e.hitFrame = fx.frame;          // white for two frames, then red for two
   // damage taken is threat; during a wind-up it is also breach
   if (e.def.boss) { if (!e.aggro) e.notice(true); }
   else { e.addThreat(dmg, 50); if (h.src !== 'dot' || e.windingUp()) e.addBreach(dmg, h.breachBonus ?? (h.breach ? 1 : 0)); }
@@ -105,14 +108,17 @@ export function hitEnemy(g, e, h) {
     if (e.def.boss) { if (e.poise >= e.def.poise) { e.poise = 0; e.stagger(1.8, true); } }
     else { e.poise = 0; if (!e.superArmour()) e.stagger(AI_MICRO, false); }
   }
-  // ---- feel
+  // ---- feel: a star at the contact, spark streaks in the weapon's colour, drops of the enemy's blood,
+  // hit-stop of 3 frames (4 on a crit or a big blow, 6 on a finisher) and a 2 px shake (5 on a finisher)
   if (h.src !== 'dot') {
-    fx.blood(cx, cy, dir > 0 ? -0.5 : Math.PI + 0.5, crit ? 12 : 6, e.def.blood || BLOOD.default);
-    fx.sparks(cx, cy, dir > 0 ? 0 : Math.PI, crit ? 10 : 4, crit ? '#ffe066' : '#ffffff');
-    fx.light(cx, cy, { r: crit ? 70 : 40, color: crit ? '#ffe066' : '#ffffff', life: 0.1 });
-    if (h.src === 'melee' || h.cut !== undefined) fx.impact(cx, cy, { ang: h.cut ?? (dir > 0 ? 0 : Math.PI), crit, size: crit ? 1.25 : h.big ? 1.1 : 0.9, color: crit ? '#ffd76a' : h.tint || '#a6dcff' });
-    if (!h.noStop) fx.stop(crit ? 0.075 : h.big ? 0.06 : 0.035);
-    fx.addShake(crit ? 4 : h.big ? 3 : 1.4);
+    const pal = h.pal || null, tint = crit ? '#ffd76a' : pal ? pal.body : h.tint || '#a6dcff';
+    const fwd = dir > 0 ? 0 : Math.PI, fin = !!h.finisher;
+    fx.blood(cx, cy, dir > 0 ? -0.6 : Math.PI + 0.6, crit || fin ? 5 : 3 + ((Math.random() * 2) | 0), e.def.blood || BLOOD.default, { speed: 170 });
+    fx.sparks(cx, cy, fwd, crit || fin ? 10 : 6 + ((Math.random() * 3) | 0), tint, { spread: 1.7 });
+    fx.light(cx, cy, { r: crit ? 34 : 24, color: tint, life: 0.1, a: 0.6 });
+    if (h.src === 'melee' || h.cut !== undefined) fx.impact(cx, cy, { ang: h.cut ?? fwd, crit, size: crit ? 1.2 : h.big ? 1.1 : 1, color: tint });
+    if (!h.noStop) fx.stop(FRAMES(fin && h.src === 'melee' ? 6 : crit || h.big ? 4 : 3));
+    fx.addShake(fin ? 5 : crit ? 3 : 2);
     fx.kick(dir * (crit ? 3 : 1.5), 0);
     // the last blow of a chain lands harder: the view punches in and time drags for a moment
     if (h.finisher && h.src === 'melee') { fx.bump(crit ? 0.03 : 0.02); fx.slow(0.09, 0.45); }
@@ -132,10 +138,10 @@ export function hitEnemy(g, e, h) {
   if (e.hp <= 0) {
     killed = true; e.die(h, item);
     // a killing blow holds a little longer and rings out
+    // (the enemy holds white through the stop, then bursts apart: enemies.js)
     if (h.src !== 'dot') {
-      fx.stop(e.def.boss ? 0.2 : 0.085); fx.bump(e.def.boss ? 0.05 : 0.018); g.audio.play('slay');
-      fx.ring(cx, cy, { r: e.def.boss ? 90 : 34, color: '#ffffff', life: 0.22, width: 2 });
-      fx.burst(cx, cy, 10, { colors: ['#ffffff', e.def.blood || BLOOD.default], speed: 260, life: 0.35, size: 1.8, gravity: 200, drag: 3, glow: true });
+      fx.stop(e.def.boss ? 0.2 : FRAMES(h.finisher && h.src === 'melee' ? 6 : 3)); fx.bump(e.def.boss ? 0.05 : 0.018); g.audio.play('slay');
+      fx.sparks(cx, cy, dir > 0 ? -0.3 : Math.PI + 0.3, 8, e.def.blood || BLOOD.default, { spread: 2.6, speed: 1.2 });
     }
   }
   return { blocked: false, dmg, killed, crit };
@@ -155,7 +161,7 @@ export function blast(g, x, y, r, dmg, o = {}) {
   if (o.color) {
     g.fx.ring(x, y, { r, color: o.color, life: 0.3, width: 3 });
     g.fx.burst(x, y, 22, { color: o.color, speed: r * 3.2, life: 0.45, size: 2.6, gravity: 200, glow: true });
-    g.fx.light(x, y, { r: r * 2.4, color: o.color, life: 0.25 });
+    g.fx.light(x, y, { r: r * 1.6, color: o.color, life: 0.1, a: 0.6 });
   }
   g.fx.addShake(o.shake ?? 5); g.fx.stop(0.04);
   return hits;
@@ -223,8 +229,10 @@ export function hurtPlayer(g, h) {
     p.invuln = 0.75; p.hurtT = 0.28; p.comboHits = 0;
     p.bx = dir * (h.kb ?? 190); if (h.lift !== 0) p.vy = Math.min(p.vy, -(h.lift ?? 150));
     p.interrupt();
-    fx.blood(p.x, p.y - 20, dir > 0 ? 0 : Math.PI, 10, '#ff6a5a');
-    fx.stop(0.09); fx.addShake(6); fx.flash('#ff3a3a', 0.28);
+    // the hero flashes red for two frames and the view gets a red edge; the play itself is never tinted
+    fx.blood(p.x, p.y - 20, dir > 0 ? -0.4 : Math.PI + 0.4, 5, '#e8404a');
+    fx.sparks(p.x, p.y - 22, dir > 0 ? 0 : Math.PI, 6, '#ff6a5a', { spread: 2 });
+    fx.stop(0.09); fx.addShake(5); fx.hurtFlash(); p.hurtFrame = fx.frame;
     g.audio.play('hurt'); g.input.rumble(0.8, 140);
     fx.text(p.x, p.y - 44, dmg, { color: '#ff7a6a', size: 10, target: p, channel: 'hurt' });
     p.unhit = 0;
