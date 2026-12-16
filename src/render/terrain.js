@@ -82,7 +82,8 @@ function wallRows(S) {
     // rough granite, 48 x 24 with a 2 px joint, banded with riveted iron every third course
     case 'granite': { const r = { h: 24, slot: 48, split: 0.2, stagger: 0.5, kind: 'granite' }; return [r, r, r, { h: 8, slot: 96, kind: 'strap' }]; }
     // clay brick, 24 x 12 in Flemish bond (a stretcher and a header in each slot), in a pale sandy joint
-    case 'claybrick': return [{ h: 12, slot: 36, split: 0, stagger: 0.5, kind: 'flemish' }];
+    // (two stretchers and two headers to a slot, the stretchers of three lengths: 18, 24 or 30)
+    case 'claybrick': return [{ h: 12, slot: 72, split: 0, stagger: 0.5, kind: 'flemish' }];
     // wet dressed stone, two courses and a projecting sill that sheds the water
     case 'wetashlar': { const r = { h: 30, slot: 70, split: 0.3, stagger: 0.5, kind: 'wet' }; return [r, r, { h: 12, slot: 96, kind: 'sill' }]; }
     // the ramparts: weathered blocks in courses of three heights, streaked by the birds
@@ -100,6 +101,7 @@ function wallRows(S) {
 // tone, kept low in saturation and dark, so the wall reads as stone in coloured light and the lamps make
 // the pools of light on it, not the wall itself. Wood, plaster, iron, gilt and slag lean the same ramp
 // toward what they are made of.
+const scaleHex = (hex, k) => '#' + hexToRgb(hex).map((v) => Math.max(0, Math.min(255, Math.round(v * k))).toString(16).padStart(2, '0')).join('');
 function wallColours(p, S) {
   const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = 0.299 * r + 0.587 * g + 0.114 * b; return mixHex(hex, '#' + [l, l, l].map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''), k); };
   const lo = grey(mixHex(p.wallLo || p.wall, p.deep, 0.35), 0.3), mid = grey(mixHex(p.wall, p.deep, 0.15), 0.35), hi = grey(mixHex(p.wallHi || p.wall, p.haze, 0.1), 0.35);
@@ -111,9 +113,13 @@ function wallColours(p, S) {
   if (S.tones) {
     const [a, b] = S.tones;
     ramp = [mixHex(a, '#000000', 0.45), mixHex(a, '#000000', 0.2), a, mixHex(a, b, 0.25), mixHex(a, b, 0.45)];
-    mortar = S.mortarTone || mixHex(a, '#000000', 0.55); lo2 = mixHex(a, '#000000', 0.4); hiE = mixHex(a, b, 0.62); hi2 = mixHex(a, b, 0.82);
+    lo2 = mixHex(a, '#000000', 0.4); hiE = mixHex(a, b, 0.62); hi2 = mixHex(a, b, 0.82);
     if (S.pattern === 'timberframe') wood = ramp.slice();
   }
+  // the joints are recessed: the mortar is the bricks' own tone at 0.55, so it never reads brighter than the
+  // darkest of them (a wall of pale joints round dark bricks reads as graph paper); only a lime that is the
+  // material itself (the Gallows' flint in lime) keeps a tone of its own
+  mortar = S.mortarTone || scaleHex(mixHex(ramp[2], ramp[3], 0.5), 0.55);
   return {
     ramp, mortar, lo: lo2, hi: hiE, hi2,
     crack: mixHex(lo, p.deep, 0.85), moss: mixHex(mixHex(mid, p.glow || p.rim, 0.3), '#1c2a10', 0.35), inner: mixHex(p.deep, '#000000', 0.35),
@@ -185,6 +191,14 @@ const LIP_WOOD = ['#1e1208', '#3e2814', '#5e4024', '#8a6238', '#c49462'];
 const LIP_IRON = ['#14181c', '#2a3036', '#4a545c', '#7a8690', '#c4ccd2'];
 const LIP_MARBLE = ['#3a4448', '#6e7a7c', '#a4aca8', '#cacec6', '#f0eee2'];
 const GILT = '#d8a84a', SLAG_CORE = '#ff8a2a', SLAG_HOT = '#ffd28a', SLAG_CRUST = '#6a1a08';
+// The slag seams in a foundry's plate wall (planSlag): a channel 2-4 px wide in the slag's body colour
+// round a 1-px white-hot core, a dark crust either side, cooling to a dull orange where it has crusted
+// over. The glow over it breathes 0.7 -> 1 over 1.5 s, the pulse travelling along x (slagPulse), and a
+// light rides every 2 cells of seam (level.slagLights). No screen holds more than three seams.
+const SLAG_BODY = '#ff7a1a', SLAG_WHITE = '#ffd08a', SLAG_DEEP = '#dc520e', SLAG_DARK = '#2a0c06', SLAG_RIND = '#4a1408', SLAG_COOL = '#a8380c';
+const SLAG_PERIOD = 1.5, SLAG_PHX = 0.02, SLAG_CAP = 3, SLAG_LIGHT_STEP = 2 * T;
+// The slag's breathing at world x and time t (s): 0.7 .. 1. The light map's slag lights use the same.
+export function slagPulse(x, t) { return 0.85 + 0.15 * Math.sin(TAU * t / SLAG_PERIOD - x * SLAG_PHX); }
 function rockMaterial(p, R) {
   const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = Math.round(0.299 * r + 0.587 * g + 0.114 * b); return mixHex(hex, '#' + [l, l, l].map((v) => v.toString(16).padStart(2, '0')).join(''), k); };
   const t = R.tones || [mixHex(p.deep, p.wallLo || p.wall, 0.5), mixHex(p.wallHi || p.wall, p.haze, 0.25)];
@@ -207,7 +221,7 @@ function rockMaterial(p, R) {
   const stone = [mixHex(lo, '#000000', 0.35), mixHex(lo, mid, 0.4), mixHex(mid, hi, 0.4), mixHex(hi, rim, 0.38), mixHex(mixHex(hi, rim, 0.7), '#ffffff', 0.12)];
   const tint = (L, k) => L.map((h) => mixHex(h, mid, k));
   const lips = {
-    slab: stone, capstone: stone, wet: stone, moulding: stone,
+    slab: stone, capstone: stone, wet: stone, moulding: stone, frieze: stone,
     plank: tint(LIP_WOOD, 0.12), iron: tint(LIP_IRON, 0.1), marble: tint(LIP_MARBLE, 0.08),
     soldier: [mixHex(mortar, '#000000', 0.2), lo, mid, hi, mixHex(hi, rim, 0.45)],
   };
@@ -239,6 +253,23 @@ const ROCK_FOG = 0.34, FOG_NEAR = 26, FOG_FAR = 190, FACE_BAND = 15;
 // quietens over FACE_NEAR..DEEP
 const DEEP = 80, DEEP_WOB = 14, FACE_NEAR = 18;
 const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7, SPIKE_DARK = 0.95;
+// The back wall's value structure, multiplied over it once it is laid and before the light (Terrain.valuePass):
+// ambient occlusion into every collision edge (AO_K darker at the edge, easing out over AO_R px), the top
+// TOP_SHARE of each room TOP_K darker (the ceilings gather the dark), a slow grime of +-GRIME_K luma at a
+// scale of 6-10 cells (two octaves of value noise), and the shadow a platform throws on the wall under it
+// (PLAT_K, over PLAT_R px below its deck; only on the wall, never on the sky).
+const AO_K = 0.35, AO_R = 2 * T, TOP_K = 0.3, TOP_SHARE = 0.25, GRIME_K = 0.18, GRIME_A = 8 * T, GRIME_B = 3.3 * T;
+const PLAT_K = 0.34, PLAT_R = 1.6 * T, PLAT_DECK = 8, VP = 4;
+// Stains run down the wall from the underside of every ceiling and ledge: in streaks 8-30 px wide over
+// about a third of the width, STREAK_K darker at the top, fading out over 2.5-5.5 cells.
+const STREAK_K = 0.3, STREAK_UP = 6;
+// patches of soot and damp over about a quarter of the wall, SOOT_K darker at their hearts
+const SOOT_K = 0.32;
+// the pieces of the wall darkened in clusters (up to PIECE_K, noise at PIECE_SCALE px) and one in eight on
+// its own (PIECE_LONE), as they are laid (masonry)
+const PIECE_K = 0.42, PIECE_SCALE = 2.6 * T, PIECE_LONE = 0.16;
+// how many bricks and stones have a chipped corner, and a crack (Terrain.wear)
+const WEAR_CHIP = 0.12, WEAR_CRACK = 0.05;
 const PAD = T, CPX = CHUNK * T;        // margin so every chunk sees the rock around it
 const W = CPX + PAD * 2;               // the work canvas, chunk plus margin
 
@@ -336,6 +367,316 @@ export class Terrain {
     this.breakers = this.planBreakers();
     this.hasHoles = !!(this.dec && this.dec.hole && this.dec.hole.some((v) => v));
     if (this.hasHoles) this.findHoles();
+    this.topShade = this.roomShade();
+    this.findPillars();
+    this.planSlag();
+    this.planPatches();
+  }
+
+  // The wall stamps that show exposed brick (plastered walls only): at least 8 cells apart and no more
+  // than 2 in any screen (26.7 x 15 cells); the rest are left alone.
+  planPatches() {
+    const D = this.dec, S = this.wallStyle, ok = this.patchOk = new Set(), acc = [];
+    if (!D || !(S.pattern === 'plaster' || S.pattern === 'halftimber')) return;
+    for (const s of D.stamps) {
+      if ((s.size < 2 && hash2(s.seed, 0, 233) < 0.5) || hash2(s.seed, 1, 233) < 0.35) continue;
+      const cx = s.x + s.size / 2, cy = s.y + s.size / 2;
+      if (acc.some(([x, y]) => Math.hypot(x - cx, y - cy) < 8)) continue;
+      if (acc.filter(([x, y]) => Math.abs(x - cx) < 26.7 && Math.abs(y - cy) < 15).length >= 2) continue;
+      acc.push([cx, cy]); ok.add(s);
+    }
+  }
+
+  // The slag seams of a foundry's plate wall, planned once for the level. Each is a channel run along the
+  // joint between two rows of plates for two to four plates, starting at a joint of the row above, and
+  // now and then stepping down a joint to run on along the row below; some drip. They keep off the
+  // breakers, the spans, the holes, the platforms, ladders and rock, and the dressing on the wall, and no
+  // screen (640 x 360) shows more than SLAG_CAP of them. A light rides every 2 cells along each:
+  // level.slagLights, [{ x, y, r, i, color, ph }] in world px (ph: the pulse's phase, slagPulse).
+  planSlag() {
+    const L = this.level, S = this.wallStyle, seams = [], lights = [];
+    this.slag = seams; L.slagLights = lights; this.slagLights = lights;
+    if (!S.slag || S.pattern !== 'plates') return;
+    const R = this.wallRows[0], ch = R.h, slot = R.slot, st = R.stagger || 0, seed = this.seed + 150;
+    const D = this.dec, hole = D && D.hole, Wt = L.w, Hh = L.h;
+    const shiftOf = (row) => Math.round((row & 1) * slot * st);
+    const keep = [];
+    for (const p of this.breakers.posts) keep.push([p.x - 6, p.top - 18, p.x + p.w + 6, p.bot + 4]);
+    for (const s of this.breakers.spans) keep.push([s.x0 - 6, s.top - 18, s.x1 + 6, s.bot + 4]);
+    if (D) {
+      for (const it of D.wallJunk) keep.push([it.x - it.size * T, it.y - it.size * T, it.x + it.size * T, it.y + it.size * T]);
+      for (const it of D.furniture) keep.push([it.x - 2 * T, it.y - 3 * T, it.x + 2 * T, it.y + 4]);
+      for (const it of D.stamps) keep.push([it.x * T, it.y * T, (it.x + it.size) * T, (it.y + it.size) * T]);
+      for (const it of D.arches || []) keep.push([it.x - it.w * T, it.y - (it.h + 1) * T, it.x + it.w * T, it.y + 4]);
+      for (const it of D.ceil) keep.push([it.x - 2 * T, it.y - 4, it.x + 2 * T, it.y + 5 * T]);
+    }
+    // a cell the seam may cross: open back wall, no tile, no hole in it or beside it
+    const free = (gx, gy) => {
+      if (gx < 1 || gy < 1 || gx >= Wt - 1 || gy >= Hh - 1) return false;
+      const i = gy * Wt + gx;
+      if (!(L.flags[i] & F_BACK) || L.tiles[i] !== EMPTY || (L.flags[i] & F_SECRET)) return false;
+      if (hole) for (let k = 0; k < 9; k++) if (hole[i + ((k / 3) | 0) * Wt - Wt + (k % 3) - 1]) return false;
+      return true;
+    };
+    const clear = (b) => {
+      for (let gy = Math.floor(b[1] / T); gy <= Math.floor(b[3] / T); gy++) for (let gx = Math.floor(b[0] / T); gx <= Math.floor(b[2] / T); gx++) if (!free(gx, gy)) return false;
+      for (const k of keep) if (b[0] < k[2] && b[2] > k[0] && b[1] < k[3] && b[3] > k[1]) return false;
+      return true;
+    };
+    const boxOf = (pts, m) => {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      return [x0 - m, y0 - m, x1 + m, y1 + m];
+    };
+    // no screen with more than SLAG_CAP seams in it (a seam counts if any of it shows)
+    const fits = (b) => {
+      const near = seams.filter((s) => s.x1 > b[0] - 640 && s.x0 < b[2] + 640 && s.y1 > b[1] - 360 && s.y0 < b[3] + 360);
+      if (near.length < SLAG_CAP) return true;
+      for (let wy = b[1] - 359; wy < b[3]; wy += 12) for (let wx = b[0] - 639; wx < b[2]; wx += 12) {
+        let n = 1;
+        for (const s of near) if (s.x1 > wx && s.x0 < wx + 640 && s.y1 > wy && s.y0 < wy + 360) n++;
+        if (n > SLAG_CAP) return false;
+      }
+      return true;
+    };
+    // a candidate seam at a cell, its shapes in the order tried: one picked by the cell's hash (a step down
+    // a joint to the row below, a run that spills down a joint at its end, or one fed from a joint above,
+    // or a plain run), then plain runs, long and short, either way
+    const shapesAt = (cx, cy, h) => {
+      const n = Math.round((cy * T + T / 2) / ch), jy = n * ch, dir = h(3) < 0.5 ? 1 : -1, sa = shiftOf(n - 1), sb = shiftOf(n);
+      const xa = Math.round((cx * T - sa) / slot) * slot + sa;
+      const plates = 2 + Math.min(2, Math.floor(h(4) * 3)), trim = 5 + Math.floor(h(5) * 12), shapes = [], kind = h(6);
+      const xe = xa + dir * (plates * slot - trim), xv = Math.round((xa + dir * (plates - 0.5) * slot - sb) / slot) * slot + sb;
+      const d = 10 + Math.floor(h(7) * 14);
+      if (kind < 0.25) { if ((xv - xa) * dir >= slot) shapes.push([[xa, jy], [xv, jy], [xv, jy + ch], [xv + dir * Math.round(slot * (0.8 + h(9) * 0.9)), jy + ch]]); }
+      else if (kind < 0.55) { if ((xv - xa) * dir >= slot) shapes.push([[xa, jy], [xv, jy], [xv, jy + d]]); }
+      else if (kind < 0.8) shapes.push([[xa, jy - d], [xa, jy], [xe, jy]]);
+      shapes.push([[xa, jy], [xe, jy]]);
+      if (plates > 2) shapes.push([[xa, jy], [xa + dir * (2 * slot - trim), jy]]);
+      shapes.push([[xa, jy], [xa - dir * (2 * slot - trim), jy]]);
+      return shapes;
+    };
+    // one try per block of the level (13 x 9 cells), in a shuffled order, at up to six of its open cells
+    const GX = 13, GY = 9, blocks = [];
+    for (let gj = 0; gj * GY < Hh; gj++) for (let gi = 0; gi * GX < Wt; gi++) if (hash2(gi, gj, seed) < 0.62) blocks.push([hash2(gi, gj, seed + 1), gi, gj]);
+    blocks.sort((a, b) => a[0] - b[0]);
+    for (const [, gi, gj] of blocks) {
+      const open = [];
+      for (let y = gj * GY; y < Math.min(Hh, gj * GY + GY); y++) for (let x = gi * GX; x < Math.min(Wt, gi * GX + GX); x++) if (free(x, y) && free(x - 1, y) && free(x + 1, y)) open.push(x, y);
+      let done = false;
+      for (let tr = 0; tr < 6 && !done && open.length; tr++) {
+        const h = (k) => hash2(gi * 7 + k + tr * 31, gj * 13 + k * 3, seed + k);
+        const pick = Math.floor(h(2) * (open.length / 2)) * 2, cx = open[pick], cy = open[pick + 1];
+        for (const pts of shapesAt(cx, cy, h)) {
+          const box = boxOf(pts, 7);
+          // drips: a trickle hanging from the channel here and there along a level run
+          const drips = [];
+          for (let k = 0; k + 1 < pts.length; k++) {
+            const [ax, ay] = pts[k], [bx, by] = pts[k + 1];
+            if (ay !== by || Math.abs(bx - ax) < 30 || h(20 + k) > 0.55) continue;
+            const f = 0.25 + h(22 + k) * 0.5, x = Math.round(ax + (bx - ax) * f), len = 3 + Math.floor(h(24 + k) * 7);
+            drips.push({ x, y: ay + 2, len });
+            box[3] = Math.max(box[3], ay + 2 + len + 4);
+          }
+          if (!clear(box) || !fits(box)) continue;
+        let len = 0;
+        for (let k = 0; k + 1 < pts.length; k++) len += Math.abs(pts[k + 1][0] - pts[k][0]) + Math.abs(pts[k + 1][1] - pts[k][1]);
+        const id = seams.length;
+        seams.push({ id, pts, drips, len, x0: box[0], y0: box[1], x1: box[2], y1: box[3] });
+        for (let at = 14; at < len; at += SLAG_LIGHT_STEP) {
+          const p = this.slagAt(seams[id], at);
+          lights.push({ x: p.x, y: p.y, r: 60, i: 1, color: SLAG_BODY, ph: -p.x * SLAG_PHX });
+        }
+        done = true;
+        break;
+      }
+      }
+    }
+  }
+  // The point at arc length `at` along a seam, which way the channel runs there, and its width and the
+  // first row (or column) of it: 1 px at the very ends, 2 near them, otherwise 2-4 by a slow noise.
+  slagAt(s, at) {
+    const pts = s.pts;
+    let x = pts[0][0], y = pts[0][1], horiz = true, left = at;
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const [ax, ay] = pts[k], [bx, by] = pts[k + 1], l = Math.abs(bx - ax) + Math.abs(by - ay);
+      horiz = ay === by;
+      if (left <= l || k + 2 === pts.length) { const f = l ? Math.min(1, left / l) : 0; x = Math.round(ax + (bx - ax) * f); y = Math.round(ay + (by - ay) * f); break; }
+      left -= l;
+    }
+    const e = Math.min(at, s.len - at), v = smooth(at / 7, s.id * 5.3, this.seed + 171);
+    const w = e < 2 ? 1 : e < 5 ? 2 : v < 0.4 ? 2 : v < 0.62 ? 3 : 4;
+    const j = horiz ? y : x, lo = j - 1 - (w >= 4 ? 1 : 0);
+    return { x, y, horiz, w, lo, core: lo + (w >> 1) };
+  }
+  // One seam into a chunk's back wall (after the value pass, so its colours stay exact and slagGlow can
+  // pick them out): soot above it, the dark crust, the channel and its core, the drips.
+  slagSeam(b, s, ox, oy) {
+    const seed = this.seed + 160 + s.id * 31;
+    const P = (x, y, c) => { b.fillStyle = c; b.fillRect(x - ox, y - oy, 1, 1); };
+    // soot climbing the plate above each level run
+    b.fillStyle = '#000000';
+    for (let k = 0; k + 1 < s.pts.length; k++) {
+      const [ax, ay] = s.pts[k], [bx, by] = s.pts[k + 1];
+      if (ay !== by) continue;
+      const x0 = Math.min(ax, bx), w = Math.abs(bx - ax);
+      for (let r = 0; r < 4; r++) { b.globalAlpha = 0.07; b.fillRect(x0 + 2 + r * 2 - ox, ay - 4 - r * 3 - oy, w - 4 - r * 4, 3 + r * 3); }
+    }
+    b.globalAlpha = 1;
+    for (let at = 0; at <= s.len; at++) {
+      const p = this.slagAt(s, at), h = hash2(at, s.id, seed);
+      // crusted over in short stretches: a dark rind across the channel, a dull glow left at its middle
+      const crust = smooth(at / 9, s.id * 3.1, seed + 1) > 0.7 && at > 6 && at < s.len - 6;
+      const put = (o, c) => (p.horiz ? P(p.x, o, c) : P(o, p.y, c));
+      // the crust either side, lumpy: a rind pixel beyond it here and there
+      put(p.lo - 1, SLAG_DARK); put(p.lo + p.w, SLAG_DARK);
+      if (h < 0.22) put(p.lo - 2, SLAG_RIND);
+      else if (h > 0.84) put(p.lo + p.w + 1, SLAG_RIND);
+      for (let o = p.lo; o < p.lo + p.w; o++) {
+        const edge = o === p.lo || o === p.lo + p.w - 1, hh = hash2(at, o, seed + 2);
+        let c;
+        if (crust) c = o === p.core ? SLAG_COOL : SLAG_RIND;
+        else if (o === p.core && p.w > 2) c = SLAG_WHITE;
+        else if (edge && p.w > 2 && hh < 0.2) c = SLAG_COOL;
+        else c = hh < 0.22 ? SLAG_DEEP : SLAG_BODY;
+        put(o, c);
+      }
+    }
+    const bead = (x, y) => {
+      P(x - 2, y, SLAG_DARK); P(x - 1, y, SLAG_BODY); P(x, y, SLAG_WHITE); P(x + 1, y, SLAG_BODY); P(x + 2, y, SLAG_DARK);
+      P(x - 1, y + 1, SLAG_DARK); P(x, y + 1, SLAG_DEEP); P(x + 1, y + 1, SLAG_DARK); P(x, y + 2, SLAG_DARK);
+    };
+    for (const d of s.drips) {
+      for (let k = 0; k < d.len; k++) { P(d.x - 1, d.y + k, SLAG_DARK); P(d.x, d.y + k, k < d.len - 2 ? SLAG_BODY : SLAG_COOL); P(d.x + 1, d.y + k, SLAG_DARK); }
+      bead(d.x, d.y + d.len);
+    }
+    // a run that ends going down a joint ends in a bead where it stopped
+    const [ax, ay] = s.pts[s.pts.length - 2], [ex, ey] = s.pts[s.pts.length - 1];
+    if (ax === ex && ey > ay) bead(ex, ey - 1);
+  }
+
+  // The narrow piers of rock: a cell of a run no more than 2 cells across with open air on both sides, in a
+  // stack at least 2 cells tall. Bits: 1 pier, 2 its free lower end (open below), 4 its top where it meets
+  // wider rock, 8 its foot where it stands on wider rock. bakeFront cuts them square.
+  findPillars() {
+    const L = this.level, Wt = L.w, Hh = L.h, P = new Uint8Array(Wt * Hh);
+    let any = false;
+    for (let y = 0; y < Hh; y++) for (let x = 0; x < Wt;) {
+      if (!this.solid(x, y)) { x++; continue; }
+      let e = x; while (e + 1 < Wt && this.solid(e + 1, y)) e++;
+      if (e - x <= 1 && x > 0 && e < Wt - 1) for (let k = x; k <= e; k++) P[y * Wt + k] = 1;
+      x = e + 1;
+    }
+    for (let y = 0; y < Hh; y++) for (let x = 0; x < Wt; x++) {
+      const i = y * Wt + x; if (!P[i]) continue;
+      const up = y > 0 && P[i - Wt], dn = y < Hh - 1 && P[i + Wt];
+      if (!up && !dn) { P[i] = 0; continue; }                     // a lone narrow block: left to the rock
+      if (!up && this.solid(x, y - 1)) P[i] |= 4;
+      if (!dn) P[i] |= this.solid(x, y + 1) ? 8 : 2;
+      any = true;
+    }
+    this.pillars = any ? P : null;
+  }
+  pillarIn(x0, y0, x1, y1) {
+    const L = this.level, P = this.pillars;
+    for (let y = Math.max(0, y0); y <= Math.min(L.h - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(L.w - 1, x1); x++) if (P[y * L.w + x]) return true;
+    return false;
+  }
+
+  // The darkening toward the top of each room, per cell (1 = none): the room's open interior from its
+  // highest open cell to its lowest, its top TOP_SHARE eased from 1 - TOP_K to 1, then smoothed over a
+  // couple of cells so two rooms that meet do not leave a seam. Read bilinearly by valuePass.
+  roomShade() {
+    const L = this.level, Wt = L.w, Hh = L.h, n = Wt * Hh, f = new Float32Array(n).fill(1);
+    if (!L.rooms || !L.roomAt) return f;
+    const top = new Float32Array(L.rooms.length).fill(1e9), bot = new Float32Array(L.rooms.length).fill(-1e9);
+    for (let i = 0; i < n; i++) {
+      const r = L.roomAt[i]; if (r < 0 || this.solid(i % Wt, (i / Wt) | 0)) continue;
+      const y = (i / Wt) | 0; if (y < top[r]) top[r] = y; if (y > bot[r]) bot[r] = y;
+    }
+    for (let i = 0; i < n; i++) {
+      const r = L.roomAt[i]; if (r < 0 || !(bot[r] >= top[r])) continue;
+      const t = ((i / Wt | 0) + 0.5 - top[r]) / (bot[r] + 1 - top[r]), s = Math.max(0, Math.min(1, t / TOP_SHARE));
+      f[i] = 1 - TOP_K * (1 - s * s * (3 - 2 * s));
+    }
+    // two box passes of radius 1 across and down
+    const g = new Float32Array(n);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let y = 0; y < Hh; y++) for (let x = 0; x < Wt; x++) { let s = 0, k = 0; for (let d = -1; d <= 1; d++) { const xx = x + d; if (xx >= 0 && xx < Wt) { s += f[y * Wt + xx]; k++; } } g[y * Wt + x] = s / k; }
+      for (let y = 0; y < Hh; y++) for (let x = 0; x < Wt; x++) { let s = 0, k = 0; for (let d = -1; d <= 1; d++) { const yy = y + d; if (yy >= 0 && yy < Hh) { s += g[yy * Wt + x]; k++; } } f[y * Wt + x] = s / k; }
+    }
+    return f;
+  }
+
+  // The back wall's value structure, once it is laid (texture) and before the light: every wall pixel is
+  // multiplied by ambient occlusion into the nearest collision edge, the room's top shade, the grime and the
+  // shadow of a platform above it. The factor is worked out on a VP-px lattice in world space (so chunks
+  // agree) and read bilinearly; pixels with nothing on them (the sky, the holes) are left alone.
+  valuePass(b, x0, y0, ox, oy) {
+    const L = this.level, Wt = L.w, seed = this.seed, N = CPX / VP + 1, fac = this.vpFac || (this.vpFac = new Float32Array(N * N));
+    // the solid cells round the chunk, 3 cells of margin
+    const M = 3, SN = CHUNK + M * 2, sol = this.vpSol || (this.vpSol = new Uint8Array(SN * SN));
+    for (let j = 0; j < SN; j++) for (let i = 0; i < SN; i++) sol[j * SN + i] = this.solid(x0 - M + i, y0 - M + j) ? 1 : 0;
+    const ts = this.topShade;
+    for (let sy = 0; sy < N; sy++) for (let sx = 0; sx < N; sx++) {
+      const wx = ox + sx * VP, wy = oy + sy * VP, gx = Math.floor(wx / T), gy = Math.floor(wy / T);
+      // ambient occlusion: the distance to the nearest solid cell
+      let d2 = AO_R * AO_R;
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+        if (!sol[(gy - y0 + M + j) * SN + gx - x0 + M + i]) continue;
+        const cx0 = (gx + i) * T, cy0 = (gy + j) * T;
+        const dx = wx < cx0 ? cx0 - wx : wx > cx0 + T ? wx - cx0 - T : 0, dy = wy < cy0 ? cy0 - wy : wy > cy0 + T ? wy - cy0 - T : 0;
+        const q = dx * dx + dy * dy; if (q < d2) d2 = q;
+      }
+      let s = Math.sqrt(d2) / AO_R; s = s * s * (3 - 2 * s);
+      let f = 1 - AO_K * (1 - s);
+      // the room's top shade
+      if (ts) {
+        const u = wx / T - 0.5, v = wy / T - 0.5, iu = Math.max(0, Math.min(Wt - 2, Math.floor(u))), iv = Math.max(0, Math.min(L.h - 2, Math.floor(v)));
+        const tu = Math.max(0, Math.min(1, u - iu)), tv = Math.max(0, Math.min(1, v - iv)), o = iv * Wt + iu;
+        const a = ts[o] + (ts[o + 1] - ts[o]) * tu, c = ts[o + Wt] + (ts[o + Wt + 1] - ts[o + Wt]) * tu;
+        f *= a + (c - a) * tv;
+      }
+      // grime, two octaves, stretched so its swings reach the full +-GRIME_K
+      const g = smooth(wx / GRIME_A, wy / GRIME_A, seed + 301) * 0.65 + smooth(wx / GRIME_B, wy / GRIME_B, seed + 302) * 0.35;
+      f *= 1 + GRIME_K * Math.max(-1, Math.min(1, (g - 0.5) * 5.5));
+      // and patches of wall, 3-6 cells across, gone dark with soot and damp, soft-edged
+      { const n = smooth(wx / (5 * T), wy / (4 * T), seed + 321) * 0.7 + smooth(wx / (2 * T), wy / (2 * T), seed + 322) * 0.3, e = Math.max(0, Math.min(1, (n - 0.55) / 0.13)); f *= 1 - SOOT_K * e * e * (3 - 2 * e); }
+      // a stain running down from the rock above, in some columns
+      const sc = smooth(wx / 14, 0.5, seed + 311) * 0.75 + smooth(wx / 5, 3.5, seed + 312) * 0.25;
+      if (sc > 0.55) {
+        let up = -1;
+        for (let k = 1; k <= STREAK_UP; k++) if (this.solid(gx, gy - k)) { up = k; break; }
+        if (up > 0) {
+          const dy = wy - (gy - up + 1) * T, len = (2.5 + 3 * smooth(wx / 40, 7.5, seed + 313)) * T;
+          if (dy < len) { const q = 1 - dy / len; f *= 1 - STREAK_K * Math.min(1, (sc - 0.55) / 0.12) * q * Math.sqrt(q); }
+        }
+      }
+      // a platform's shadow on the wall under it: the one-way in this column (this cell or the one above)
+      for (const py of [gy, gy - 1]) {
+        if (!isOneWayTile(L.tile(gx, py))) continue;
+        const dy = wy - (py * T + PLAT_DECK);
+        if (dy < 0 || dy > PLAT_R) break;
+        // softened toward the platform's ends
+        const lx = isOneWayTile(L.tile(gx - 1, py)) ? T : wx - gx * T, rx = isOneWayTile(L.tile(gx + 1, py)) ? T : (gx + 1) * T - wx;
+        const e = Math.max(0, Math.min(1, (Math.min(lx, rx) + 3) / 9)), k = 1 - dy / PLAT_R;
+        f *= 1 - PLAT_K * k * k * e;
+        break;
+      }
+      fac[sy * N + sx] = f;
+    }
+    const img = b.getImageData(0, 0, CPX, CPX), d = img.data;
+    for (let y = 0; y < CPX; y++) {
+      const fy = y / VP, iy = fy | 0, ty = fy - iy, r0 = iy * N, r1 = Math.min(N - 1, iy + 1) * N;
+      for (let x = 0; x < CPX; x++) {
+        const o = (y * CPX + x) * 4;
+        if (!d[o + 3]) continue;
+        const fx = x / VP, ix = fx | 0, tx = fx - ix, ix1 = Math.min(N - 1, ix + 1);
+        const a = fac[r0 + ix] + (fac[r0 + ix1] - fac[r0 + ix]) * tx, c = fac[r1 + ix] + (fac[r1 + ix1] - fac[r1 + ix]) * tx, k = a + (c - a) * ty;
+        d[o] = d[o] * k; d[o + 1] = d[o + 1] * k; d[o + 2] = d[o + 2] * k;
+      }
+    }
+    b.putImageData(img, 0, 0);
   }
 
   // the holes in the back wall as openings: the cells of each (4-connected, as marching squares joins
@@ -458,7 +799,7 @@ export class Terrain {
       const ch = this.chunk(cx, cy), im = layer === 'back' ? ch.back : layer === 'mid' ? ch.mid : ch.front;
       if (im) ctx.drawImage(im, cx * CPX - camX, cy * CPX - camY);
     }
-    if (layer === 'front') this.drawGlow(ctx, camX, camY, c0, c1, r0, r1, 'glowF');
+    if (layer === 'front') this.drawGlow(ctx, camX, camY, c0, c1, r0, r1, 'glowF', 0.62);
   }
 
   // The depth beyond the rock: where the rock is cut away (colourRock, past DEEP) and beyond the level's
@@ -488,9 +829,10 @@ export class Terrain {
     ctx.drawImage(this.deepCv, 0, 0);
   }
 
-  // The back wall's slag seams, glowing over the light map, less what stands in front of them (the props).
+  // The back wall's slag seams, glowing over the light map, with the heat shimmering at their edges, less
+  // what stands in front of them (the props).
   drawWallGlow(ctx, ox, oy, vw, vh, front) {
-    if (!this.wallStyle.slag) return;
+    if (!this.slag || !this.slag.length) return;
     const L = this.level;
     const c0 = Math.max(0, Math.floor(ox / CPX)), c1 = Math.min(Math.ceil(L.w / CHUNK) - 1, Math.floor((ox + vw) / CPX));
     const r0 = Math.max(0, Math.floor(oy / CPX)), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((oy + vh) / CPX));
@@ -501,24 +843,54 @@ export class Terrain {
     if (!this.glowCv || this.glowCv.width !== cw || this.glowCv.height !== chh) this.glowCv = makeCanvas(cw, chh);
     const gx = this.glowCv.getContext('2d');
     gx.setTransform(1, 0, 0, 1, 0, 0); gx.globalCompositeOperation = 'source-over'; gx.globalAlpha = 1; gx.clearRect(0, 0, cw, chh);
-    this.drawGlow(gx, ox, oy, c0, c1, r0, r1, 'glowB', 1.6);
+    this.drawGlow(gx, ox, oy, c0, c1, r0, r1, 'glowB', 1);
+    this.slagShimmer(gx, ox, oy, vw, vh);
     if (front) { gx.globalCompositeOperation = 'destination-out'; gx.globalAlpha = 1; gx.drawImage(front, 0, 0); gx.globalCompositeOperation = 'source-over'; }
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(this.glowCv, 0, 0); ctx.restore();
   }
+  // The heat over the slag: single pixels just off the channel's crust, mostly above it, each lit for a
+  // frame or two of a 14 Hz flicker, a few to every seam at a time.
+  slagShimmer(g, ox, oy, vw, vh) {
+    const t = (this.bgRef && this.bgRef.t) || 0, f = Math.floor(t * 14);
+    g.globalAlpha = 1;
+    for (const s of this.slag) {
+      if (s.x1 < ox || s.x0 > ox + vw || s.y1 < oy || s.y0 > oy + vh) continue;
+      const n = Math.max(4, Math.round(s.len / 10));
+      for (let k = 0; k < n; k++) {
+        const ff = f + (k % 3), key = s.id * 97 + k, h0 = hash2(key, ff, 991);
+        if (h0 > 0.5) continue;
+        const p = this.slagAt(s, hash2(key, ff, 992) * s.len);
+        if (p.w < 2) continue;
+        const up = hash2(key, ff, 993) < 0.72, far = hash2(key, ff, 994) < 0.4 ? 1 : 0;
+        const o = up ? p.lo - 2 - far : p.lo + p.w + 1 + far, along = hash2(key, ff, 995) < 0.5 ? 0 : 1;
+        const X = p.horiz ? p.x + along : o, Y = p.horiz ? o : p.y + along;
+        g.globalAlpha = 0.35 + h0 * 1.2;
+        g.fillStyle = h0 < 0.14 ? SLAG_WHITE : '#ff9a3a';
+        g.fillRect(X - ox, Y - oy, 1, 1);
+      }
+    }
+    g.globalAlpha = 1;
+  }
 
-  // The slag's glowing core, breathing slowly (0.7 to 1 over about 1.5 s, each chunk a little out of step),
-  // added over what is already drawn: in the rock (glowF, after the rock) and in the back wall's seams
-  // (glowB, after the light map, which would otherwise dim it).
+  // The slag's glow, breathing 0.7 to 1 over 1.5 s with the pulse travelling along x (slagPulse), added
+  // over what is already drawn: in the rock (glowF, after the rock) and in the back wall's seams (glowB,
+  // after the light map, which would otherwise dim it). A chunk's glow is drawn by the 16-px strips that
+  // hold any, each at the pulse of its own x.
   drawGlow(ctx, camX, camY, c0, c1, r0, r1, key, gain = 1) {
-    const t = (this.bgRef && this.bgRef.t) || 0;
+    const t = (this.bgRef && this.bgRef.t) || 0, sk = key + 'S';
     let saved = false;
     for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
       const ch = this.chunks.get(cx + ',' + cy), g = ch && ch[key];
       if (!g) continue;
       if (!saved) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; saved = true; }
-      const ph = hash2(cx, cy, 977) * TAU;
-      ctx.globalAlpha = Math.min(1, gain * (0.42 + 0.16 * Math.sin(t * 4.2 + ph) + 0.1 * Math.sin(t * 1.3 + ph * 2)));
-      ctx.drawImage(g, cx * CPX - camX, cy * CPX - camY);
+      const X = cx * CPX, Y = cy * CPX, st = ch[sk];
+      if (!st) { ctx.globalAlpha = Math.min(1, gain * slagPulse(X + CPX / 2, t)); ctx.drawImage(g, X - camX, Y - camY); continue; }
+      for (let i = 0; i < st.length; i++) {
+        if (!st[i]) continue;
+        const sx = i * 16;
+        ctx.globalAlpha = Math.min(1, gain * slagPulse(X + sx + 8, t));
+        ctx.drawImage(g, sx, 0, 16, CPX, X + sx - camX, Y - camY, 16, CPX);
+      }
     }
     if (saved) ctx.restore();
   }
@@ -568,27 +940,11 @@ export class Terrain {
     const b = ch.back.getContext('2d');
     b.clearRect(0, 0, CPX, CPX);
     ch.holes = this.masonry(b, x0, y0, ox, oy, ch.holes) || null;
-    {
-      const n = CHUNK + 2, sc = this.shadeCv.getContext('2d'), img = sc.createImageData(n, n), d = img.data, dc = hexToRgb(p.deep);
-      for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) {
-        const gx = x0 - 1 + xx, gy = y0 - 1 + yy;
-        let a;
-        if (this.solid(gx, gy)) a = 0.5;
-        else {
-          a = this.solid(gx, gy - 1) ? 0.3 : this.solid(gx, gy - 2) ? 0.14 : 0;
-          // the shadow a platform throws on the wall under it
-          if (isOneWayTile(L.tile(gx, gy - 1))) a = Math.max(a, 0.34); else if (isOneWayTile(L.tile(gx, gy - 2))) a = Math.max(a, 0.12);
-          const side = this.solid(gx - 1, gy) || this.solid(gx + 1, gy) ? 0.2 : 0;
-          a = Math.max(a, side);
-        }
-        const o = (yy * n + xx) * 4;
-        d[o] = dc[0]; d[o + 1] = dc[1]; d[o + 2] = dc[2]; d[o + 3] = Math.round(a * 255);
-      }
-      sc.putImageData(img, 0, 0);
-      b.imageSmoothingEnabled = true;
-      b.drawImage(this.shadeCv, -T, -T, n * T, n * T);
-      b.imageSmoothingEnabled = false;
-    }
+    // the wall's value structure (occlusion, the rooms' dark tops, grime, platform shadows), on the wall only
+    if (this.walled) this.valuePass(b, x0, y0, ox, oy);
+    // the slag seams, over the value pass so their colours stay exact (slagGlow picks them out)
+    let seams = 0;
+    if (this.walled) for (const s of this.slag) if (s.x1 > ox && s.x0 < ox + CPX && s.y1 > oy && s.y0 < oy + CPX) { this.slagSeam(b, s, ox, oy); seams++; }
     this.backDressing(b, cx, cy, ox, oy);
     b.fillStyle = INK; b.strokeStyle = INK;
     const done = new Set();
@@ -611,25 +967,47 @@ export class Terrain {
       this.ladderArt(b, xs * T - ox, ys * T - oy, k, m, xs, ys);
     }
     // the slag in the wall's seams, picked out by its colour (what was drawn over it has covered it)
-    ch.glowB = this.wallStyle.slag ? this.slagGlow(ch.back, ch.glowB) : null;
+    const got = seams ? this.slagGlow(ch.back, ch.glowB) : null;
+    ch.glowB = got && got.cv; ch.glowBS = got && got.strips;
   }
+  // The glow over the slag: its core and body at full strength, a halo of heat 4 px round them on the
+  // plates, and which 16-px strips of the chunk hold any of it (drawGlow pulses each by its own x).
   slagGlow(src, c) {
-    const s = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, CPX, CPX).data, [r, g, bl] = hexToRgb(SLAG_CORE), [r2, g2, b2] = hexToRgb(SLAG_HOT);
+    const s = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, CPX, CPX).data, [r, g, bl] = hexToRgb(SLAG_BODY), [r2, g2, b2] = hexToRgb(SLAG_WHITE), [r3, g3, b3] = hexToRgb(SLAG_DEEP);
     const m = new Uint8Array(CPX * CPX);
     let any = false;
-    for (let i = 0, o = 0; i < m.length; i++, o += 4) if (s[o + 3] === 255 && ((s[o] === r && s[o + 1] === g && s[o + 2] === bl) || (s[o] === r2 && s[o + 1] === g2 && s[o + 2] === b2))) { m[i] = 1; any = true; }
-    if (!any) return null;
-    if (!c) c = makeCanvas(CPX, CPX);
-    const x = c.getContext('2d'), img = x.createImageData(CPX, CPX), d = img.data;
-    for (let y = 0; y < CPX; y++) for (let xx = 0; xx < CPX; xx++) {
-      const i = y * CPX + xx;
-      let a = m[i] ? 255 : 0;
-      if (!a && ((xx > 0 && m[i - 1]) || (xx < CPX - 1 && m[i + 1]) || (y > 0 && m[i - CPX]) || (y < CPX - 1 && m[i + CPX]))) a = 90;
-      if (!a) continue;
-      const o = i * 4; d[o] = r; d[o + 1] = g; d[o + 2] = bl; d[o + 3] = a;
+    for (let i = 0, o = 0; i < m.length; i++, o += 4) {
+      if (s[o + 3] !== 255) continue;
+      if (s[o] === r && s[o + 1] === g && s[o + 2] === bl) { m[i] = 2; any = true; } else if (s[o] === r2 && s[o + 1] === g2 && s[o + 2] === b2) { m[i] = 3; any = true; }
+      else if (s[o] === r3 && s[o + 1] === g3 && s[o + 2] === b3) { m[i] = 1; any = true; }
     }
+    if (!any) return null;
+    // the halo: rings 1, 2 and 3 px out (4-neighbour steps)
+    const d = new Uint8Array(CPX * CPX);
+    for (let i = 0; i < d.length; i++) d[i] = m[i] ? 0 : 9;
+    for (let pass = 1; pass <= 4; pass++) {
+      const q = pass - 1;
+      for (let y = 0; y < CPX; y++) for (let x = 0; x < CPX; x++) {
+        const i = y * CPX + x;
+        if (d[i] === 9 && ((x > 0 && d[i - 1] === q) || (x < CPX - 1 && d[i + 1] === q) || (y > 0 && d[i - CPX] === q) || (y < CPX - 1 && d[i + CPX] === q))) d[i] = pass + 16;
+      }
+      for (let k = 0; k < d.length; k++) if (d[k] > 16) d[k] -= 16;
+    }
+    if (!c) c = makeCanvas(CPX, CPX);
+    const x = c.getContext('2d'), img = x.createImageData(CPX, CPX), out = img.data, strips = new Uint8Array(CPX / 16), halo = [0, 20, 46, 26, 12];
+    for (let i = 0; i < m.length; i++) {
+      const k = d[i];
+      if (k === 9) continue;
+      const o = i * 4;
+      if (m[i] === 3) { out[o] = r2; out[o + 1] = g2; out[o + 2] = b2; out[o + 3] = 255; }
+      else if (m[i] === 2) { out[o] = r; out[o + 1] = g; out[o + 2] = bl; out[o + 3] = 200; }
+      else if (m[i] === 1) { out[o] = r3; out[o + 1] = g3; out[o + 2] = b3; out[o + 3] = 130; }
+      else { out[o] = 255; out[o + 1] = 96; out[o + 2] = 20; out[o + 3] = halo[k]; }
+      strips[((i % CPX) / 16) | 0] = 1;
+    }
+    x.clearRect(0, 0, CPX, CPX);
     x.putImageData(img, 0, 0);
-    return c;
+    return { cv: c, strips };
   }
 
   // The back wall, in the biome's own material (BIOME_WALL): rows of brick or dressed ashlar with string
@@ -661,6 +1039,7 @@ export class Terrain {
     // quick out: no wall anywhere in this chunk
     let any = false;
     for (let gy = y0 - 1; gy <= y0 + CHUNK && !any; gy++) for (let gx = x0 - 1; gx <= x0 + CHUNK && !any; gx++) any = wallAt(gx, gy);
+    this.walled = any;
     if (!any) return;
     let hasHole = false;
     if (hole) for (let gy = y0 - 2; gy <= y0 + CHUNK + 1 && !hasHole; gy++) for (let gx = x0 - 2; gx <= x0 + CHUNK + 1 && !hasHole; gx++) hasHole = hv(gx, gy) === 1;
@@ -695,6 +1074,11 @@ export class Terrain {
             // the piece's tone: its own shade, darkened in grimy patches
             const tone = Math.max(0, Math.min(1, 0.55 + (u - 0.5) * S.vary - (g - 0.5) * 1.4));
             this.wallBlock(b, kind, bx - ox, ry - oy, bw, bh, tone, u, bx, ry, i);
+            // pieces darker in loose clusters, two to four cells across, and one now and then on its own:
+            // the wall reads as stones laid by hand, not a print
+            const cl = smooth((bx + bw / 2) / PIECE_SCALE, (ry + bh / 2) / PIECE_SCALE, seed + 7), lone = hash2(bx, ry, seed + 8);
+            const dk = PIECE_K * Math.max(0, Math.min(1, (cl - 0.42) / 0.4)) + (lone < 0.12 ? PIECE_LONE : 0);
+            if (dk > 0.02) { b.globalAlpha = Math.min(0.6, dk); b.fillStyle = '#000000'; b.fillRect(bx - ox, ry - oy, bw, bh); b.globalAlpha = 1; }
           }
         }
       }
@@ -968,8 +1352,8 @@ export class Terrain {
         }
         // a chipped corner, a crack, a tuft of moss along the top
         const v = hash2(wx, wy, seed + 23);
-        if (v < 0.14) { const right = v < 0.07; F(C.mortar, right ? x + w - 3 : x + 1, y + 1, 2, 2); F(C.mortar, right ? x + w - 2 : x + 1, y + 3, 1, 1); }
-        else if (v > 0.93 && w > 10) {
+        if (v < WEAR_CHIP) { const right = v < WEAR_CHIP / 2; F(C.mortar, right ? x + w - 3 : x + 1, y + 1, 2, 2); F(C.mortar, right ? x + w - 2 : x + 1, y + 3, 1, 1); }
+        else if (v > 1 - WEAR_CRACK && w > 10) {
           b.fillStyle = C.crack; let px = x + 3 + ((hash2(wx, wy, seed + 24) * (w - 6)) | 0);
           for (let py = y + 1; py < y + h - 1; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 25) < 0.4) px += hash2(px, py, seed + 26) < 0.5 ? -1 : 1; }
         }
@@ -994,6 +1378,7 @@ export class Terrain {
       }
       case 'plate': {
         // a riveted iron plate, some pressed with a panel, rust running from a rivet; soot in the foundries
+        // (the slag in its seams is planned for the whole wall: planSlag, slagSeam)
         const I = C.iron;
         F(C.mortar, x, y, w, h); F(I[ti], x + 1, y + 1, w - 2, h - 2);
         F(C.hi, x + 1, y + 1, w - 2, 1); F(I[Math.min(4, ti + 1)], x + 1, y + 2, 1, h - 3);
@@ -1002,14 +1387,6 @@ export class Terrain {
         if (u > 0.55 && w > 20 && h > 20) { const px = x + 7, py = y + 8, pw = w - 14, ph = h - 16; F(C.lo, px, py, pw, 1); F(C.lo, px, py, 1, ph); F(C.hi, px + 1, py + ph - 1, pw - 1, 1); F(C.hi, px + pw - 1, py + 1, 1, ph - 1); }
         for (let rx = x + 3; rx <= x + w - 5; rx += 8) { rivet(rx, y + 3, I[4]); rivet(rx, y + h - 5, I[4]); }
         if (H(1) < 0.4) { const rx = x + 3 + 8 * ((H(2) * Math.max(1, (w - 8) / 8)) | 0), len = 5 + ((H(3) * (h - 12)) | 0); F(C.rust, rx, y + h - 3 - len, 1, len); F(C.rust, rx + 1, y + h - 3 - len, 1, (len * 0.5) | 0); }
-        if (S.slag && H(7) < 0.14 && w > 12) {
-          // a slag seam along the plate's foot: a crust either side of the glowing core (its core pixels
-          // are picked out after the bake for the glow, bakeBack)
-          F(SLAG_CRUST, x, y + h - 4, w, 4);
-          // the core runs hot in stretches, crusted over between them
-          for (let k = x + 1; k < x + w - 1;) { const run = 3 + ((hash2(k, wy, seed + 147) * 12) | 0), e = Math.min(x + w - 1, k + run); if (hash2(k, wy, seed + 148) < 0.68) { F(SLAG_CORE, k, y + h - 3, e - k, 2); if (run > 8) F(SLAG_HOT, k + 2, y + h - 3, 2, 1); } k = e + 1; }
-          if (H(9) < 0.3) { F(SLAG_CRUST, x + w - 4, y + 2, 4, h - 4); F(SLAG_CORE, x + w - 3, y + 5, 2, h - 12); }
-        }
         if (S.slag && u < 0.32) { b.globalAlpha = 0.5; F(C.mortar, x + 1, y + 1, w - 2, (h * 0.35) | 0); b.globalAlpha = 0.25; F(C.mortar, x + 1, y + 1 + ((h * 0.35) | 0), w - 2, (h * 0.25) | 0); b.globalAlpha = 1; }
         if (H(4) < 0.2) { const dx = x + 5 + ((H(5) * (w - 12)) | 0), dy = y + 6 + ((H(6) * (h - 14)) | 0); F(C.lo, dx, dy, 3, 1); F(C.hi, dx, dy + 1, 3, 1); }
         break;
@@ -1071,7 +1448,6 @@ export class Terrain {
         for (let k = 0; k < 7; k++) F(P[H(k) < 0.5 ? 0 : (tone > 0.5 ? 2 : 1)], x + 7 + ((H(k + 7) * (w - 18)) | 0), y + 7 + ((H(k + 14) * (h - 14)) | 0), 3 + ((H(k + 21) * 9) | 0), 2 + ((H(k + 28) * 3) | 0));
         if (u < 0.45) { b.globalAlpha = 0.3; F(C.mortar, x + 9 + ((H(35) * (w - 24)) | 0), y + 7, 3 + ((H(36) * 6) | 0), 8 + ((H(37) * 30) | 0)); b.globalAlpha = 1; }
         if (H(38) < 0.5) { b.fillStyle = mixHex(P[0], C.mortar, 0.6); let px = x + 12 + ((H(39) * (w - 24)) | 0); for (let py = y + 8; py < y + 8 + 10 + H(40) * 20; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 41) < 0.45) px += hash2(px, py, seed + 42) < 0.5 ? -1 : 1; } }
-        if (H(43) < 0.12) this.brickPatch(b, x + 10 + ((H(44) * (w - 34)) | 0), y + 10 + ((H(45) * (h - 30)) | 0), 16 + ((H(46) * 10) | 0), 12 + ((H(47) * 8) | 0), wx);
         const timber = (a, c, tw, th) => { F(C.woodLo, a, c, tw, th); F(Wd[1], a + 1, c + 1, tw - 2, th - 2); F(Wd[2], a + 1, c + 1, tw > th ? tw - 2 : 1, tw > th ? 1 : th - 2); };
         const flip = ((Math.floor(wx / w) + Math.floor(wy / h)) & 1) === 1;
         if (((Math.floor(wx / w) * 3 + Math.floor(wy / h)) % 2) === 0) this.bar(b, flip ? x + w : x + 7, y + h, flip ? x + 7 : x + w, y + 7, 6, Wd[1], Wd[2], C.woodLo);
@@ -1109,18 +1485,27 @@ export class Terrain {
         break;
       }
       case 'flemish': {
-        // Flemish bond: a stretcher and a header in each slot, the headers' burnt ends darker, in a pale
-        // sandy joint; each brick lit along its top, shadowed at its foot, a fire-flash or a spall on some
-        const tone2 = Math.max(0, ti - 2), hd = mixHex(R5[tone2], C.inner, 0.62), st = R5[ti >= 3 ? 4 : 3];
+        // Flemish bond: stretcher, header, stretcher, header in each slot, the stretchers 18, 24 or 30 long;
+        // each brick its own shade on a continuous ramp, the headers' burnt ends at most 8% darker; a lit top,
+        // a shadowed foot and right side, a fire-flash or a spall on some; chipped corners and cracks
+        const lay = [[24, 24], [18, 30], [30, 18]][(u * 2.999) | 0], c1 = hexToRgb(R5[2]), c2 = hexToRgb(R5[3]), c3 = hexToRgb(R5[4]);
+        const shade = (t, k) => { const v = Math.max(0, Math.min(1, t)), c = v < 0.5 ? mix3(c1, c2, v * 2) : mix3(c2, c3, v * 2 - 1); return '#' + c.map((q) => Math.max(0, Math.min(255, Math.round(q * k))).toString(16).padStart(2, '0')).join(''); };
         F(C.mortar, x, y, w, h);
-        const brick = (bx, bw2, col, k) => {
+        const brick = (bx, bw2, t, k, hdr) => {
+          const col = shade(t, hdr ? 0.93 : 1), top = shade(t + 0.35, hdr ? 0.93 : 1), lo = shade(t - 0.5, 0.85);
           F(col, bx, y + 1, bw2, h - 1);
-          if (H(30 + k) < 0.7) F(col === hd ? R5[Math.min(4, tone2 + 1)] : C.hi, bx, y + 1, bw2 - 1, 1);
-          F(R5[0], bx, y + h - 1, bw2, 1); F(R5[Math.max(0, ti - 1)], bx + bw2 - 1, y + 2, 1, h - 3);
-          if (H(32 + k) < 0.25) F(C.lo, bx + 2 + ((H(34 + k) * (bw2 - 6)) | 0), y + 3 + ((H(36 + k) * 4) | 0), 3, 2);
+          if (H(30 + k) < 0.7) F(top, bx, y + 1, bw2 - 1, 1);
+          F(lo, bx, y + h - 1, bw2, 1); F(lo, bx + bw2 - 1, y + 2, 1, h - 3);
+          if (H(32 + k) < 0.22 && bw2 > 8) F(shade(t - 0.3, 0.9), bx + 2 + ((H(34 + k) * (bw2 - 6)) | 0), y + 3 + ((H(36 + k) * 4) | 0), 3, 2);
           if (H(38 + k) < 0.3) F(C.hi2, bx + 2 + ((H(40 + k) * (bw2 - 4)) | 0), y + 4, 1, 1);
+          this.wear(b, bx, y + 1, bw2, h - 1, wx + bx - x, wy, k);
         };
-        brick(x + 1, 23, st, 0); brick(x + 25, w - 25, hd, 1);
+        let bx = x + 1;
+        for (let q = 0; q < 4; q++) {
+          const hdr = (q & 1) === 1, bw2 = hdr ? 11 : lay[q >> 1] - 1, t = tone + (H(44 + q) - 0.5) * 0.5;
+          brick(bx, Math.min(bw2, x + w - bx), t, q, hdr);
+          bx += bw2 + 1;
+        }
         break;
       }
       case 'wet': {
@@ -1135,6 +1520,7 @@ export class Terrain {
           F(dk, dx, y + 1, 1, len); F(R5[Math.max(0, ti - 1)], dx + 1, y + 1, 1, (len * 0.55) | 0); F(C.wet, dx, y + 1 + len, 1, 1);
         }
         if (row === 1 && u < 0.5) { F(C.slime, x + 1, y + h - 4, w - 1, 2); for (let k = 0; k < 3; k++) F(C.slime, x + 2 + ((H(70 + k) * (w - 4)) | 0), y + h - 6, 2, 2); }
+        this.wear(b, x + 1, y + 1, w - 1, h - 1, wx, wy);
         break;
       }
       case 'sill': {
@@ -1160,6 +1546,7 @@ export class Terrain {
           F(gu, gx - 1, y + 1, 4, 1);
           for (let k = 0; k < 3; k++) { const sx = gx + k - 1 + ((H(96 + k) * 2) | 0), len = 3 + ((H(99 + k) * (h - 3)) | 0); F(gu, sx, y + 1, 1, len); }
         }
+        this.wear(b, x + 1, y + 1, w - 1, h - 1, wx, wy);
         break;
       }
       case 'flint': {
@@ -1212,10 +1599,32 @@ export class Terrain {
         b.globalAlpha = 0.45; F(C.mortar, x, y + h - 10, w, 10); b.globalAlpha = 0.25; F(C.mortar, x, y + h - 18, w, 8); b.globalAlpha = 1;
         for (let k = 0; k < 5; k++) { const sx = x + ((H(45 + k) * w) | 0); b.globalAlpha = 0.35; F(C.mortar, sx, y + h - 18 - ((H(50 + k) * 16) | 0), 1 + ((H(55 + k) * 3) | 0), 18); b.globalAlpha = 1; }
         if (H(60) < 0.6) { b.fillStyle = C.lo; let px = x + 10 + ((H(61) * (w - 20)) | 0); for (let py = y + 4 + ((H(62) * 10) | 0), e = py + 14 + H(63) * 30; py < e; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 170) < 0.45) px += hash2(px, py, seed + 171) < 0.5 ? -1 : 1; } }
-        if (H(64) < 0.3) this.brickPatch(b, x + 10 + ((H(65) * (w - 40)) | 0), y + 8 + ((H(66) * (h - 30)) | 0), 20 + ((H(67) * 14) | 0), 14 + ((H(68) * 8) | 0), wx);
         break;
       }
       default: break;
+    }
+  }
+
+  // Wear on one brick or stone (x, y, w, h on the chunk, (wx, wy) its place in the world, k which one in its
+  // slot): a corner chipped back to the joint on one in eight (WEAR_CHIP), a 1-px crack 4-8 px long on one
+  // in twenty (WEAR_CRACK), wandering down from its top edge.
+  wear(b, x, y, w, h, wx, wy, k = 0) {
+    const C = this.wallCols, v = hash2(wx + k * 31, wy, this.seed + 190);
+    if (w < 5 || h < 4) return;
+    if (v < WEAR_CHIP) {
+      const q = (hash2(wx, wy + k, this.seed + 191) * 4) | 0, cx = q & 1 ? x + w - 2 : x, cy = q & 2 ? y + h - 2 : y;
+      b.fillStyle = C.mortar; b.fillRect(cx, cy, 2, 2);
+      if (w > 10) b.fillRect(q & 1 ? cx - 1 : cx + 2, cy + (q & 2 ? 1 : 0), 1, 1);
+    } else if (v > 1 - WEAR_CRACK && w > 8) {
+      b.fillStyle = C.crack;
+      let px = x + 2 + ((hash2(wx, wy, this.seed + 192) * (w - 4)) | 0), py = y;
+      const len = 4 + ((hash2(wx, wy, this.seed + 193) * 5) | 0);
+      for (let s = 0; s < len; s++) {
+        b.fillRect(px, py, 1, 1);
+        const r = hash2(px, py, this.seed + 194);
+        if (r < 0.35) px += r < 0.17 ? -1 : 1; else py++;
+        if (py >= y + h || px < x || px >= x + w) break;
+      }
     }
   }
 
@@ -1228,23 +1637,83 @@ export class Terrain {
       else { b.fillStyle = body; b.fillRect(x, y, th, 1); if (hi) { b.fillStyle = hi; b.fillRect(x, y, 1, 1); } if (lo) { b.fillStyle = lo; b.fillRect(x + th - 1, y, 1, 1); } }
     }
   }
-  // A rough patch of small bricks where a skin of plaster or a facing stone has come away.
+  // A rough patch of small bricks where the skin of plaster has come away, in one of three shapes: a
+  // rounded scar, a ragged-edged square, or a tear slanting down the wall. The plaster's broken edge
+  // shadows the brick under it on the top and the sides.
   brickPatch(b, x, y, w, h, seed) {
     const C = this.wallCols, cx = x + w / 2, cy = y + h / 2, pat = this.wallStyle.pattern, lift = !pat || pat === 'brick' ? 1 : 2;
     const tones = pat === 'halftimber' ? [2, 3, 4].map((i) => mixHex(C.ramp[i], ['#5a2818', '#6e3420', '#824028'][i - 2], 0.4)) : [lift, lift + 1, lift + 2].map((i) => C.ramp[Math.min(4, i)]);
+    const shape = (hash2(seed, 5, 70) * 3) | 0, rows = Math.max(1, Math.ceil(h / 5)), sl = hash2(seed, 6, 70) < 0.5 ? -1 : 1;
+    let last = null;
     for (let r = 0, yy = y; yy < y + h; yy += 5, r++) {
-      const dy = (yy + 2.5 - cy) / (h / 2), hw = (w / 2) * Math.sqrt(Math.max(0, 1 - dy * dy)) * (0.8 + hash2(r, seed, 71) * 0.35);
-      if (hw < 3) continue;
-      const l = Math.round(cx - hw), rr = Math.round(cx + hw);
+      let l, rr;
+      if (shape === 0) {
+        const dy = (yy + 2.5 - cy) / (h / 2), hw = (w / 2) * Math.sqrt(Math.max(0, 1 - dy * dy)) * (0.8 + hash2(r, seed, 71) * 0.35);
+        if (hw < 3) continue;
+        l = Math.round(cx - hw); rr = Math.round(cx + hw);
+      } else if (shape === 1) {
+        l = Math.round(x + hash2(r, seed, 73) * w * 0.22); rr = Math.round(x + w - hash2(r, seed, 74) * w * 0.22);
+        if (r === 0 || r === rows - 1) { l += 4; rr -= 4; }
+      } else {
+        const mid = cx + sl * (r - (rows - 1) / 2) * Math.min(2.5, w / Math.max(2, rows)), hw = w * 0.26 * (0.75 + hash2(r, seed, 75) * 0.5) * (r === 0 || r === rows - 1 ? 0.6 : 1);
+        l = Math.round(mid - hw); rr = Math.round(mid + hw);
+      }
+      if (rr - l < 5) continue;
       b.fillStyle = C.mortar; b.fillRect(l, yy, rr - l, 5);
       for (let bx = l - ((r & 1) * 4); bx < rr; bx += 9) {
         const a = Math.max(l + 1, bx + 1), e = Math.min(rr - 1, bx + 8);
         if (e <= a) continue;
         b.fillStyle = tones[(hash2(bx, yy, seed + 72) * 2.99) | 0]; b.fillRect(a, yy + 1, e - a, 4);
       }
-      if (r === 0) { b.fillStyle = C.inner; b.fillRect(l, yy, rr - l, 1); }
+      // the plaster's edge: in shadow along the top of the scar and down its sides
+      b.fillStyle = C.inner;
+      if (!last) b.fillRect(l, yy, rr - l, 1);
+      else { if (l < last[0]) b.fillRect(l, yy, last[0] - l, 1); if (rr > last[1]) b.fillRect(last[1], yy, rr - last[1], 1); }
+      b.fillRect(l, yy, 1, 5);
+      b.globalAlpha = 0.5; b.fillRect(rr - 1, yy, 1, 5); b.globalAlpha = 1;
+      last = [l, rr, yy];
     }
-    b.fillStyle = C.hi; b.fillRect(Math.round(cx - w * 0.3), y + h - 1, Math.round(w * 0.6), 1);
+    if (last) { b.fillStyle = C.hi; b.fillRect(last[0] + 1, last[2] + 5, Math.max(0, last[1] - last[0] - 2), 1); }
+  }
+  // A spall where the face of the stone has flaked away: a shallow scar a step darker, its upper edge in
+  // shadow and its lower lip catching the light, gritty inside, a crack or two running out of it.
+  spall(b, x, y, w, h, seed) {
+    const C = this.wallCols, m = new Uint8Array(w * h), cx = w / 2, cy = h / 2, v0 = hash2(seed, 1, 301) * 10;
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
+      const dx = (xx + 0.5 - cx) / (w / 2), dy = (yy + 0.5 - cy) / (h / 2), r = Math.sqrt(dx * dx + dy * dy) || 1e-3;
+      const wob = 0.66 + 0.34 * smooth(dx / r * 1.4 + v0, dy / r * 1.4 + 3, seed + 302) + 0.1 * (hash2((xx + x) >> 2, (yy + y) >> 2, seed + 303) - 0.5);
+      if (r < wob) m[yy * w + xx] = 1;
+    }
+    const catAt = (xx, yy) => {
+      const i = yy * w + xx;
+      if (yy === 0 || !m[i - w]) return 1;
+      if (yy === h - 1 || !m[i + w]) return 2;
+      if (yy === 1 || !m[i - 2 * w]) return 3;
+      return 0;
+    };
+    const look = [['#000000', 0.24], [C.inner, 0.8], [C.hi, 0.55], ['#000000', 0.4]];
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w;) {
+      if (!m[yy * w + xx]) { xx++; continue; }
+      const c = catAt(xx, yy);
+      let e = xx + 1; while (e < w && m[yy * w + e] && catAt(e, yy) === c) e++;
+      b.globalAlpha = look[c][1]; b.fillStyle = look[c][0]; b.fillRect(x + xx, y + yy, e - xx, 1);
+      xx = e;
+    }
+    // grit
+    for (let k = 0, nk = Math.round(w * h / 45); k < nk; k++) {
+      const xx = (hash2(seed, k, 304) * w) | 0, yy = (hash2(seed, k, 305) * h) | 0;
+      if (!m[yy * w + xx]) continue;
+      const lit = k & 1; b.globalAlpha = lit ? 0.35 : 0.55; b.fillStyle = lit ? C.hi : C.inner; b.fillRect(x + xx, y + yy, 1, 1);
+    }
+    // cracks out of the scar
+    b.globalAlpha = 0.75; b.fillStyle = C.inner;
+    for (let k = 0, nk = 1 + (hash2(seed, 9, 306) < 0.5 ? 1 : 0); k < nk; k++) {
+      const a = hash2(seed, k, 307) * TAU;
+      let px = cx + Math.cos(a) * w * 0.42, py = cy + Math.sin(a) * h * 0.42;
+      const len = 5 + ((hash2(seed, k, 308) * 9) | 0), ddx = Math.cos(a), ddy = Math.sin(a);
+      for (let t = 0; t < len; t++) { b.fillRect(x + Math.round(px), y + Math.round(py), 1, 1); px += ddx + (hash2(seed + t, k, 309) - 0.5) * 0.9; py += ddy + (hash2(seed + t, k, 310) - 0.5) * 0.9; }
+    }
+    b.globalAlpha = 1;
   }
 
   // A breaker, floor to ceiling (a bookcase stands only on the floor). p: its world box from planBreakers.
@@ -1548,8 +2017,13 @@ export class Terrain {
           if (px + 23 < X || px + 23 >= X + sz || py + 33 < Y || py + 33 >= Y + sz) continue;
           const k = hash2(px, py, s.seed), fx = px + 6 - ox, fy = py + 7 - oy;
           if (k < 0.4) {
-            F(C.inner, fx, fy, 34, 52);
-            for (let t = 0; t < 34; t += 2) { F(Wd[1], fx + t, fy, 2, 1 + ((hash2(px + t, py, 7) * 6) | 0)); F(Wd[1], fx + t, fy + 52 - 1 - ((hash2(px + t, py, 8) * 6) | 0), 2, 7); }
+            // the panel gone: the backing boards behind it, shadowed under the frame, splinters of the panel
+            // left jagged at its top and foot
+            F(C.woodLo, fx, fy, 34, 52);
+            for (let t = 0, q = 0; t < 34; q++) { const bw2 = 6 + ((hash2(px + q, py, 12) * 4) | 0); F(Wd[q & 1 ? 1 : 0], fx + t + 1, fy, Math.min(bw2, 34 - t) - 1, 52); if (hash2(px + q, py, 13) < 0.6) F(C.rivet, fx + t + 3, fy + 26, 1, 1); t += bw2; }
+            F(C.inner, fx, fy, 34, 3); F(C.inner, fx, fy, 2, 52);
+            b.globalAlpha = 0.4; F(C.inner, fx, fy + 3, 34, 5); F(C.inner, fx + 2, fy, 3, 52); b.globalAlpha = 1;
+            for (let t = 0; t < 34; t += 2) { F(Wd[3], fx + t, fy, 2, 1 + ((hash2(px + t, py, 7) * 6) | 0)); F(Wd[3], fx + t, fy + 52 - 1 - ((hash2(px + t, py, 8) * 6) | 0), 2, 7); }
           } else if (k < 0.8) {
             let cx = fx + 8 + ((hash2(px, py, 9) * 18) | 0);
             for (let t = 0; t < 52; t++) { F(C.woodLo, cx, fy + t, 1, 1); F(Wd[4], cx + 1, fy + t, 1, 1); if (hash2(cx, t, 10) < 0.3) cx += hash2(cx, t, 11) < 0.5 ? -1 : 1; }
@@ -1571,8 +2045,16 @@ export class Terrain {
       }
       default: {
         if (H(1) < 0.35) break;
-        const w = Math.min(34, Math.round(sz * (0.6 + H(2) * 0.3))), h = Math.min(24, Math.round(sz * (0.5 + H(3) * 0.35)));
-        this.brickPatch(b, x + Math.round((sz - w) * H(4)), y + Math.round((sz - h) * H(5)), w, h, s.seed);
+        // exposed brick only where there is a skin to lose (plaster, the plaster of a timber frame); a
+        // stone or brick wall spalls instead
+        if (S.pattern === 'plaster' || S.pattern === 'halftimber') {
+          if (!this.patchOk.has(s)) break;
+          const w = Math.min(34, Math.round(sz * (0.6 + H(2) * 0.3))), h = Math.min(24, Math.round(sz * (0.5 + H(3) * 0.35)));
+          this.brickPatch(b, x + Math.round((sz - w) * H(4)), y + Math.round((sz - h) * H(5)), w, h, s.seed);
+        } else {
+          const w = Math.min(46, Math.round(sz * (0.5 + H(2) * 0.35))), h = Math.min(30, Math.round(sz * (0.4 + H(3) * 0.35)));
+          this.spall(b, x + Math.round((sz - w) * H(4)), y + Math.round((sz - h) * H(5)), w, h, s.seed);
+        }
       }
     }
     b.restore();
@@ -1691,6 +2173,31 @@ export class Terrain {
       }
       if (on) { d[i * 4 + 3] = 255; RK[i] = 1; }
     }
+    // narrow piers (a run of rock no more than 2 cells across, open on both sides) are cut square, as
+    // masonry: no rounded ends; a capital where one meets the rock above, a corbel where it hangs free, a
+    // base where it stands
+    if (this.pillars && this.pillarIn(x0 - 1, y0 - 1, x0 + CHUNK, y0 + CHUNK)) {
+      const P = this.pillars, Wt = L.w, pil = (gx, gy) => gx >= 0 && gy >= 0 && gx < Wt && gy < L.h ? P[gy * Wt + gx] : 0;
+      for (let y = 1; y < W - 1; y++) for (let x = 0; x < W; x++) {
+        const wx = x + ox, wy = y + oy, gx = Math.floor(wx / T), gy = Math.floor(wy / T), lx = wx - gx * T, ly = wy - gy * T;
+        const me = pil(gx, gy);
+        let zone = me & 1, on = zone ? true : false;
+        if (!zone) {
+          // beside a pier (8 px of the cell next to it), or just under its free end
+          for (const [dx, near] of [[-1, lx], [1, T - 1 - lx]]) {
+            const q = pil(gx + dx, gy);
+            if (!(q & 1) || near >= 8) continue;
+            zone = 1;
+            const ext = ((q & 2) && ly >= T - 9) || ((q & 4) && ly < 7) || ((q & 8) && ly >= T - 7) ? 3 : 0;
+            if (near < ext && !((q & 2) && ly >= T - 2 && near === ext - 1)) on = true;
+          }
+          if (!zone && ly < 8) for (const dx of [-1, 0, 1]) { const q = pil(gx + dx, gy - 1); if ((q & 1) && (q & 2) && (dx === 0 || (dx < 0 ? lx : T - 1 - lx) < 8)) zone = 1; }
+        }
+        if (!zone) continue;
+        const i = y * W + x;
+        if (on) { d[i * 4 + 3] = 255; RK[i] = 1; } else { d[i * 4 + 3] = 0; RK[i] = 0; }
+      }
+    }
     t.putImageData(img, 0, 0);
     const t2 = this.tctx2; t2.clearRect(0, 0, W, W); t2.fillStyle = INK; t2.strokeStyle = INK; this.timber = false;
     // 4. what grows on the edges (on the rock's canvas), and the timber and iron (on the second)
@@ -1723,6 +2230,7 @@ export class Terrain {
     const got = this.colourRock(t, ox, oy);
     ch.deep = got.deep ? this.maskCanvas(ch.deep, this.deepMask, '#ffffff', 0) : null;
     ch.glowF = got.glow ? this.maskCanvas(ch.glowF, this.glowMask, SLAG_CORE, 0.45) : null;
+    ch.glowFS = ch.glowF ? this.maskStrips(this.glowMask) : null;
     this.colourTimber(t2);
     // the coloured pieces go on after the silhouettes are coloured: platforms, braces and foliage
     if (deck === 'chain') {
@@ -1768,6 +2276,15 @@ export class Terrain {
 
   // A mask of the work canvas (W x W, a byte a pixel) cut to the chunk as a canvas in one colour, with a
   // halo of `halo` alpha one pixel round it; null when none of it falls inside the chunk.
+  // Which 16-px strips of the chunk a mask (on the work canvas) touches, with a pixel's margin.
+  maskStrips(mask) {
+    const st = new Uint8Array(CPX / 16);
+    for (let y = PAD - 1; y < PAD + CPX + 1; y++) for (let x = PAD - 1, i = y * W + x; x < PAD + CPX + 1; x++, i++) if (mask[i]) st[Math.max(0, Math.min(st.length - 1, ((x - PAD) / 16) | 0))] = 1;
+    // a glow pixel on a strip's edge has its halo in the next
+    const out = st.slice();
+    for (let k = 0; k < st.length; k++) if (st[k]) { if (k > 0) out[k - 1] = 1; if (k < st.length - 1) out[k + 1] = 1; }
+    return out;
+  }
   maskCanvas(c, mask, col, halo) {
     let any = false;
     for (let y = PAD; y < PAD + CPX && !any; y++) for (let x = PAD, i = y * W + PAD; x < PAD + CPX; x++, i++) if (mask[i]) { any = true; break; }
@@ -1835,8 +2352,9 @@ export class Terrain {
     // the line of the cut-away, wandering like a broken edge
     const nw = lattice(ox, oy, 53, seed + 70), nw2 = lattice(ox, oy, 13, seed + 71);
     const face = this.facePattern(R, ox, oy), lip = this.lipPattern(R, M);
-    const LIPD = { slab: [4, 3], capstone: [6, 2], wet: [4, 3], plank: [5, 1], iron: [6, 1], soldier: [9, 1], marble: [6, 1], moulding: [7, 1] }[M.lipKind] || [4, 3];
-    const SEG = { capstone: 27, plank: 26, iron: 46, soldier: 7, marble: 41, moulding: 33 }[M.lipKind] || 13, SEGJ = SEG > 10 ? 5 : 0;
+    const LIPD = { slab: [4, 3], capstone: [6, 2], wet: [4, 3], plank: [5, 1], iron: [6, 1], soldier: [9, 1], marble: [6, 1], moulding: [7, 1], frieze: [21, 0] }[M.lipKind] || [4, 3];
+    const SEG = { capstone: 27, plank: 26, iron: 46, soldier: 7, marble: 41, moulding: 33, frieze: 48 }[M.lipKind] || 13, SEGJ = SEG > 10 && SEG < 48 ? 5 : 0;
+    const LIPMAX = Math.max(10, LIPD[0] + LIPD[1] + 1);
     const lipSeg = (wx) => { let k = Math.floor(wx / SEG); if (wx < k * SEG + ((hash2(k, 5, seed) * SEGJ) | 0)) k--; return k; };
     const LP = M.lip;
     for (let y = 0; y < W; y++) {
@@ -1849,7 +2367,7 @@ export class Terrain {
         }
         const dd = Dd[i], u = U[i], dn = Dn[i], sd = Lf[i] < Rt[i] ? Lf[i] : Rt[i], wx = x + ox;
         // ---- the ground lip, and its end cap where the top turns down into a drop
-        if (u <= 10) {
+        if (u <= LIPMAX) {
           const k = lipSeg(wx), depth = LIPD[0] + ((hash2(k, 6, seed) * LIPD[1]) | 0);
           if (sd <= 2 && u <= depth + 5) {
             q32[i] = u <= 1 ? LP[4] : u >= depth + 4 ? LP[0] : sd === 1 ? LP[3] : LP[2];
@@ -1866,7 +2384,7 @@ export class Terrain {
           }
         }
         // ---- the strip under a ceiling
-        if (dn <= 3 && u > 10) {
+        if (dn <= 3 && u > LIPMAX) {
           if (dn === 1) { q32[i] = M.ceilEdge; continue; }
           const k = Math.floor((wx + (hash2(Math.floor(wx / 10), 9, seed) * 3 | 0)) / 10);
           q32[i] = dn === 3 || ((wx - k * 10) === 0 && sd > 3) ? M.ceilSeam : M.ceilBody;
@@ -1904,7 +2422,17 @@ export class Terrain {
     switch (R.face) {
       case 'courses': {
         const bw = R.bw || 32, bh = R.bh || 16, mw = R.mortar ?? 1, flem = R.bond === 'flemish', wet = R.wet || 0, rough = R.rough || 0;
+        // dressed stone: a bevel (or a chamfer, its corners cut at 45 degrees) round each block, lit on its
+        // top and left, in shade on its bottom and right; sparse veins; a plaster skim over part of the face
+        const bev = R.chamfer || R.bevel || 0, cham = !!R.chamfer, vary = R.vary ?? 0.34, vein = R.vein || 0, skim = R.skim || 0;
+        const ns = skim ? lattice(ox, oy, 64, seed + 9) : null, ns2 = skim ? lattice(ox, oy, 11, seed + 10) : null;
         return (wx, wy) => {
+          if (skim) {
+            // the skim: where a slow noise is high, the brick is under plaster, its broken edge in shadow
+            const f = sample(ns, wx, wy) * 0.8 + sample(ns2, wx, wy) * 0.2, e = f - (0.62 - skim * 1.2);
+            if (e > 0.06) return clamp01(0.66 + two(wx, wy) * 0.4 + sample(ns2, wx + 31, wy) * 0.05 + (e < 0.1 ? 0.06 : 0));
+            if (e > 0) return 0.16;
+          }
           const r = Math.floor(wy / bh), ly = wy - r * bh;
           const shift = ((r & 1) * bw * (flem ? 0.75 : 0.5) + (H(r, 3, seed) - 0.5) * 8) | 0;
           let j, lx, w;
@@ -1918,11 +2446,29 @@ export class Terrain {
           if (rough) { const e = H(wx >> 2, r, seed + 41); m = mw + (e < 0.25 ? 1 : 0); if (lx < 3 && ly < 3 && lx + ly < 3 + (H(j, r, seed + 42) < 0.5 ? 1 : 0)) return 0; if (lx > w - 3 && ly > bh - 3 && H(j, r, seed + 43) < 0.4) return 0; }
           if (ly < m || lx < m) return 0;
           const hj = H(j, r, seed + 20);
-          let v = 0.38 + (hj - 0.5) * 0.34 + big(wx, wy);
-          if (flem && w < bw) v -= 0.12;                                   // the headers burnt darker
-          if (ly < m + 1) v += 0.3; else if (ly < m + 2) v += 0.1;          // a lit top
-          if (lx < m + 1) v += 0.1;
-          if (ly >= bh - 1) v -= 0.2; if (lx >= w - 1) v -= 0.14;           // a shadowed foot and right side
+          let v = 0.38 + (hj - 0.5) * vary + big(wx, wy);
+          if (flem && w < bw) v -= 0.05;                                   // the headers burnt a little darker
+          if (bev) {
+            // the bevel: whichever edge is nearest, within `bev` px of it (a mitre at the corners)
+            const t = ly - m, l = lx - m, b2 = bh - 1 - ly, rr = w - 1 - lx, near = Math.min(t, l, b2, rr);
+            if (cham && Math.min(t, b2) + Math.min(l, rr) < bev) return 0.04;      // the corner cut off
+            if (near < bev) {
+              const k = near === 0 ? 1 : 0.5;
+              if (near === t || near === l) v += (near === t ? (cham ? 0.15 : 0.2) : (cham ? 0.09 : 0.12)) * k; else v -= (cham ? 0.12 : 0.16) * k;
+            }
+            if (vein && hj < vein) {
+              // a vein across the block: a slow wandering line, a step lighter, with a darker hairline under it
+              const a = H(j, r, seed + 21), sl = (H(j, r, seed + 22) - 0.5) * 0.9, y0 = 3 + a * (bh - 6);
+              const dv = ly - (y0 + sl * lx + Math.sin(lx / 6 + a * 9) * 1.4);
+              if (Math.abs(dv) < 0.55) v += 0.12; else if (dv >= 0.55 && dv < 1.55 && H(wx >> 1, r, seed + 23) < 0.6) v -= 0.05;
+            }
+            // dressed stone is smooth: half the speckle of rough stone
+            v -= two(wx, wy) * 0.5;
+          } else {
+            if (ly < m + 1) v += 0.3; else if (ly < m + 2) v += 0.1;          // a lit top
+            if (lx < m + 1) v += 0.1;
+            if (ly >= bh - 1) v -= 0.2; if (lx >= w - 1) v -= 0.14;           // a shadowed foot and right side
+          }
           v += two(wx, wy);
           if (rough && H(wx, wy, seed + 44) < 0.05) v += 0.16;              // the granite's sparkle
           if (wet) {
@@ -1975,8 +2521,8 @@ export class Terrain {
           const r = Math.floor(wy / bh), ly = wy - r * bh, shift = (r & 1) * (bw >> 1), j = Math.floor((wx - shift) / bw), lx = wx - shift - j * bw;
           // a channel of slag along the foot of some plates (a plate's width long), now and then down a side
           if (slag && dd < 64) {
-            if (H(j, r, seed + 70) < 0.13 && ly >= bh - 3 && lx >= 1) return ly === bh - 2 && H(wx >> 2, r, seed + 73) < 0.7 ? -2 : -1;
-            if (H(j, r, seed + 71) < 0.06 && lx >= bw - 3 && ly >= 1) return lx === bw - 2 && H(wy >> 2, j, seed + 74) < 0.7 ? -2 : -1;
+            if (H(j, r, seed + 70) < 0.03 && ly >= bh - 4 + (H(wx >> 2, r, seed + 75) < 0.5 ? 1 : 0) && lx >= 1) return ly === bh - 2 && H(wx >> 2, r, seed + 73) < 0.75 ? -2 : -1;
+            if (H(j, r, seed + 71) < 0.012 && lx >= bw - 3 && ly >= 1) return lx === bw - 2 && H(wy >> 2, j, seed + 74) < 0.75 ? -2 : -1;
           }
           if (ly < 2 || lx < 2) return ly < 1 || lx < 1 ? 0 : 0.12;
           const hj = H(j, r, seed + 72);
@@ -2125,7 +2671,7 @@ export class Terrain {
         if (u >= depth + 1) return 0;
         if (lx === 0 && u > 2) return 0;
         if (u === 1) return 4; if (u === 2) return 3; if (u === 3) return 1;
-        if (slag && H(k, 2, seed) < 0.22 && u >= 3 && u <= 5 && lx > 3 && lx < 40) return u === 4 ? -2 : -1;
+        if (slag && H(k, 2, seed) < 0.035 && u >= 3 && u <= 5 + (H(wx >> 2, k, seed + 9) < 0.4 ? 1 : 0) && lx > 3 + ((H(k, 5, seed) * 6) | 0) && lx < 30 + ((H(k, 6, seed) * 12) | 0)) return u === 4 ? -2 : -1;
         if (u === 4 && (lx % 9) === 4) return -4;
         if (u === 5 && (lx % 9) === 4) return 0;
         return u === depth ? 1 : 2;
@@ -2144,6 +2690,21 @@ export class Terrain {
         if (u === 1) return 4; if (u === 2) return 3; if (u === depth - 1) return -3; if (u === depth) return 1;
         const vein = Math.abs(Math.sin((wx + u * 3) / 7 + k)) < 0.18;
         return vein ? 2 : 3;
+      };
+      case 'frieze': return (u, depth, wx, lx, k) => {
+        // a carved band a cell deep along every top: a lit cornice and a fillet, a row of lozenges in
+        // relief (lit on their upper left, in shade below right, a gilt boss in every other one) on a sunk
+        // ground, a fillet and a roll under it; the joints every two cells
+        if (u >= depth) return 0;
+        if (lx === 0 && u > 2) return 0;
+        if (u <= 1) return 4; if (u === 2) return 3; if (u === 3) return 1;
+        if (u >= depth - 3) return u === depth - 3 ? 1 : u === depth - 2 ? 3 : 2;
+        const P = 16, mx = (((wx % P) + P) % P) - 7.5, my = u - (4 + (depth - 7) / 2), ry = (depth - 8) / 2;
+        const q = Math.abs(mx) / 6.5 + Math.abs(my) / ry;
+        if (q > 1.12) return 1;                                                 // the sunk ground
+        if (q > 0.95) return mx + my < 0 ? 4 : 0;                               // the lozenge's edge, lit or in shade
+        if (Math.abs(mx) < 1 && Math.abs(my) < 1 && ((Math.floor(wx / P) & 1) === 0)) return -3;
+        return q < 0.45 ? 3 : 2;
       };
       case 'moulding': return (u, depth, wx, lx) => {
         if (u >= depth + 1) return 0;
