@@ -543,7 +543,8 @@ function figureShapes(ctx, f) {
   }
   // --- a smith's leather apron, over both legs, from the chest to the knees
   if (L.apronBig) {
-    const k0 = L.furnace ? 0.5 : 0.72, ax = lerp(hipX, sx, k0), ay = lerp(hipY, sy, k0), bx = hipX + drift * 2, by = hipY + b.thigh * 0.72;
+    // (a boss's apron hem swings 3 frames behind his body: enemies.js bossLag)
+    const k0 = L.furnace ? 0.5 : 0.72, ax = lerp(hipX, sx, k0), ay = lerp(hipY, sy, k0), bx = hipX + drift * 2 + (f.lag ? clamp(f.lag[3][0], -5, 5) * 0.6 : 0), by = hipY + b.thigh * 0.72;
     ctx.fillStyle = col(L.apron); ctx.beginPath();
     ctx.moveTo(ax - tw * 0.36, ay); ctx.lineTo(ax + tw * 0.42, ay);
     ctx.lineTo(bx + tw * 0.56, by); ctx.lineTo(bx - tw * 0.46, by + 1); ctx.closePath(); ctx.fill();

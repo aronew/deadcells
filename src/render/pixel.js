@@ -308,7 +308,7 @@ export const FLASH_BANDS = 0.45;
 // o: { facing, light (-1 / 1: the side the key light is on, 0: none), dark (no key light), flash (0..1), flashColor,
 // flashBands (0..1, default FLASH_BANDS), outline (packed), rim (packed, a ring outside the outline), rimIn
 // ([r,g,b,k], a tinted inner edge), olLayer (packed: the outline's pixels again, in this colour, on a layer of
-// their own: blitOutline), windK, windColor ([r,g,b]), big }
+// their own: blitOutline; or [inner, outer], packed: those pixels and a ring outside them), windK, windColor ([r,g,b]), big }
 export function finishSprite(spr, P, o = {}) {
   const W = spr.W, H = spr.H, out = spr.u32;
   // the lit side: toward the key light, else the way the figure faces
@@ -404,10 +404,15 @@ export function finishSprite(spr, P, o = {}) {
   const OLs = spr.ol;
   if (OLs && OLs.box) { OLs.ctx.clearRect(OLs.box[0], OLs.box[1], OLs.box[2], OLs.box[3]); OLs.box = null; }
   if (o.olLayer) {
-    const E3 = olLayer(spr), lu = E3.u32, oc = o.olLayer;
+    // one colour: the outline's pixels; two ([inner, outer]): the outline's pixels in the inner colour and a ring
+    // just outside them in the outer one, a 2-px line that holds apart from a body of its own colour
+    const E3 = olLayer(spr), lu = E3.u32, two = Array.isArray(o.olLayer), oc = two ? o.olLayer[0] : o.olLayer, oo = two ? o.olLayer[1] : 0;
     for (let y = y0; y <= y1; y++) {
       const b = y * SW, ob = y * W;
-      for (let x = x0; x <= x1; x++) lu[ob + x] = mark[b + x] ? oc : 0;
+      for (let x = x0; x <= x1; x++) {
+        const i = b + x;
+        lu[ob + x] = mark[i] ? oc : two && !part[i] && ((x > x0 && mark[i - 1]) || (x < x1 && mark[i + 1]) || (y > y0 && mark[i - SW]) || (y < y1 && mark[i + SW])) ? oo : 0;
+      }
     }
     E3.ctx.putImageData(E3.img, 0, 0, x0, y0, info.w, info.h);
     E3.box = [x0, y0, info.w, info.h];
