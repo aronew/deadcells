@@ -110,8 +110,9 @@ export function hitEnemy(g, e, h) {
   }
   // ---- feel: a star at the contact, spark streaks in the weapon's colour, drops of the enemy's blood,
   // hit-stop of 3 frames (4 on a crit or a big blow, 6 on a finisher) and a 2 px shake (5 on a finisher)
+  // the weapon's colour: the sparks of the blow, and the streaks a kill bursts with
+  const tint = h.src === 'dot' ? h.color || null : crit ? '#ffd76a' : h.pal ? h.pal.body : h.tint || '#a6dcff';
   if (h.src !== 'dot') {
-    const pal = h.pal || null, tint = crit ? '#ffd76a' : pal ? pal.body : h.tint || '#a6dcff';
     const fwd = dir > 0 ? 0 : Math.PI, fin = !!h.finisher;
     fx.blood(cx, cy, dir > 0 ? -0.6 : Math.PI + 0.6, crit || fin ? 5 : 3 + ((Math.random() * 2) | 0), e.def.blood || BLOOD.default, { speed: 170 });
     fx.sparks(cx, cy, fwd, crit || fin ? 10 : 6 + ((Math.random() * 3) | 0), tint, { spread: 1.7 });
@@ -136,12 +137,11 @@ export function hitEnemy(g, e, h) {
   }
   let killed = false;
   if (e.hp <= 0) {
-    killed = true; e.die(h, item);
+    killed = true; e.killTint = h.pal ? h.pal.body : tint; e.die(h, item);
     // a killing blow holds a little longer and rings out
-    // (the enemy holds white through the stop, then bursts apart: enemies.js)
+    // (the enemy holds a capped white for three frames, then bursts apart with streaks in the weapon's colour: fx.gib)
     if (h.src !== 'dot') {
       fx.stop(e.def.boss ? 0.2 : FRAMES(h.finisher && h.src === 'melee' ? 6 : 3)); fx.bump(e.def.boss ? 0.05 : 0.018); g.audio.play('slay');
-      fx.sparks(cx, cy, dir > 0 ? -0.3 : Math.PI + 0.3, 8, e.def.blood || BLOOD.default, { spread: 2.6, speed: 1.2 });
     }
   }
   return { blocked: false, dmg, killed, crit };
@@ -218,7 +218,7 @@ export function hurtPlayer(g, h) {
   dmg = Math.max(1, Math.round(dmg));
   if (p.barrier > 0) { const a = Math.min(p.barrier, dmg); p.barrier -= a; dmg -= a; }
   // mercy: one blow cannot take you from healthy to dead
-  if (dmg >= p.hp && p.hp > p.maxHp * 0.3 && p.mercyT <= 0 && !(p.curse > 0)) { dmg = p.hp - 1; p.mercyT = 30; fx.text(p.x, p.y - 52, '\u2665 SPARED', { color: '#ff6a5a', size: 9, life: 1.2, target: p }); }
+  if (dmg >= p.hp && p.hp > p.maxHp * 0.3 && p.mercyT <= 0 && !(p.curse > 0)) { dmg = p.hp - 1; p.mercyT = 30; fx.spared(); }
   const before = p.hp;
   p.hp -= dmg;
   // statuses on the hero scale like enemy damage (bleed and burn bases are sized for the hero's weapons)

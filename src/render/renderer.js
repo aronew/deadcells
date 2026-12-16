@@ -1,7 +1,7 @@
 // Draws the world into a 640x360 pixel buffer (plus a one pixel margin, so the camera can sit
 // between pixels when the buffer is put on screen): backdrop, interior walls, actors, the terrain
 // silhouette and effects. Standing lights glow behind the actors; moving ones over everything.
-import { clamp, lerp, TAU, damp, mixHex, easeOut, easeOut3 } from '../core/util.js';
+import { clamp, lerp, damp, mixHex, easeOut } from '../core/util.js';
 import { T, F_LIQUID, isDrawnSolid } from '../world/tiles.js';
 import { Terrain } from './terrain.js';
 import { makeCanvas } from './art.js';
@@ -263,7 +263,7 @@ export class Renderer {
       if (!drawHero(ac, p, f)) drawFigure(ac, f);
       if (!p.dead) cast.push(p);
       if (p.critNext > 0 || p.riposte > 0) { ac.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ac.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ac.globalAlpha = 1; }
-      if (p.barrier > 0) { ac.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ac.strokeStyle = '#c8d2e0'; ac.lineWidth = 1.5; ac.beginPath(); ac.ellipse(p.x, p.y - 18, 13, 22, 0, 0, TAU); ac.stroke(); ac.globalAlpha = 1; }
+      if (p.barrier > 0) { ac.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ac.fillStyle = '#c8d2e0'; VFX.pixRing(ac, Math.round(p.x), Math.round(p.y - 18), 13, 22, 1); ac.globalAlpha = 1; }
       if (p.curse > 0 && Math.random() < 0.3) fx.part({ x: p.x + (Math.random() - 0.5) * 12, y: p.y - Math.random() * 34, vx: 0, vy: -24, life: 0.6, max: 0.6, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
     }
     this.toonBands(ac, cast, LS);
@@ -298,18 +298,14 @@ export class Renderer {
     this.drawImpacts(ctx, fx);
     ctx.globalCompositeOperation = 'lighter';
     VFX.drawParts(ctx, fx, true);
+    // beams in whole-pixel steps: the colour, then a white core
     for (const b of fx.beams) {
       const k = b.life / b.max;
-      ctx.globalAlpha = k; ctx.strokeStyle = b.color; ctx.lineWidth = Math.max(1, b.width * k); ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(b.x0, b.y0); ctx.lineTo(b.x1, b.y1); ctx.stroke();
-      ctx.globalAlpha = k * 0.8; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1, b.width * k * 0.3); ctx.beginPath(); ctx.moveTo(b.x0, b.y0); ctx.lineTo(b.x1, b.y1); ctx.stroke();
+      ctx.globalAlpha = k; ctx.fillStyle = b.color; VFX.pixLine(ctx, b.x0, b.y0, b.x1, b.y1, Math.max(1, b.width * k));
+      ctx.globalAlpha = k * 0.8; ctx.fillStyle = '#ffffff'; VFX.pixLine(ctx, b.x0, b.y0, b.x1, b.y1, 1);
     }
     ctx.globalCompositeOperation = 'source-over';
-    for (const r of fx.rings) {
-      const k = 1 - r.life / r.max, rad = lerp(r.r, r.r1, easeOut3(k));
-      ctx.globalAlpha = 1 - k; ctx.strokeStyle = r.color; ctx.lineWidth = Math.max(1, r.width * (1 - k * 0.6));
-      ctx.beginPath(); ctx.arc(r.x, r.y, rad, 0, TAU); ctx.stroke();
-    }
+    VFX.drawRings(ctx, fx);
     ctx.globalAlpha = 1;
     ctx.restore();
 
@@ -346,7 +342,7 @@ export class Renderer {
       if (frac < tr.last - 1e-6) { tr.from = Math.max(tr.v, frac); tr.t = time; } else if (frac > tr.last) tr.v = tr.from = frac;
       tr.last = frac;
       const q = clamp((time - tr.t - 0.12) / 0.4, 0, 1); tr.v = Math.max(frac, lerp(tr.from, frac, q * q));
-      const w = Math.round(clamp(e.w * 1.4, 18, 34)) + (e.elite ? 6 : 0), bx = Math.round(e.x - w / 2), by = Math.round((e.def.brain === 'ceiling' ? e.y + 6 : e.y - e.h - 8));
+      const bb = VFX.barBox(e), w = bb.w, bx = bb.x, by = bb.y;
       const fw = e.hp > 0 ? Math.max(1, Math.round(w * frac)) : 0, tw = Math.round(w * tr.v);
       ctx.fillStyle = '#07090d'; ctx.fillRect(bx - 1, by - 1, w + 2, 5);
       ctx.fillStyle = '#3a0f14'; ctx.fillRect(bx, by, w, 3);
@@ -360,11 +356,14 @@ export class Renderer {
       let ix = bx;
       for (const [on, col] of [[e.st.burn > 0, '#ff8a3a'], [e.st.bleed > 0, '#e0405a'], [e.st.poison > 0, '#9dff6a'], [e.st.frost > 0 || e.st.frozen > 0, '#9adfff'], [e.st.root > 0, '#dfe8f4']]) if (on) { ctx.fillStyle = '#07090d'; ctx.fillRect(ix - 1, by - 6, 5, 5); ctx.fillStyle = col; ctx.fillRect(ix, by - 5, 3, 3); ix += 6; }
     }
+    // status chips (BLOCKED, STAGGERED...) just above the bars, one per target
+    VFX.drawChips(ctx, fx);
     ctx.restore();
 
     // ---- vignette, flashes
     ctx.drawImage(this.vignette, 0, 0);
-    VFX.drawHurtVignette(ctx, fx, RW, RH);
+    // the red edge of a hit and the low-life heartbeat: after the world, before the HUD, never under its panels
+    VFX.drawEdges(ctx, g, RW, RH, g.hud && !g.mapOpen ? g.hud.keep : null);
     // a mob about to strike from off screen shows its "!" at the screen edge
     for (const e of g.enemies) {
       if (e.dead || !e.telegraphing || !e.telegraphing()) continue;
