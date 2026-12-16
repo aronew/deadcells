@@ -133,7 +133,7 @@ export const BIOMES = {
     roster: [],
     palette: {
       sky: ['#2e081a', '#a01c2e', '#ff6c3a'], layers: ['#d84a2a', '#8c1c22', '#521018'], shaft: '#ffb070', haze: '#ff7a48', kit: 'forge',
-      wall: '#401424', wallHi: '#5a1c2c', wallLo: '#2c0e1e', deep: '#120612',
+      wall: '#3a1430', wallHi: '#561c32', wallLo: '#280e24', deep: '#120612',
       stone: '#0b0d12', brick: '#1c212b', rim: '#ff9848', torch: '#ffc060', glow: '#ff7a2a', accent: '#ff8a3a', motes: 'embers',
     },
     music: { root: 45, scale: 'phrygian', bpm: 132, boss: true },
@@ -267,7 +267,7 @@ export const BIOMES = {
     ],
     elite: 'lunger',
     palette: {
-      sky: ['#0c0a26', '#342660', '#6a5a92'], layers: ['#54487e', '#2e2658', '#16122e'], shaft: '#d8d0ff', haze: '#6e6290', kit: 'ruins', orb: '#f0ecff', stars: true,
+      sky: ['#100c2c', '#3a2e6a', '#1e1838'], layers: ['#54487e', '#2e2658', '#16122e'], shaft: '#d8d0ff', haze: '#524878', kit: 'ruins', orb: '#f0ecff', stars: true,
       wall: '#262046', wallHi: '#332a5c', wallLo: '#1a1634', deep: '#0a0818',
       stone: '#0b0d12', brick: '#1c212b', rim: '#c8baff', torch: '#ffc070', glow: '#b8a8ff', accent: '#c8b0ff', motes: 'feathers',
     },
@@ -479,6 +479,8 @@ for (const [id, v] of Object.entries(VISUALS)) if (BIOMES[id]) BIOMES[id].visual
 //            default; more for the biomes whose walls are painted in one hue)
 //   lightGrade / lightGradeHi  how far the light map leans to the ramp at its brightness, in the shadows
 //            and in the brightest pools (lighting.js grade)
+//   lightTint how far a lamp's pool recolours the wall to the lamp's own hue (lighting.js tint, 0.6):
+//            less where the walls must keep their own colour under the lamps (the Foundry's cold iron)
 //   ambientLuma the ambient's brightness (lighting.js, 0.21 by default; a boss room's bossAmbient 0.42)
 //   shadow   the hue the ambient leans to (the ramp's dark end), shadowK how far
 //   warm     the colour of the biome's flames, pulled toward the ramp's highlight end
@@ -496,14 +498,16 @@ const LIGHTS = {
     lamps: { order: ['wall', 'floor', 'hang'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
   // teal shadows, moss mids, a sickly yellow where the lanterns hang, and big magenta fungus pools
   sump: { ramp: ['#0b1a22', '#103a40', '#2f5a35', '#7a8a36', '#d8d27a'], grade: 0.8, gradePlay: 0.55, shadow: '#0a2c3a', warm: '#e8d070',
-    accent: { kind: 'fungus', color: '#ff4ad8', r: 210, i: 2.2, cells: 120, max: 4 },
+    lightTint: 0.45,
+    accent: { kind: 'fungus', color: '#ff4ad8', r: 210, i: 1.8, cells: 120, max: 4 },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
   // plum in the shadows, oxblood, orange, a pale gold at the heart of the fire
-  founder: { ramp: ['#140a1e', '#4a1a22', '#9a3a20', '#e08a3a', '#ffe39a'], grade: 0.7, gradePlay: 0.5, shadow: '#2a1240', warm: '#ffa040',
+  founder: { ramp: ['#140a1e', '#4a1a22', '#9a3a20', '#e08a3a', '#ffe39a'], grade: 0.7, gradePlay: 0.65, shadow: '#2a1240', warm: '#ffa040',
     accent: { kind: 'coolant', color: '#3ad8ff' },
     lamps: { order: ['floor', 'wall', 'hang'], hang: 'torch', wall: 'torch', floor: 'brazier' } },
-  // soot and blue-grey iron, lit by slag: orange pools on cold metal
-  foundry: { ramp: ['#0d1318', '#26323a', '#5a6a6e', '#c07a44', '#ffc27a'], grade: 0.7, gradePlay: 0.55, shadow: '#16283a', warm: '#ff7a1a', lightGradeHi: 0.1,
+  // soot and blue-grey iron: pale furnace light on cold metal (the iron keeps its colour), slag-orange in the
+  // flames, the embers and the accent glims
+  foundry: { ramp: ['#0d1318', '#26323a', '#5a6a6e', '#c07a44', '#ffc27a'], grade: 0.7, gradePlay: 0.55, shadow: '#16283a', warm: '#ffb888', lightGradeHi: 0.1, lightTint: 0.2,
     accent: { kind: 'coolant', color: '#ff7a1a' },
     lamps: { order: ['floor', 'hang', 'wall'], hang: 'torch', wall: 'torch', floor: 'brazier' } },
   // indigo shadows, violet and rose mids, candle gold
