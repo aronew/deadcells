@@ -587,7 +587,7 @@ export class Renderer {
       }
     }
     // the slag in a foundry's seams: a small warm light every two cells of it, breathing with the glow
-    if (this.terrain.wallStyle && this.terrain.wallStyle.slag) {
+    if ((this.terrain.slagLights && this.terrain.slagLights.length) || (this.terrain.wallStyle && this.terrain.wallStyle.slag)) {
       const S = LIGHT.slag, got = this.slagLights(x0, y0, x1, y1);
       for (const l of got) push({ x: l.x, y: l.y, r: S.r, i: S.i * (S.pulse[0] + (S.pulse[1] - S.pulse[0]) * (0.5 + 0.5 * Math.sin(time * TAU_ / S.period + l.x * 0.05))), color: S.color, depth: S.depth, decay: S.decay });
     }
@@ -641,7 +641,10 @@ export class Renderer {
   slagLights(x0, y0, x1, y1) {
     const out = this.slagOut || (this.slagOut = []), TR = this.terrain, CP = CHUNK * T, S = LIGHT.slag;
     out.length = 0;
-    for (let cy = Math.floor((y0 - S.r) / CP); cy <= Math.floor((y1 + S.r) / CP); cy++) for (let cx = Math.floor((x0 - S.r) / CP); cx <= Math.floor((x1 + S.r) / CP); cx++) {
+    // the terrain plans its seams and publishes a light every two cells of them (terrain.slagLights)
+    if (TR.slagLights && TR.slagLights.length) {
+      for (const l of TR.slagLights) if (l.x > x0 - S.r && l.x < x1 + S.r && l.y > y0 - S.r && l.y < y1 + S.r) out.push(l);
+    } else for (let cy = Math.floor((y0 - S.r) / CP); cy <= Math.floor((y1 + S.r) / CP); cy++) for (let cx = Math.floor((x0 - S.r) / CP); cx <= Math.floor((x1 + S.r) / CP); cx++) {
       const ch = TR.chunks && TR.chunks.get(cx + ',' + cy); if (!ch) continue;
       if (ch.slagB !== ch.glowB || ch.slagF !== ch.glowF) { ch.slagB = ch.glowB; ch.slagF = ch.glowF; ch.slagAt = slagCells([ch.glowB, ch.glowF], cx * CP, cy * CP); }
       for (const l of ch.slagAt) if (l.x > x0 - S.r && l.x < x1 + S.r && l.y > y0 - S.r && l.y < y1 + S.r) out.push(l);
