@@ -457,7 +457,7 @@ export class Background {
   draw(ctx, camX, camY, t, levelH, levelW = 4000) {
     const vw = this.vw, vh = this.vh;
     const depth = Math.max(1, levelH - vh), fy = Math.min(1, Math.max(0, camY / depth));
-    if (this.art) { this.drawArt(ctx, camX, camY, t, fy); this.drawFog(ctx, camX, t); this.drawStorm(ctx, t); return; }
+    if (this.art) { this.drawArt(ctx, camX, camY, t, fy); this.drawFog(ctx, camX, t); this.drawStorm(ctx, t); this.keep(ctx); return; }
     ctx.drawImage(this.sky, 0, -Math.round((this.sky.height - vh) * fy));
     if (this.stars) { const ox = -((camX * 0.02) % LW); ctx.drawImage(this.stars, ox, 0); ctx.drawImage(this.stars, ox + LW, 0); }
     if (this.orb) ctx.drawImage(this.orb, Math.round(vw * (this.stars ? 0.64 : 0.24) - camX * 0.012), Math.round((this.stars ? 6 : 96) - fy * 50));
@@ -476,6 +476,15 @@ export class Background {
     }
     this.drawFog(ctx, camX, t);
     this.drawStorm(ctx, t);
+    this.keep(ctx);
+  }
+  // The backdrop as drawn, before the light map darkens it: what the holes in the back wall show
+  // (Terrain.drawHoles). Only kept where a level has holes (wantSnap).
+  keep(ctx) {
+    if (!this.wantSnap) return;
+    const c = ctx.canvas;
+    if (!this.snap || this.snap.width !== c.width || this.snap.height !== c.height) this.snap = makeCanvas(c.width, c.height);
+    const x = this.snap.getContext('2d'); x.clearRect(0, 0, c.width, c.height); x.drawImage(c, 0, 0);
   }
 
   // A flash washes over the backdrop only, so the rock and the actors stand out black against it.

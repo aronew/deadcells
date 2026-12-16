@@ -13,6 +13,7 @@
 import { T, EMPTY, SPIKE, BREAKABLE, CRACKED, isSolidTile, isDrawnSolid, isLadderTile, isOneWayTile,
   F_SECRET, F_LIQUID, F_VINE, F_BACK } from '../world/tiles.js';
 import { CHUNK } from '../world/level.js';
+import { K } from '../world/decor.js';
 import { hexToRgb, hash2, mixHex } from '../core/util.js';
 import { art, makeCanvas } from './art.js';
 import { makeRamp, gradeCanvas } from './background.js';
@@ -41,22 +42,64 @@ const CEIL_KIT = {
 // Back-wall masonry by kit: big rough blocks in the halls, small bricks in the drains and works, tall
 // dressed ashlar in the nave, weathered blocks on the ramparts.
 const WALL_STYLE = {
-  hall: { course: 14, slot: 44, split: 0.6, vary: 0.5, moss: 0.05, pilaster: 0, hiShare: 0.35 },
-  ruins: { course: 13, slot: 38, split: 0.55, vary: 0.6, moss: 0.1, pilaster: 0, hiShare: 0.4 },
-  works: { course: 9, slot: 24, split: 0.1, vary: 0.4, moss: 0.08, pilaster: 0, hiShare: 0.3 },
-  forge: { course: 9, slot: 26, split: 0.15, vary: 0.45, moss: 0, pilaster: 0, hiShare: 0.3 },
-  nave: { course: 18, slot: 46, split: 0.45, vary: 0.4, moss: 0.03, pilaster: 11, hiShare: 0.35 },
+  hall: { course: 14, slot: 44, split: 0.6, vary: 0.5, moss: 0.05, hiShare: 0.35 },
+  ruins: { course: 13, slot: 38, split: 0.55, vary: 0.6, moss: 0.1, hiShare: 0.4 },
+  works: { course: 9, slot: 24, split: 0.1, vary: 0.4, moss: 0.08, hiShare: 0.3 },
+  forge: { course: 9, slot: 26, split: 0.15, vary: 0.45, moss: 0, hiShare: 0.3 },
+  nave: { course: 18, slot: 46, split: 0.45, vary: 0.4, moss: 0.03, hiShare: 0.35 },
 };
+// Each biome builds its back wall from its own material, so no two interiors are the same brick room in a
+// tint: the pattern (rows of blocks, plates, boards, panels...), what breaks the wall up every 8-12 cells
+// (breaker: buttresses, columns, iron girders, timber posts, bookcases, at the kit's furniture minimum of
+// a pillar's 3x4 cells or near it) and what spans two breakers (an arch under the ceiling, iron
+// cross-bracing, timber trusses).
+const BIOME_WALL = {
+  undercroft: { pattern: 'brick', breaker: 'buttress', span: 'arch' },
+  lull: { pattern: 'ashlar', breaker: 'column', span: 'arch' },
+  chandlery: { pattern: 'halftimber', breaker: 'post' },
+  bellframe: { pattern: 'boards', breaker: 'post', span: 'truss' },
+  sump: { pattern: 'sewer', breaker: 'buttress', span: 'arch' },
+  weir: { pattern: 'sewer', big: true, breaker: 'buttress', span: 'arch' },
+  gaol: { pattern: 'plates', breaker: 'girder', span: 'bracing' },
+  founder: { pattern: 'plates', slag: true, breaker: 'girder', span: 'bracing' },
+  foundry: { pattern: 'plates', slag: true, small: true, breaker: 'girder', span: 'bracing' },
+  reliquary: { pattern: 'ashlar', gilt: true, breaker: 'column', span: 'arch' },
+  scriptorium: { pattern: 'panels', breaker: 'bookcase' },
+  crown: { pattern: 'ashlar', gilt: true, big: true, breaker: 'column', span: 'arch' },
+  rookery: { pattern: 'brick', breaker: 'buttress' },
+  gallows: { pattern: 'brick', breaker: 'buttress' },
+};
+// The rows each pattern is laid in, repeating down the wall: height, slot width, how often a slot splits
+// in two, how far alternate rows are shifted (share of a slot), and the kind of piece the row holds.
+function wallRows(S) {
+  switch (S.pattern) {
+    case 'ashlar': { const h = S.big ? 30 : 24, s = S.big ? 78 : 62; return [{ h, slot: s, split: 0.45, stagger: 0.5 }, { h, slot: s, split: 0.45, stagger: 0 }, { h, slot: s, split: 0.45, stagger: 0.5 }, { h: 10, slot: 96, kind: 'band' }]; }
+    case 'plates': { const h = S.small ? 30 : 40, s = S.small ? 40 : 52; return [{ h, slot: s, split: 0, stagger: 0.5, kind: 'plate' }]; }
+    case 'boards': return [{ h: 132, slot: 13, split: 0.75, stagger: 0, kind: 'board' }, { h: 14, slot: 96, kind: 'beam' }];
+    case 'panels': return [{ h: 66, slot: 46, split: 0, stagger: 0, kind: 'panel' }, { h: 10, slot: 96, kind: 'rail' }];
+    case 'halftimber': return [{ h: 64, slot: 64, split: 0, stagger: 0.5, kind: 'plaster' }];
+    case 'sewer': { const h = S.big ? 20 : 15, s = S.big ? 34 : 26, r = { h, slot: s, split: 0.5, stagger: 0.5, kind: 'stone' }; return [r, r, r, r, r, { h: 14, slot: 96, kind: 'channel' }]; }
+    default: return [{ h: S.course, slot: S.slot, split: S.split, stagger: 0.5 }];
+  }
+}
 // The wall's colours from the biome palette: a five-step ramp from near the deep shadow up to the wall
 // tone, kept low in saturation and dark, so the wall reads as stone in coloured light and the lamps make
-// the pools of light on it, not the wall itself.
+// the pools of light on it, not the wall itself. Wood, plaster, iron, gilt and slag lean the same ramp
+// toward what they are made of.
 function wallColours(p, S) {
   const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = 0.299 * r + 0.587 * g + 0.114 * b; return mixHex(hex, '#' + [l, l, l].map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''), k); };
   const lo = grey(mixHex(p.wallLo || p.wall, p.deep, 0.35), 0.3), mid = grey(mixHex(p.wall, p.deep, 0.15), 0.35), hi = grey(mixHex(p.wallHi || p.wall, p.haze, 0.1), 0.35);
   const ramp = [mixHex(lo, p.deep, 0.5), mixHex(lo, p.deep, 0.2), lo, mixHex(lo, mid, 0.5), mid];
+  const wood = ramp.map((c, i) => mixHex(c, ['#1e120a', '#2e1d10', '#3e2816', '#4e341e', '#5e4026'][i], 0.42));
   return {
     ramp, mortar: mixHex(lo, p.deep, 0.75), lo: mixHex(lo, p.deep, 0.55), hi: mixHex(mid, hi, 0.5), hi2: hi,
     crack: mixHex(lo, p.deep, 0.85), moss: mixHex(mixHex(mid, p.glow || p.rim, 0.3), '#1c2a10', 0.35), inner: mixHex(p.deep, '#000000', 0.35),
+    wood, woodHi: mixHex(wood[4], hi, 0.45), woodLo: mixHex(wood[0], p.deep, 0.4),
+    plaster: [mixHex(mid, '#bfae90', 0.28), mixHex(hi, '#d8c8a8', 0.3), mixHex(hi, '#efe2c4', 0.38)],
+    iron: ramp.map((c) => mixHex(c, '#3a4048', 0.25)), rivet: mixHex(hi, '#ffffff', 0.2), rust: mixHex(lo, '#4a2210', 0.4),
+    gilt: mixHex(mixHex(p.accent || p.torch || '#ffd76a', '#c89a3a', 0.4), mid, 0.25), slag: mixHex(p.glow || '#ff6a1a', '#ffb040', 0.3),
+    slime: mixHex(mixHex(p.glow || p.rim, mid, 0.55), '#14240a', 0.3),
+    books: ['#5a2820', '#24402e', '#4e4022', '#33284a', '#5a3a1c'].map((c) => mixHex(c, mid, 0.35)),
   };
 }
 // The rock in front of the play: a near-black core in the biome's deep colour, stone courses that show
@@ -66,11 +109,21 @@ function rockColours(p) {
   const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = 0.299 * r + 0.587 * g + 0.114 * b; return mixHex(hex, '#' + [l, l, l].map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''), k); };
   const fill = mixHex(p.deep, '#000000', 0.5);
   const mid = grey(mixHex(p.wallLo || p.wall, p.deep, 0.5), 0.35), edge = grey(mixHex(p.wall, p.wallHi || p.wall, 0.35), 0.4);
-  const lip = mixHex(mixHex(edge, p.rim, 0.28), '#000000', 0.08), plant = mixHex(mixHex(p.deep, '#000000', 0.15), p.rim, 0.2);
+  const lip = mixHex(mixHex(edge, p.rim, 0.22), '#000000', 0.05), plant = mixHex(mixHex(p.deep, '#000000', 0.15), p.rim, 0.2);
   const wood = mixHex(mixHex('#3b2c22', p.deep, 0.4), '#000000', 0.15);
+  const core = mixHex(p.deep, '#000000', ROCK_CORE_DARK);
   const c = (h) => hexToRgb(h);
   return {
-    fill, core: c(mixHex(p.deep, '#000000', ROCK_CORE_DARK)), mid: c(mid), edge: c(mixHex(edge, p.deep, 0.15)), lip: c(lip), lipHi: c(mixHex(lip, p.rim, 0.4)),
+    fill, core: c(core), mid: c(mid), edge: c(mixHex(edge, p.deep, 0.15)), lip: c(lip), lipHi: c(mixHex(lip, p.rim, 0.4)),
+    // the ground lip: a top lit in the biome's light colour, a stone body, a dark underside
+    lipTop: c(mixHex(mixHex(lip, p.rim, 0.72), '#ffffff', 0.08)), lipTop2: c(mixHex(lip, p.rim, 0.38)), lipBody: c(mixHex(lip, p.deep, 0.18)),
+    lipSeam: c(mixHex(lip, core, 0.62)), lipUnder: c(mixHex(core, '#000000', 0.35)), capSide: c(mixHex(lip, p.rim, 0.3)),
+    // the strip under a ceiling: an edge catching a little bounce light, darker stones above it
+    ceilEdge: c(mixHex(mixHex(edge, p.rim, 0.14), p.deep, 0.2)), ceilBody: c(mixHex(mid, core, 0.25)), ceilSeam: c(mixHex(core, '#000000', 0.3)),
+    // the rock's own fill, unlike the brick of the back wall: dark stone in two tones, cracks, and the
+    // biome's fog it sinks into the deeper it goes
+    rockLo: c(mixHex(core, mid, 0.1)), rockHi: c(mixHex(core, mid, 0.42)), crack: c(mixHex(core, '#000000', 0.55)), crackHi: c(mixHex(core, mid, 0.7)),
+    fog: c(mixHex(mixHex(p.haze, p.deep, 0.62), core, 0.25)),
     plant: c(plant), plantHi: c(mixHex(plant, p.rim, 0.35)), wood: c(wood), woodHi: c(mixHex(wood, p.torch || '#ffb060', 0.3)), woodLo: c(mixHex(wood, '#000000', 0.5)),
   };
 }
@@ -80,8 +133,15 @@ function rockLut(C) {
   const pack = (c) => (255 << 24 | (Math.round(c[2]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[0])) >>> 0;
   const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
   const ramp = (a, b) => { const r = new Uint32Array(32); for (let i = 0; i < 32; i++) r[i] = pack(mix(a, b, i / 31)); return r; };
+  // the fill: 32 tones of the rock by 8 steps of fog
+  const fill = new Uint32Array(32 * 8);
+  for (let f = 0; f < 8; f++) for (let k = 0; k < 32; k++) fill[f * 32 + k] = pack(mix(mix(C.rockLo, C.rockHi, k / 31), C.fog, f / 7 * ROCK_FOG));
+  const fogged = (c) => { const r = new Uint32Array(8); for (let f = 0; f < 8; f++) r[f] = pack(mix(c, C.fog, f / 7 * ROCK_FOG)); return r; };
   return {
     core: pack(C.core), edge: pack(C.edge), lip: pack(C.lip), lipHi: pack(C.lipHi), lipLo: pack(mix(C.lip, C.edge, 0.45)),
+    lipTop: ramp(C.lipBody, C.lipTop), lipTop2: pack(C.lipTop2), lipBody: ramp(C.lipSeam, C.lipBody), lipSeam: pack(C.lipSeam), lipUnder: pack(C.lipUnder), capSide: pack(C.capSide),
+    ceilEdge: pack(C.ceilEdge), ceilBody: ramp(C.ceilSeam, C.ceilBody), ceilSeam: pack(C.ceilSeam),
+    fill, crack: fogged(C.crack), crackHi: fogged(C.crackHi),
     plant: pack(C.plant), plantHi: pack(C.plantHi), toMid: ramp(C.core, C.mid), toEdge: ramp(C.core, C.edge),
   };
 }
@@ -89,23 +149,27 @@ const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
 // how far the coloured kit is pulled onto the level's ramp (the kit's props grade is 0.2; ours are painted
 // grey, so they take most of their colour from it), and how dark the unlit pieces in front are kept
 // how far the view through a hole in the back wall is dimmed toward the deep shadow, at its darkest-lit middle
-const HOLE_DIM = 0.58;
+const HOLE_DIM = 0.58, HOLE_VISTA = 0.85;
 // the rock's core: how far its deep colour is taken toward black, and how strongly its faint inner courses show
 const ROCK_CORE_DARK = 0.3, ROCK_CORE_TEX = 0.26;
+// how far the rock sinks into the biome's fog at its deepest (px into it: from FOG_NEAR to FOG_FAR from
+// the nearest face); the band of hewn stones at its faces (px)
+const ROCK_FOG = 0.34, FOG_NEAR = 26, FOG_FAR = 190, FACE_BAND = 15;
 const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7, SPIKE_DARK = 0.95;
 const PAD = T, CPX = CHUNK * T;        // margin so every chunk sees the rock around it
 const W = CPX + PAD * 2;               // the work canvas, chunk plus margin
 
 // ---------------------------------------------------------------- noise
 // Value noise on a lattice, sampled once per chunk and per octave, then read bilinearly per pixel.
-function lattice(x0, y0, period, seed) {
-  const gx0 = Math.floor(x0 / period) - 1, gy0 = Math.floor(y0 / period) - 1, n = Math.ceil(W / period) + 3;
+// (a lattice may be stretched: periods across and down)
+function lattice(x0, y0, period, seed, periodY = period) {
+  const gx0 = Math.floor(x0 / period) - 1, gy0 = Math.floor(y0 / periodY) - 1, n = Math.ceil(W / Math.min(period, periodY)) + 4;
   const v = new Float32Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) v[j * n + i] = hash2(gx0 + i, gy0 + j, seed) * 2 - 1;
-  return { v, n, gx0, gy0, period };
+  return { v, n, gx0, gy0, period, ipx: 1 / period, ipy: 1 / periodY };
 }
 function sample(L, wx, wy) {
-  const fx = wx / L.period - L.gx0, fy = wy / L.period - L.gy0;
+  const fx = wx * L.ipx - L.gx0, fy = wy * L.ipy - L.gy0;
   const ix = fx | 0, iy = fy | 0, tx = fx - ix, ty = fy - iy;
   const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty), n = L.n, o = iy * n + ix, v = L.v;
   const a = v[o] + (v[o + 1] - v[o]) * sx, b = v[o + n] + (v[o + n + 1] - v[o + n]) * sx;
@@ -149,6 +213,8 @@ export class Terrain {
     this.tctx = this.tmp.getContext('2d', { willReadFrequently: true });
     this.tmp2 = makeCanvas(W, W); this.tctx2 = this.tmp2.getContext('2d', { willReadFrequently: true });
     this.rock = new Uint8Array(W * W); this.dist = new Uint8Array(W * W);
+    this.runU = new Uint8Array(W * W); this.runD = new Uint8Array(W * W); this.runL = new Uint8Array(W * W); this.runR = new Uint8Array(W * W);
+    this.tileDepth = new Float32Array((W / T + (Math.ceil(FOG_FAR / T) + 1) * 2) ** 2);
     this.field = new Float32Array(W * W); this.work = new Float32Array(W * W);
     this.shadeCv = makeCanvas(CHUNK + 2, CHUNK + 2);
     this.seed = (level.seed & 1023) + 11;
@@ -157,9 +223,10 @@ export class Terrain {
     this.ledges = LEDGES[kit]; this.floorKit = FLOOR_KIT[kit]; this.ceilKit = CEIL_KIT[kit];
     // dressing behind the play is a shade lighter than the rock
     this.backInk = mixHex(palette.deep, INK, 0.3);
-    // the back wall's masonry: course height, slot width, how often a slot splits in two, how much the
-    // blocks' shades vary, moss, and a pilaster every so many cells
-    this.wallStyle = { ...(WALL_STYLE[kit] || WALL_STYLE.hall), ...((level.biomeDef && level.biomeDef.visuals || {}).wall || {}) };
+    // the back wall: the kit's brick (course height, slot width, how often a slot splits in two, how much
+    // the blocks' shades vary, moss), then the biome's own material, breaker and span over it
+    this.wallStyle = { ...(WALL_STYLE[kit] || WALL_STYLE.hall), ...(BIOME_WALL[(level.biomeDef && level.biomeDef.id) || level.biome] || {}), ...((level.biomeDef && level.biomeDef.visuals || {}).wall || {}) };
+    this.wallRows = wallRows(this.wallStyle); this.wallCycle = this.wallRows.reduce((n, r) => n + r.h, 0);
     this.wallCols = wallColours(palette, this.wallStyle);
     this.rockCols = rockColours(palette);
     this.ink = this.rockCols.fill;
@@ -177,6 +244,8 @@ export class Terrain {
     this.dec = level.decor || null;
     this.buckets = new Map();
     if (this.dec) this.fileDecor(this.dec);
+    this.breakers = this.planBreakers();
+    this.hasHoles = !!(this.dec && this.dec.hole && this.dec.hole.some((v) => v));
   }
 
   fileDecor(D) {
@@ -303,7 +372,7 @@ export class Terrain {
     const x0 = cx * CHUNK, y0 = cy * CHUNK, ox = x0 * T, oy = y0 * T;
     const b = ch.back.getContext('2d');
     b.clearRect(0, 0, CPX, CPX);
-    this.masonry(b, x0, y0, ox, oy);
+    ch.holes = this.masonry(b, x0, y0, ox, oy, ch.holes) || null;
     {
       const n = CHUNK + 2, sc = this.shadeCv.getContext('2d'), img = sc.createImageData(n, n), d = img.data, dc = hexToRgb(p.deep);
       for (let yy = 0; yy < n; yy++) for (let xx = 0; xx < n; xx++) {
@@ -346,13 +415,16 @@ export class Terrain {
     }
   }
 
-  // The back wall: courses of stone on every back-wall cell, the way the rooms of the games this one learns
-  // from are walled in. Blocks are cut on a grid per course (each slot one block or two), staggered course
-  // to course, each with its own shade, a lit top edge and a shadowed foot, chips, cracks and specks; a
-  // slow grime field darkens whole patches. Holes from the decor pass are left open block by block, so
-  // their edges are ragged masonry, and the wall's thickness shades the top and sides of each opening.
+  // The back wall, in the biome's own material (BIOME_WALL): rows of brick or dressed ashlar with string
+  // courses, sewer stones with slimy channels, riveted iron plates, plank walls on timber beams, carved
+  // panels and rails, or plaster in a timber frame. Each piece has its own shade, a lit top edge and a
+  // shadowed foot, chips, cracks and specks; a slow grime field darkens whole patches. Every 8-12 cells
+  // a breaker stands floor to ceiling (buttress, column, girder, post, bookcase), and where two share a
+  // ceiling a span joins them (a blind arch over a recessed bay, a timber truss, iron cross-bracing), so a
+  // long wall reads as built rather than as wallpaper. Holes from the decor pass are left open piece by
+  // piece, so their edges are ragged, and the wall's thickness shades the top and sides of each opening.
   // The light map lights all of it (lighting.applyBack).
-  masonry(b, x0, y0, ox, oy) {
+  masonry(b, x0, y0, ox, oy, mask) {
     const L = this.level, S = this.wallStyle, Wt = L.w, D = this.dec;
     const hole = D ? D.hole : null, seed = this.seed;
     // wall here, holes and all: whether a block survives a hole is the hole field's call (below)
@@ -370,8 +442,8 @@ export class Terrain {
     };
     // The holes as a smooth field over the wall, so an opening is a rounded, ragged shape rather than
     // whole cells: each cell's hole mark softened with its neighbours, read between cell centres, and
-    // broken up by noise. Blocks whose middle is well inside fall out whole (so the edge follows the
-    // mortar, the way a wall breaks); blocks on the rim are kept but broken off where the field says.
+    // broken up by noise. Small pieces whose middle is well inside fall out whole (so the edge follows the
+    // mortar, the way a wall breaks); pieces on the rim, and big ones, are broken off where the field says.
     const hv = (gx, gy) => (hole && gx >= 0 && gy >= 0 && gx < Wt && gy < L.h && hole[gy * Wt + gx]) ? 1 : 0;
     const hb = (gx, gy) => hv(gx, gy) * 0.44 + (hv(gx - 1, gy) + hv(gx + 1, gy) + hv(gx, gy - 1) + hv(gx, gy + 1)) * 0.14;
     const field = (wx, wy) => {
@@ -387,74 +459,66 @@ export class Terrain {
     let any = false;
     for (let gy = y0 - 1; gy <= y0 + CHUNK && !any; gy++) for (let gx = x0 - 1; gx <= x0 + CHUNK && !any; gx++) any = wallAt(gx, gy);
     if (!any) return;
-    const C = this.wallCols, ch = S.course, slot = S.slot;
+    let hasHole = false;
+    if (hole) for (let gy = y0 - 2; gy <= y0 + CHUNK + 1 && !hasHole; gy++) for (let gx = x0 - 2; gx <= x0 + CHUNK + 1 && !hasHole; gx++) hasHole = hv(gx, gy) === 1;
+    const C = this.wallCols, rows = this.wallRows, cyc = this.wallCycle, nR = rows.length, brick = !S.pattern || S.pattern === 'brick';
     const grime = (wx, wy) => smooth(wx / 150, wy / 110, seed + 5) * 0.65 + smooth(wx / 47, wy / 39, seed + 6) * 0.35;
-    const r0 = Math.floor((oy - 2) / ch), r1 = Math.floor((oy + CPX + 2) / ch), broken = [];
-    for (let r = r0; r <= r1; r++) {
-      const by = r * ch, shift = ((r & 1) * slot) / 2 + Math.round((hash2(r, 3, seed) - 0.5) * 6);
-      const j0 = Math.floor((ox - shift) / slot) - 1, j1 = Math.floor((ox + CPX - shift) / slot) + 1;
-      for (let j = j0; j <= j1; j++) {
-        const sx = j * slot + shift, h = hash2(j, r, seed + 17);
-        // one block across the slot, or two split somewhere in the middle third
-        const cut = h < S.split ? Math.round(slot * (0.36 + hash2(j, r, seed + 18) * 0.28)) : slot;
-        for (const [bx, bw] of cut < slot ? [[sx, cut], [sx + cut, slot - cut]] : [[sx, slot]]) {
-          const cx = Math.floor((bx + bw / 2) / T), cy = Math.floor((by + ch / 2) / T);
-          if (!wallAt(cx, cy)) continue;
-          // blocks on the rim of a wall that just stops (no back wall beyond): some fall out, so the edge is ragged
-          const corners = [wallAt(Math.floor(bx / T), Math.floor(by / T)), wallAt(Math.floor((bx + bw - 1) / T), Math.floor(by / T)),
-            wallAt(Math.floor(bx / T), Math.floor((by + ch - 1) / T)), wallAt(Math.floor((bx + bw - 1) / T), Math.floor((by + ch - 1) / T))];
-          if (corners.some((c) => !c) && hash2(bx, by, seed + 19) < 0.55) continue;
-          // in a hole: gone if its middle is well inside, broken off afterwards if it is on the rim
-          const fm = field(bx + bw / 2, by + ch / 2);
-          if (fm > 0.6) continue;
-          if (fm > 0.2) broken.push(bx, by, bw);
-          const lx = bx - ox, ly = by - oy, u = hash2(bx, by, seed + 20), g = grime(bx + bw / 2, by);
-          // the block's tone: its own shade, darkened in grimy patches
-          const tone = Math.max(0, Math.min(1, 0.55 + (u - 0.5) * S.vary - (g - 0.5) * 1.4));
-          b.fillStyle = C.mortar; b.fillRect(lx, ly, bw, ch);
-          b.fillStyle = C.ramp[Math.min(C.ramp.length - 1, Math.round(tone * (C.ramp.length - 1)))];
-          b.fillRect(lx + 1, ly + 1, bw - 1, ch - 1);
-          if (hash2(bx, by, seed + 29) < S.hiShare) { b.fillStyle = C.hi; b.fillRect(lx + 1, ly + 1, bw - 2, 1); if (tone > 0.5) { b.fillStyle = C.hi2; b.fillRect(lx + 2, ly + 1, Math.max(1, (bw * 0.3) | 0), 1); } }
-          b.fillStyle = C.lo; b.fillRect(lx + 1, ly + ch - 1, bw - 1, 1); b.fillRect(lx + bw - 1, ly + 2, 1, ch - 2);
-          // specks of wear
-          for (let k = 0, n = 1 + ((u * 4) | 0); k < n; k++) {
-            const px = lx + 2 + ((hash2(bx, by + k, seed + 21) * (bw - 4)) | 0), py = ly + 2 + ((hash2(bx + k, by, seed + 22) * (ch - 4)) | 0);
-            b.fillStyle = k & 1 ? C.hi : C.lo; b.fillRect(px, py, 1, 1);
+    const broken = [];
+    for (let k = Math.floor((oy - 2) / cyc), k1 = Math.floor((oy + CPX + 2) / cyc); k <= k1; k++) {
+      let by = k * cyc;
+      for (let i = 0; i < nR; i++) {
+        const R = rows[i], bh = R.h, ri = k * nR + i, ry = by;
+        by += bh;
+        if (ry + bh < oy - 2 || ry > oy + CPX + 2) continue;
+        const slot = R.slot, kind = R.kind || 'block';
+        const shift = Math.round((ri & 1) * slot * (R.stagger || 0) + (R.kind ? 0 : (hash2(ri, 3, seed) - 0.5) * 6));
+        const j0 = Math.floor((ox - shift) / slot) - 1, j1 = Math.floor((ox + CPX - shift) / slot) + 1;
+        for (let j = j0; j <= j1; j++) {
+          const sx = j * slot + shift, h = hash2(j, ri, seed + 17);
+          // one piece across the slot, or two split somewhere in the middle third
+          const cut = R.split && h < R.split ? Math.round(slot * (0.36 + hash2(j, ri, seed + 18) * 0.28)) : slot;
+          for (let q = 0; q < (cut < slot ? 2 : 1); q++) {
+            const bx = q ? sx + cut : sx, bw = cut < slot ? (q ? slot - cut : cut) : slot;
+            const big = bh > 30 || bw > 40;
+            const cx = Math.floor((bx + bw / 2) / T), cy = Math.floor((ry + bh / 2) / T);
+            if (brick) {
+              if (!wallAt(cx, cy)) continue;
+              // blocks on the rim of a wall that just stops (no back wall beyond): some fall out, so the edge is ragged
+              const corners = [wallAt(Math.floor(bx / T), Math.floor(ry / T)), wallAt(Math.floor((bx + bw - 1) / T), Math.floor(ry / T)),
+                wallAt(Math.floor(bx / T), Math.floor((ry + bh - 1) / T)), wallAt(Math.floor((bx + bw - 1) / T), Math.floor((ry + bh - 1) / T))];
+              if (corners.some((c) => !c) && hash2(bx, ry, seed + 19) < 0.55) continue;
+            } else if (!wallAt(cx, cy) && !(big && (wallAt(Math.floor((bx + 3) / T), Math.floor((ry + 3) / T)) || wallAt(Math.floor((bx + bw - 4) / T), Math.floor((ry + 3) / T))
+              || wallAt(Math.floor((bx + 3) / T), Math.floor((ry + bh - 4) / T)) || wallAt(Math.floor((bx + bw - 4) / T), Math.floor((ry + bh - 4) / T))))) continue;
+            // in a hole: gone if its middle is well inside, broken off afterwards if it is on the rim
+            if (hasHole) {
+              let fm = field(bx + bw / 2, ry + bh / 2);
+              if (big) for (let sy = ry + 2; sy < ry + bh; sy += 18) for (let sx2 = bx + 2; sx2 < bx + bw; sx2 += 18) fm = Math.max(fm, field(sx2, sy));
+              if (!big && fm > 0.6) continue;
+              if (fm > 0.2) broken.push(bx, ry, bw, bh);
+            }
+            const u = hash2(bx, ry, seed + 20), g = grime(bx + bw / 2, ry);
+            // the piece's tone: its own shade, darkened in grimy patches
+            const tone = Math.max(0, Math.min(1, 0.55 + (u - 0.5) * S.vary - (g - 0.5) * 1.4));
+            this.wallBlock(b, kind, bx - ox, ry - oy, bw, bh, tone, u, bx, ry, i);
           }
-          // a chipped corner, a crack, a tuft of moss along the top
-          const v = hash2(bx, by, seed + 23);
-          if (v < 0.14) { b.fillStyle = C.mortar; const right = v < 0.07; b.fillRect(right ? lx + bw - 3 : lx + 1, ly + 1, 2, 2); b.fillRect(right ? lx + bw - 2 : lx + 1, ly + 3, 1, 1); }
-          else if (v > 0.93 && bw > 10) {
-            b.fillStyle = C.crack; let px = lx + 3 + ((hash2(bx, by, seed + 24) * (bw - 6)) | 0);
-            for (let py = ly + 1; py < ly + ch - 1; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 25) < 0.4) px += hash2(px, py, seed + 26) < 0.5 ? -1 : 1; }
-          }
-          if (S.moss && hash2(bx, by, seed + 27) < S.moss) { b.fillStyle = C.moss; const mw = 3 + ((hash2(bx, by, seed + 28) * (bw - 4)) | 0); b.fillRect(lx + 1, ly, mw, 2); b.fillRect(lx + 2, ly + 2, Math.max(1, mw - 3), 1); }
         }
       }
     }
-    // pilasters: a column of tall stones every so often, floor to ceiling, so long walls have a rhythm
-    if (S.pilaster) for (let gx = x0 - 1; gx <= x0 + CHUNK; gx++) {
-      if (((gx % S.pilaster) + S.pilaster) % S.pilaster !== 0) continue;
-      for (let gy = y0 - 1; gy <= y0 + CHUNK; gy++) {
-        if (!wallAt(gx, gy) || !(L.flags[gy * Wt + gx] & F_BACK) || hv(gx, gy)) continue;
-        const lx = gx * T - ox + 4, ly = gy * T - oy;
-        b.fillStyle = C.mortar; b.fillRect(lx - 1, ly, 18, T);
-        b.fillStyle = C.ramp[C.ramp.length - 2]; b.fillRect(lx, ly, 16, T);
-        b.fillStyle = C.hi; b.fillRect(lx, ly, 1, T);
-        b.fillStyle = C.lo; b.fillRect(lx + 13, ly, 3, T); b.fillRect(lx, ly + T - 1, 16, 1);
-      }
-    }
-    if (!hole) return;
-    let hasHole = false;
-    for (let gy = y0 - 1; gy <= y0 + CHUNK && !hasHole; gy++) for (let gx = x0 - 1; gx <= x0 + CHUNK && !hasHole; gx++) hasHole = hv(gx, gy) === 1;
+    // big pieces overhang the cells they start in: trim them back to the wall's cells
+    if (!brick) for (let gy = y0 - 1; gy <= y0 + CHUNK; gy++) for (let gx = x0 - 1; gx <= x0 + CHUNK; gx++) if (!wallAt(gx, gy)) b.clearRect(gx * T - ox, gy * T - oy, T, T);
+    // breakers and the spans between them, then the patched and damaged squares the decor pass stamped
+    const B = this.breakers;
+    for (const s of B.spans) if (s.x1 > ox - 8 && s.x0 < ox + CPX + 8 && s.bot > oy && s.top - 16 < oy + CPX) this.wallSpan(b, s, ox, oy);
+    for (const p of B.posts) if (p.x + p.w + 40 > ox && p.x - 40 < ox + CPX && p.bot + 12 > oy && p.top - 16 < oy + CPX) this.wallBreaker(b, p, ox, oy);
+    if (D) for (const s of this.bucket(Math.floor(x0 / CHUNK), Math.floor(y0 / CHUNK)).stamps || []) this.stamp(b, s, ox, oy);
     if (!hasHole) return;
-    // the rim blocks, broken off along the field, a row of pixels at a time
-    for (let k = 0; k < broken.length; k += 3) {
-      const bx = broken[k], by = broken[k + 1], bw = broken[k + 2];
-      for (let y = by; y < by + ch; y++) {
+    // the rim pieces, broken off along the field, a row of pixels at a time
+    for (let k = 0; k < broken.length; k += 4) {
+      const bx = broken[k], by = broken[k + 1], bw = broken[k + 2], bh = broken[k + 3];
+      for (let y = Math.max(by, oy); y < Math.min(by + bh, oy + CPX); y++) {
         let run = -1;
-        for (let x = bx; x <= bx + bw; x++) {
-          const out = x < bx + bw && field(x, y) > HOLE;
+        for (let x = Math.max(bx, ox - 1), xe = Math.min(bx + bw, ox + CPX); x <= xe; x++) {
+          const out = x < xe && field(x, y) > HOLE;
           if (out && run < 0) run = x;
           if (!out && run >= 0) { b.clearRect(run - ox, y - oy, x - run, 1); run = -1; }
         }
@@ -486,11 +550,463 @@ export class Terrain {
       const o = (add[i + 1] * CPX + add[i]) * 4;
       d[o] = sh[0]; d[o + 1] = sh[1]; d[o + 2] = sh[2]; d[o + 3] = Math.round(add[i + 2] * 240);
     }
+    // the rim: two pixels of broken stone, the lower lit where the opening is above it
+    const hi2 = hexToRgb(C.hi2), mid = hexToRgb(C.ramp[3]);
     for (let i = 0; i < rim.length; i += 3) {
-      const o = (rim[i + 1] * CPX + rim[i]) * 4, c = rim[i + 2] ? hi : lo;
+      const x = rim[i], y = rim[i + 1], o = (y * CPX + x) * 4, up = rim[i + 2];
+      const c = up ? hi2 : lo;
       d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2];
+      const o2 = up ? o + CPX * 4 : o - CPX * 4;
+      if (up ? y + 1 < CPX : y > 0) { if (d[o2 + 3] === 255) { const c2 = up ? hi : mid; d[o2] = c2[0]; d[o2 + 1] = c2[1]; d[o2 + 2] = c2[2]; } }
     }
     b.putImageData(img, 0, 0);
+    // where the vista beyond shows through at full strength (renderer: Terrain.drawHoles): the middle of
+    // each opening, fading out toward its rim so the soffit and the sides stay in their shadow
+    if (!add.length) return null;
+    if (!mask) mask = makeCanvas(CPX, CPX);
+    const mx = mask.getContext('2d'), mi = mx.createImageData(CPX, CPX), md = mi.data;
+    for (let i = 0; i < add.length; i += 3) {
+      const o = (add[i + 1] * CPX + add[i]) * 4, m = Math.max(0, Math.min(1, (1 - add[i + 2]) / (1 - HOLE_DIM)));
+      md[o] = 255; md[o + 1] = 255; md[o + 2] = 255; md[o + 3] = Math.round(255 * m * m);
+    }
+    mx.putImageData(mi, 0, 0);
+    return mask;
+  }
+
+  // The vista through the holes in the back wall: the backdrop as it was before the light map darkened
+  // it (bg.snap), laid back over the middle of each opening, so a hole reads as a view out into bright far
+  // space rather than a dark patch. Called right after the back wall is lit.
+  drawHoles(ctx, ox, oy, vw, vh, bg) {
+    if (!bg || !bg.snap || !this.hasHoles) return;
+    const L = this.level;
+    const c0 = Math.max(0, Math.floor(ox / CPX)), c1 = Math.min(Math.ceil(L.w / CHUNK) - 1, Math.floor((ox + vw) / CPX));
+    const r0 = Math.max(0, Math.floor(oy / CPX)), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((oy + vh) / CPX));
+    let sx = null;
+    for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+      const ch = this.chunks.get(cx + ',' + cy);
+      if (!ch || !ch.holes) continue;
+      if (!sx) {
+        if (!this.holeCv || this.holeCv.width !== bg.snap.width || this.holeCv.height !== bg.snap.height) this.holeCv = makeCanvas(bg.snap.width, bg.snap.height);
+        sx = this.holeCv.getContext('2d'); sx.globalCompositeOperation = 'source-over'; sx.clearRect(0, 0, this.holeCv.width, this.holeCv.height);
+      }
+      sx.drawImage(ch.holes, cx * CPX - ox, cy * CPX - oy);
+    }
+    if (!sx) return;
+    sx.globalCompositeOperation = 'source-in'; sx.drawImage(bg.snap, 0, 0);
+    sx.globalCompositeOperation = 'source-over';
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = HOLE_VISTA; ctx.drawImage(this.holeCv, 0, 0); ctx.restore();
+  }
+
+  // Where the breakers stand: every 8-12 cells along the level, on a run of open back wall at least 4
+  // cells tall with a floor under it, nudged a cell or two to miss doors, ladders and the wall's dressing;
+  // and the spans between neighbours that share a ceiling. Planned once per level.
+  planBreakers() {
+    const L = this.level, D = this.dec, S = this.wallStyle, out = { posts: [], spans: [] };
+    if (!S.breaker || !D) return out;
+    const W = { buttress: 40, column: 34, girder: 30, post: 18, bookcase: 72 }[S.breaker] || 32, Wt = L.w;
+    const BLOCK = K.Door | K.Ladder | K.LadderTop | K.NoDeco | K.Secret | K.Water;
+    // what may hang on a breaker (rings, chains, sconces, shields, cracks) and what may not (openings and
+    // the big wall pieces, the set pieces standing on the floor)
+    const BIG = new Set(['window', 'bars', 'niche', 'shelf', 'tapestry', 'grate', 'pipes', 'gear']);
+    const big = [];
+    for (const j of D.wallJunk) if (BIG.has(j.kind)) big.push([j.x - j.size * T / 2, j.y - j.size * T / 2, j.x + j.size * T / 2, j.y + j.size * T / 2]);
+    for (const a of D.arches || []) big.push([a.x - a.w * T / 2, a.y - (a.h + 1) * T, a.x + a.w * T / 2, a.y]);
+    const clash = (x0, y0, x1, y1) => big.some((r) => r[0] < x1 + 8 && r[2] > x0 - 8 && r[1] < y1 && r[3] > y0);
+    const free = (x, y) => {
+      if (x < 0 || y < 0 || x >= Wt || y >= L.h) return false;
+      const i = y * Wt + x;
+      return (L.flags[i] & F_BACK) !== 0 && !D.hole[i] && !this.solid(x, y) && !isLadderTile(L.tiles[i]);
+    };
+    const cols = (px) => [Math.floor(px / T), Math.floor((px + W - 1) / T)];
+    const freeRow = (c0, c1, y) => { for (let c = c0; c <= c1; c++) if (!free(c, y)) return false; return true; };
+    const runAt = (px, gy) => {
+      const [c0, c1] = cols(px);
+      if (!freeRow(c0, c1, gy)) return null;
+      let g0 = gy, g1 = gy;
+      while (g0 > 0 && freeRow(c0, c1, g0 - 1)) g0--;
+      while (g1 < L.h - 1 && freeRow(c0, c1, g1 + 1)) g1++;
+      if (g1 - g0 + 1 < 4) return null;
+      for (let c = c0; c <= c1; c++) if (!this.solid(c, g1 + 1)) return null;          // it stands on a floor
+      const reach = S.breaker === 'bookcase' ? Math.max(g0, g1 - 5) : g0;
+      for (let y = reach; y <= g1; y++) for (let c = c0; c <= c1; c++) if (D.flags[y * Wt + c] & BLOCK) return null;
+      if (clash(px - 8, reach * T, px + W + 8, (g1 + 1) * T)) return null;
+      let ceil = true;
+      for (let c = c0; c <= c1; c++) if (!this.solid(c, g0 - 1)) ceil = false;
+      return { x: px, w: W, top: g0 * T, bot: (g1 + 1) * T, ceil, g0, g1 };
+    };
+    const seq = [];
+    for (let x = 3 + Math.floor(hash2(this.seed, 1, 301) * 6); x < Wt - 2; x += 8 + Math.floor(hash2(x, this.seed, 302) * 5)) seq.push(x);
+    for (const gx of seq) {
+      const base = gx * T + T / 2 - W / 2, [c0, c1] = cols(base);
+      for (let gy = 1; gy < L.h - 1; gy++) {
+        if (!freeRow(c0, c1, gy) || freeRow(c0, c1, gy - 1)) continue;       // the top of each run in this column
+        let g1 = gy; while (g1 < L.h - 1 && freeRow(c0, c1, g1 + 1)) g1++;
+        const mid = (gy + g1) >> 1;
+        for (const s of [0, 1, -1, 2, -2, 3, -3]) {
+          const p = runAt(base + s * T, Math.min(g1, Math.max(gy, mid)));
+          if (p && !out.posts.some((o) => Math.abs(o.x - p.x) < 6 * T && o.top < p.bot && p.top < o.bot)) { p.seq = gx; out.posts.push(p); break; }
+        }
+        gy = g1;
+      }
+    }
+    // spans: from each breaker to the next one along that shares its ceiling, if the wall between is whole
+    if (S.span) for (const A of out.posts) {
+      if (!A.ceil) continue;
+      let B = null;
+      for (const P of out.posts) if (P !== A && P.ceil && P.top === A.top && P.x > A.x && (!B || P.x < B.x)) B = P;
+      if (!B) continue;
+      const x0 = A.x + A.w, x1 = B.x;
+      if (x1 - x0 < 4 * T || x1 - x0 > 17 * T || Math.min(A.bot, B.bot) - A.top < 5 * T) continue;
+      let ok = true;
+      for (let c = Math.floor(x0 / T); c <= Math.floor((x1 - 1) / T) && ok; c++) for (let y = A.g0; y <= A.g0 + 2 && ok; y++) ok = free(c, y) && !(D.flags[y * Wt + c] & (K.Door | K.Ladder | K.NoDeco));
+      if (ok) out.spans.push({ x0, x1, top: A.top, bot: Math.min(A.bot, B.bot) });
+    }
+    return out;
+  }
+
+  // One piece of the back wall in the biome's material, at (x, y) on the chunk, w x h; tone 0..1 is its
+  // shade, u a hash of it, (wx, wy) its place in the world, row its row in the pattern.
+  wallBlock(b, kind, x, y, w, h, tone, u, wx, wy, row) {
+    const S = this.wallStyle, C = this.wallCols, seed = this.seed, R5 = C.ramp, ti = Math.min(4, Math.round(tone * 4));
+    const F = (c, a, bb, cc, dd) => { b.fillStyle = c; b.fillRect(a, bb, cc, dd); };
+    const H = (k) => hash2(wx, wy + k * 7, seed + 60 + k);
+    const rivet = (rx, ry, top) => { F(C.rivet, rx, ry, 1, 1); F(top, rx + 1, ry, 1, 1); F(C.lo, rx, ry + 1, 2, 1); };
+    const nail = (nx, ny) => { F(C.rivet, nx, ny, 1, 1); F(C.woodLo, nx, ny + 1, 1, 1); };
+    switch (kind) {
+      case 'block': case 'stone': {
+        F(C.mortar, x, y, w, h); F(R5[ti], x + 1, y + 1, w - 1, h - 1);
+        if (S.pattern === 'ashlar') {
+          // dressed stone: a bevel all round and a tooled face
+          F(C.hi, x + 1, y + 1, w - 2, 1); F(C.hi, x + 1, y + 1, 1, h - 2);
+          if (tone > 0.4) F(C.hi2, x + 2, y + 1, Math.max(2, (w * 0.4) | 0), 1);
+          F(C.lo, x + 2, y + h - 2, w - 2, 2); F(C.lo, x + w - 2, y + 2, 2, h - 3);
+          for (let yy = y + 4; yy < y + h - 4; yy += 3) if (hash2(wx, yy, seed + 31) < 0.45) F(R5[Math.max(0, ti - 1)], x + 4 + ((hash2(wx, yy, seed + 32) * 8) | 0), yy, (w * (0.25 + hash2(wx, yy, seed + 33) * 0.35)) | 0, 1);
+        } else if (kind === 'stone') {
+          // a sewer stone: rounded off, wet along its foot
+          for (const [a, c] of [[x + 1, y + 1], [x + w - 1, y + 1], [x + 1, y + h - 1], [x + w - 1, y + h - 1]]) F(C.mortar, a, c, 1, 1);
+          F(C.hi, x + 2, y + 1, w - 3, 1); F(C.lo, x + 2, y + h - 1, w - 3, 1); F(C.lo, x + w - 1, y + 2, 1, h - 3);
+          if (row === 0) {
+            // just under a channel: slime run down from its lip
+            F(C.slime, x + 1, y + 1, w - 1, 2);
+            for (let k = 0; k < 3; k++) F(C.slime, x + 2 + ((H(k) * (w - 4)) | 0), y + 3, 1, 2 + ((H(k + 3) * (h - 5)) | 0));
+          } else if (u < 0.22) { F(C.slime, x + 2, y + h - 3, w - 3, 2); F(C.slime, x + 3 + ((H(1) * (w - 6)) | 0), y + h - 5, 2, 2); }
+        } else {
+          if (hash2(wx, wy, seed + 29) < S.hiShare) { F(C.hi, x + 1, y + 1, w - 2, 1); if (tone > 0.5) F(C.hi2, x + 2, y + 1, Math.max(1, (w * 0.3) | 0), 1); }
+          F(C.lo, x + 1, y + h - 1, w - 1, 1); F(C.lo, x + w - 1, y + 2, 1, h - 2);
+        }
+        // specks of wear
+        for (let k = 0, n = 1 + ((u * 4) | 0); k < n; k++) {
+          const px = x + 2 + ((hash2(wx, wy + k, seed + 21) * (w - 4)) | 0), py = y + 2 + ((hash2(wx + k, wy, seed + 22) * (h - 4)) | 0);
+          F(k & 1 ? C.hi : C.lo, px, py, 1, 1);
+        }
+        // a chipped corner, a crack, a tuft of moss along the top
+        const v = hash2(wx, wy, seed + 23);
+        if (v < 0.14) { const right = v < 0.07; F(C.mortar, right ? x + w - 3 : x + 1, y + 1, 2, 2); F(C.mortar, right ? x + w - 2 : x + 1, y + 3, 1, 1); }
+        else if (v > 0.93 && w > 10) {
+          b.fillStyle = C.crack; let px = x + 3 + ((hash2(wx, wy, seed + 24) * (w - 6)) | 0);
+          for (let py = y + 1; py < y + h - 1; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 25) < 0.4) px += hash2(px, py, seed + 26) < 0.5 ? -1 : 1; }
+        }
+        if (S.moss && hash2(wx, wy, seed + 27) < S.moss) { const mw = 3 + ((hash2(wx, wy, seed + 28) * (w - 4)) | 0); F(C.moss, x + 1, y, mw, 2); F(C.moss, x + 2, y + 2, Math.max(1, mw - 3), 1); }
+        break;
+      }
+      case 'band': {
+        // a string course: a moulded band of long stones
+        F(C.mortar, x, y, w, h); F(R5[3], x, y + 1, w, h - 3); F(C.hi2, x, y + 1, w, 1); F(C.hi, x, y + 2, w, 1); F(C.lo, x, y + h - 3, w, 1);
+        F(R5[2], x, y + 5, w, 1);
+        if (S.gilt) F(C.gilt, x, y + 4, w, 1);
+        F(C.mortar, x, y + 1, 1, h - 2);
+        break;
+      }
+      case 'channel': {
+        // a channel along the sewer wall: a lipped stone ledge over a dark, wet recess
+        F(C.inner, x, y, w, h);
+        F(C.hi2, x, y, w, 1); F(C.hi, x, y + 1, w, 2); F(C.lo, x, y + 3, w, 1); F(C.mortar, x, y + 4, w, 2);
+        F(C.lo, x, y + h - 1, w, 1); F(C.mortar, x, y, 1, 4);
+        for (let k = 0; k < 6; k++) F(C.slime, x + 2 + ((H(k) * (w - 4)) | 0), y + 4, 1, 2 + ((H(k + 6) * 6) | 0));
+        break;
+      }
+      case 'plate': {
+        // a riveted iron plate, some pressed with a panel, rust running from a rivet; soot in the foundries
+        const I = C.iron;
+        F(C.mortar, x, y, w, h); F(I[ti], x + 1, y + 1, w - 2, h - 2);
+        F(C.hi, x + 1, y + 1, w - 2, 1); F(I[Math.min(4, ti + 1)], x + 1, y + 2, 1, h - 3);
+        F(C.lo, x + 1, y + h - 2, w - 2, 1); F(C.lo, x + w - 2, y + 2, 1, h - 3);
+        if (u > 0.55 && w > 20 && h > 20) { const px = x + 7, py = y + 8, pw = w - 14, ph = h - 16; F(C.lo, px, py, pw, 1); F(C.lo, px, py, 1, ph); F(C.hi, px + 1, py + ph - 1, pw - 1, 1); F(C.hi, px + pw - 1, py + 1, 1, ph - 1); }
+        for (let rx = x + 3; rx <= x + w - 5; rx += 8) { rivet(rx, y + 3, I[4]); rivet(rx, y + h - 5, I[4]); }
+        if (H(1) < 0.4) { const rx = x + 3 + 8 * ((H(2) * Math.max(1, (w - 8) / 8)) | 0), len = 5 + ((H(3) * (h - 12)) | 0); F(C.rust, rx, y + h - 3 - len, 1, len); F(C.rust, rx + 1, y + h - 3 - len, 1, (len * 0.5) | 0); }
+        if (S.slag && u < 0.32) { b.globalAlpha = 0.5; F(C.mortar, x + 1, y + 1, w - 2, (h * 0.35) | 0); b.globalAlpha = 0.25; F(C.mortar, x + 1, y + 1 + ((h * 0.35) | 0), w - 2, (h * 0.25) | 0); b.globalAlpha = 1; }
+        if (H(4) < 0.2) { const dx = x + 5 + ((H(5) * (w - 12)) | 0), dy = y + 6 + ((H(6) * (h - 14)) | 0); F(C.lo, dx, dy, 3, 1); F(C.hi, dx, dy + 1, 3, 1); }
+        break;
+      }
+      case 'board': {
+        // a plank, its grain running up it, nailed at top and foot, a knot, now and then a butt joint
+        const Wd = C.wood, dk = Wd[Math.max(0, ti - 1)];
+        F(C.woodLo, x, y, w, h); F(Wd[ti], x + 1, y, w - 1, h);
+        F(C.woodHi, x + 1, y, 1, h); F(dk, x + w - 1, y, 1, h); F(Wd[0], x + 1, y, w - 1, 2);
+        for (let gx = x + 3; gx < x + w - 2; gx += 2 + ((hash2(gx, wy, seed + 36) * 3) | 0)) { const g0 = (hash2(gx, wy, seed + 37) * h) | 0, gl = 10 + ((hash2(gx, wy, seed + 38) * h * 0.6) | 0); F(dk, gx, y + g0, 1, Math.min(gl, h - g0)); }
+        if (u < 0.25 && w > 7) { const kx = x + 2 + ((H(1) * (w - 6)) | 0), ky = y + 8 + ((H(2) * (h - 16)) | 0); F(Wd[Math.min(4, ti + 1)], kx - 1, ky - 1, 5, 1); F(C.woodLo, kx, ky, 3, 2); F(Wd[Math.min(4, ti + 1)], kx - 1, ky + 2, 5, 1); }
+        if (H(3) < 0.45) { const jy = y + 20 + ((H(4) * (h - 40)) | 0); F(C.woodLo, x + 1, jy, w - 1, 1); F(C.woodHi, x + 1, jy + 1, w - 1, 1); nail(x + 3, jy - 4); nail(x + w - 4, jy + 3); }
+        nail(x + 3, y + 4); nail(x + w - 4, y + h - 5);
+        if (H(5) < 0.05) {
+          // a board gone: the dark behind, splintered at both ends
+          F(C.inner, x + 1, y + 6, w - 1, h - 12);
+          for (let k = 1; k < w; k += 2) { F(Wd[ti], x + k, y + 6, 2, 1 + ((H(6 + k) * 5) | 0)); F(Wd[ti], x + k, y + h - 7 - ((H(16 + k) * 5) | 0), 2, 6); }
+        }
+        break;
+      }
+      case 'beam': {
+        // a timber beam the planks are nailed to, pegged at each joint
+        const Wd = C.wood;
+        F(Wd[3], x, y, w, h); F(C.woodHi, x, y, w, 1); F(Wd[4], x, y + 1, w, 1); F(Wd[1], x, y + h - 3, w, 1); F(C.woodLo, x, y + h - 2, w, 2);
+        for (let k = 0; k < 5; k++) F(Wd[2], x + ((H(k) * w) | 0), y + 3 + ((H(k + 5) * (h - 7)) | 0), 6 + ((H(k + 10) * 16) | 0), 1);
+        F(C.woodLo, x, y, 1, h);
+        for (const px of [x + 4, x + w - 6]) { F(C.woodLo, px, y + 5, 2, 2); F(C.woodHi, px, y + 5, 1, 1); }
+        break;
+      }
+      case 'panel': {
+        // carved wainscot: stiles and rails round a sunk field with a raised centre
+        const Wd = C.wood;
+        F(C.woodLo, x, y, w, h); F(Wd[3], x + 1, y + 1, w - 1, h - 1);
+        F(C.woodHi, x + 1, y + 1, w - 2, 1); F(C.woodHi, x + 1, y + 1, 1, h - 2);
+        const fx = x + 6, fy = y + 7, fw = w - 12, fh = h - 14;
+        F(Wd[1], fx, fy, fw, fh); F(Wd[0], fx, fy, fw, 2); F(Wd[0], fx, fy, 2, fh); F(Wd[4], fx, fy + fh - 1, fw, 1); F(Wd[4], fx + fw - 1, fy, 1, fh);
+        const rx = fx + 5, ry = fy + 6, rw = fw - 10, rh = fh - 12;
+        if (rw > 4 && rh > 4) {
+          F(Wd[ti > 2 ? 3 : 2], rx, ry, rw, rh); F(C.woodHi, rx, ry, rw, 1); F(C.woodHi, rx, ry, 1, rh); F(C.woodLo, rx, ry + rh - 1, rw, 1); F(C.woodLo, rx + rw - 1, ry, 1, rh);
+          // a carved lozenge on some
+          if (u < 0.3) { const mx = rx + (rw >> 1), my = ry + (rh >> 1); for (let k = 0; k < 5; k++) { F(Wd[1], mx - k, my - 5 + k, 1, 1); F(Wd[1], mx + k, my - 5 + k, 1, 1); F(C.woodHi, mx - k, my + 5 - k, 1, 1); F(C.woodHi, mx + k, my + 5 - k, 1, 1); } }
+        }
+        for (let k = 0; k < 3; k++) F(Wd[2], x + 2 + ((H(k) * 3) | 0), y + 4 + ((H(k + 3) * (h - 20)) | 0), 1, 8 + ((H(k + 6) * 10) | 0));
+        break;
+      }
+      case 'rail': {
+        // the moulded rail between panel rows, with a row of dentils
+        const Wd = C.wood;
+        F(Wd[3], x, y, w, h); F(C.woodHi, x, y, w, 1); F(Wd[4], x, y + 1, w, 1); F(Wd[1], x, y + h - 3, w, 2); F(C.woodLo, x, y + h - 1, w, 1);
+        for (let dx = x + 2; dx < x + w - 2; dx += 5) { F(Wd[1], dx, y + 3, 2, 2); F(Wd[4], dx, y + 5, 2, 1); }
+        if (S.gilt) F(C.gilt, x, y + 2, w, 1);
+        break;
+      }
+      case 'plaster': {
+        // half-timbering: a square of plaster in its timber frame, stained, cracked, fallen to the brick in
+        // places, every other square braced corner to corner
+        const P = C.plaster, Wd = C.wood;
+        F(P[tone > 0.62 ? 1 : 0], x, y, w, h);
+        for (let k = 0; k < 7; k++) F(P[H(k) < 0.5 ? 0 : (tone > 0.5 ? 2 : 1)], x + 7 + ((H(k + 7) * (w - 18)) | 0), y + 7 + ((H(k + 14) * (h - 14)) | 0), 3 + ((H(k + 21) * 9) | 0), 2 + ((H(k + 28) * 3) | 0));
+        if (u < 0.45) { b.globalAlpha = 0.3; F(C.mortar, x + 9 + ((H(35) * (w - 24)) | 0), y + 7, 3 + ((H(36) * 6) | 0), 8 + ((H(37) * 30) | 0)); b.globalAlpha = 1; }
+        if (H(38) < 0.5) { b.fillStyle = mixHex(P[0], C.mortar, 0.6); let px = x + 12 + ((H(39) * (w - 24)) | 0); for (let py = y + 8; py < y + 8 + 10 + H(40) * 20; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 41) < 0.45) px += hash2(px, py, seed + 42) < 0.5 ? -1 : 1; } }
+        if (H(43) < 0.12) this.brickPatch(b, x + 10 + ((H(44) * (w - 34)) | 0), y + 10 + ((H(45) * (h - 30)) | 0), 16 + ((H(46) * 10) | 0), 12 + ((H(47) * 8) | 0), wx);
+        const timber = (a, c, tw, th) => { F(C.woodLo, a, c, tw, th); F(Wd[1], a + 1, c + 1, tw - 2, th - 2); F(Wd[2], a + 1, c + 1, tw > th ? tw - 2 : 1, tw > th ? 1 : th - 2); };
+        const flip = ((Math.floor(wx / w) + Math.floor(wy / h)) & 1) === 1;
+        if (((Math.floor(wx / w) * 3 + Math.floor(wy / h)) % 2) === 0) this.bar(b, flip ? x + w : x + 7, y + h, flip ? x + 7 : x + w, y + 7, 6, Wd[1], Wd[2], C.woodLo);
+        timber(x, y, 7, h); timber(x, y, w, 7);
+        F(C.woodLo, x + 7, y + 7, w - 7, 1);
+        for (const [a, c] of [[x + 2, y + 2], [x + 2, y + h - 4]]) { F(C.rivet, a + 1, c, 1, 1); }
+        break;
+      }
+      default: break;
+    }
+  }
+
+  // A thick straight bar in pixels: a lit top or left edge, a shadowed bottom or right one.
+  bar(b, x0, y0, x1, y1, th, body, hi, lo) {
+    const dx = x1 - x0, dy = y1 - y0, n = Math.max(1, Math.round(Math.max(Math.abs(dx), Math.abs(dy)))), horiz = Math.abs(dx) >= Math.abs(dy);
+    for (let s = 0; s <= n; s++) {
+      const x = Math.round(x0 + dx * s / n), y = Math.round(y0 + dy * s / n);
+      if (horiz) { b.fillStyle = body; b.fillRect(x, y, 1, th); if (hi) { b.fillStyle = hi; b.fillRect(x, y, 1, 1); } if (lo) { b.fillStyle = lo; b.fillRect(x, y + th - 1, 1, 1); } }
+      else { b.fillStyle = body; b.fillRect(x, y, th, 1); if (hi) { b.fillStyle = hi; b.fillRect(x, y, 1, 1); } if (lo) { b.fillStyle = lo; b.fillRect(x + th - 1, y, 1, 1); } }
+    }
+  }
+  // A rough patch of small bricks where a skin of plaster or a facing stone has come away.
+  brickPatch(b, x, y, w, h, seed) {
+    const C = this.wallCols, cx = x + w / 2, cy = y + h / 2, pat = this.wallStyle.pattern, lift = !pat || pat === 'brick' ? 1 : 2;
+    const tones = pat === 'halftimber' ? [2, 3, 4].map((i) => mixHex(C.ramp[i], ['#5a2818', '#6e3420', '#824028'][i - 2], 0.4)) : [lift, lift + 1, lift + 2].map((i) => C.ramp[Math.min(4, i)]);
+    for (let r = 0, yy = y; yy < y + h; yy += 5, r++) {
+      const dy = (yy + 2.5 - cy) / (h / 2), hw = (w / 2) * Math.sqrt(Math.max(0, 1 - dy * dy)) * (0.8 + hash2(r, seed, 71) * 0.35);
+      if (hw < 3) continue;
+      const l = Math.round(cx - hw), rr = Math.round(cx + hw);
+      b.fillStyle = C.mortar; b.fillRect(l, yy, rr - l, 5);
+      for (let bx = l - ((r & 1) * 4); bx < rr; bx += 9) {
+        const a = Math.max(l + 1, bx + 1), e = Math.min(rr - 1, bx + 8);
+        if (e <= a) continue;
+        b.fillStyle = tones[(hash2(bx, yy, seed + 72) * 2.99) | 0]; b.fillRect(a, yy + 1, e - a, 4);
+      }
+      if (r === 0) { b.fillStyle = C.inner; b.fillRect(l, yy, rr - l, 1); }
+    }
+    b.fillStyle = C.hi; b.fillRect(Math.round(cx - w * 0.3), y + h - 1, Math.round(w * 0.6), 1);
+  }
+
+  // A breaker, floor to ceiling (a bookcase stands only on the floor). p: its world box from planBreakers.
+  wallBreaker(b, p, ox, oy) {
+    const S = this.wallStyle, C = this.wallCols, R5 = C.ramp, I = C.iron, Wd = C.wood, seed = this.seed;
+    const F = (c, a, bb, cc, dd) => { b.fillStyle = c; b.fillRect(a, bb, cc, dd); };
+    const x = p.x - ox, w = p.w, top = p.top - oy - (p.ceil ? 12 : 0), bot = p.bot - oy, H = bot - top;
+    const hh = (k) => hash2(p.x, p.top + k * 13, seed + 80 + k);
+    switch (S.breaker) {
+      case 'buttress': {
+        // a stone buttress: coursed blocks, a lit front, a side face in shadow, stepped back halfway up
+        const set = bot - Math.round((p.bot - p.top) * 0.55);
+        for (let y = bot - 10, r = 0; y > top - 12; y -= 12, r++) {
+          const yy = Math.max(top, y - 12), ch = y - yy, fw = yy + ch <= set ? w - 8 : w;
+          if (ch <= 0) break;
+          F(C.mortar, x, yy, fw, ch);
+          F(R5[hash2(p.x, r, seed + 50) < 0.5 ? 4 : 3], x + 1, yy + 1, fw - 8, ch - 1);
+          F(C.lo, x + fw - 7, yy + 1, 6, ch - 1); F(R5[1], x + fw - 2, yy + 1, 1, ch - 1);
+          F(C.hi, x + 1, yy + 1, fw - 9, 1); F(C.hi2, x + 1, yy + 1, 1, ch - 1);
+          if (r & 1) F(C.mortar, x + (((fw - 8) * 0.45) | 0), yy, 1, ch);
+          if (hash2(p.x, r, seed + 51) < 0.3) F(C.lo, x + 4 + ((hash2(p.x, r, seed + 52) * (fw - 16)) | 0), yy + 3, 2, 1);
+        }
+        // the weathered slope where it steps back
+        for (let k = 0; k < 6; k++) F(k < 1 ? C.hi2 : k < 3 ? C.hi : R5[4], x + w - 8, set - 6 + k, Math.round((k + 1) * 8 / 6), 1);
+        F(C.mortar, x - 4, bot - 10, w + 8, 12); F(R5[4], x - 3, bot - 9, w + 6, 11); F(C.hi, x - 3, bot - 9, w + 6, 1); F(C.lo, x + w - 3, bot - 8, 6, 10);
+        break;
+      }
+      case 'column': {
+        // a fluted column on a moulded base under a capital, shaded round
+        const sh = [C.lo, R5[2], R5[3], R5[4], C.hi], s0 = top + 14, s1 = bot - 12;
+        for (let k = 0; k < w; k++) {
+          const t = (k + 0.5) / w, v = Math.cos((t - 0.32) * Math.PI * 0.95), idx = Math.max(0, Math.min(4, Math.round((v + 0.5) / 1.5 * 4)));
+          const fl = (k % 5) === 4 && k > 1 && k < w - 2;
+          F(fl ? sh[Math.max(0, idx - 1)] : sh[idx], x + k, s0, 1, s1 - s0);
+        }
+        F(C.mortar, x - 1, s0, 1, s1 - s0); F(C.mortar, x + w, s0, 1, s1 - s0);
+        for (let y = s0 + 30 + ((hh(1) * 12) | 0); y < s1 - 8; y += 34 + ((hash2(p.x, y, seed + 53) * 10) | 0)) { F(C.mortar, x, y, w, 1); F(C.hi, x + 2, y + 1, (w * 0.4) | 0, 1); }
+        // capital: abacus against the ceiling, echinus, necking
+        F(C.mortar, x - 7, top - 10, w + 14, 17); F(R5[4], x - 6, top - 10, w + 12, 16); F(C.lo, x - 6, top + 5, w + 12, 1);
+        F(C.mortar, x - 4, top + 6, w + 8, 7); F(R5[4], x - 3, top + 6, w + 6, 6); F(C.hi, x - 3, top + 6, w + 6, 1); F(C.lo, x - 3, top + 11, w + 6, 1);
+        F(C.mortar, x, top + 12, w, 2);
+        if (S.gilt) { F(C.gilt, x - 6, top + 2, w + 12, 1); F(C.gilt, x, top + 13, w, 1); F(C.gilt, x - 3, bot - 11, w + 6, 1); }
+        // base: torus on a plinth
+        F(C.mortar, x - 4, bot - 13, w + 8, 6); F(R5[4], x - 3, bot - 12, w + 6, 5); F(C.hi, x - 3, bot - 12, w + 6, 1); F(C.lo, x - 3, bot - 8, w + 6, 1);
+        F(C.mortar, x - 7, bot - 7, w + 14, 11); F(R5[3], x - 6, bot - 6, w + 12, 10); F(C.hi, x - 6, bot - 6, w + 12, 1); F(C.lo, x + w, bot - 5, 6, 9);
+        break;
+      }
+      case 'girder': {
+        // an iron I-beam: flanges lit and riveted, the web set back, stiffeners every few cells, a shoe
+        F(C.mortar, x - 1, top - 10, w + 2, H + 14); F(mixHex(I[0], C.mortar, 0.5), x + 6, top - 10, w - 12, H + 14); F(C.mortar, x + 6, top - 10, 2, H + 14);
+        for (const fx of [x, x + w - 6]) {
+          F(I[4], fx, top - 10, 6, H + 14); F(C.hi2, fx, top - 10, 1, H + 14); F(C.hi, fx + 1, top - 10, 1, H + 14); F(C.lo, fx + 5, top - 10, 1, H + 14);
+          for (let y = top - 6; y < bot; y += 9) { F(C.rivet, fx + 2, y, 1, 1); F(I[4], fx + 3, y, 1, 1); F(C.lo, fx + 2, y + 1, 2, 1); }
+        }
+        for (let y = top + 3 * T; y < bot - 2 * T; y += 3 * T) { F(I[3], x + 6, y, w - 12, 3); F(C.hi, x + 6, y, w - 12, 1); F(C.lo, x + 6, y + 3, w - 12, 1); }
+        if (hh(2) < 0.6) { const rx = x + 2 + (hh(3) < 0.5 ? 0 : w - 6), y0 = top + ((hh(4) * H * 0.6) | 0); F(C.rust, rx, y0, 1, 14 + ((hh(5) * 30) | 0)); }
+        F(C.mortar, x - 7, bot - 9, w + 14, 13); F(I[2], x - 6, bot - 8, w + 12, 12); F(C.hi, x - 6, bot - 8, w + 12, 1);
+        for (let rx = x - 3; rx < x + w + 4; rx += 7) { F(C.rivet, rx, bot - 5, 1, 1); F(C.lo, rx, bot - 4, 2, 1); }
+        if (p.ceil) { F(C.mortar, x - 7, top + 4, w + 14, 9); F(I[2], x - 6, top + 4, w + 12, 8); F(C.lo, x - 6, top + 11, w + 12, 1); }
+        break;
+      }
+      case 'post': {
+        // a squared timber post with iron bands, knee braces up into the ceiling beam, on a stone pad
+        F(C.woodLo, x - 1, top - 10, w + 2, H + 14); F(Wd[2], x, top - 10, w, H + 14); F(C.woodHi, x, top - 10, 2, H + 14); F(Wd[0], x + w - 4, top - 10, 4, H + 14);
+        for (let k = 0; k < 6; k++) { const gx = x + 3 + ((hh(k) * (w - 8)) | 0), g0 = top + ((hh(k + 6) * H) | 0); F(Wd[1], gx, g0, 1, Math.min(bot - g0, 14 + ((hh(k + 12) * 40) | 0))); }
+        for (let y = bot - 2 * T; y > top + T; y -= 3 * T) { F(I[2], x - 1, y, w + 2, 4); F(C.hi, x - 1, y, w + 2, 1); F(C.rivet, x + 3, y + 2, 1, 1); F(C.rivet, x + w - 4, y + 2, 1, 1); }
+        if (p.ceil) {
+          const by = p.top - oy;
+          this.bar(b, x + w, by + 34, x + w + 34, by, 6, Wd[2], C.woodHi, C.woodLo);
+          this.bar(b, x - 1, by + 34, x - 35, by, 6, Wd[2], C.woodHi, C.woodLo);
+          F(C.woodLo, x - 40, by - 2, w + 80, 9); F(Wd[3], x - 40, by - 2, w + 80, 7); F(C.woodHi, x - 40, by + 4, w + 80, 1);
+        }
+        F(C.mortar, x - 5, bot - 7, w + 10, 11); F(R5[4], x - 4, bot - 6, w + 8, 10); F(C.hi, x - 4, bot - 6, w + 8, 1);
+        break;
+      }
+      case 'bookcase': {
+        // a bookcase on the floor: cornice, shelves, rows of books in muted bindings, a gap or a leaning one
+        const tall = p.bot - p.top <= 7 * T ? H : Math.min(H, 5 * T), y0 = bot - tall;
+        F(C.woodLo, x - 4, y0 - 1, w + 8, tall + 5);
+        F(mixHex(Wd[0], C.inner, 0.4), x + 5, y0 + 8, w - 10, tall - 8);
+        let sy = y0 + 8, n = 0;
+        while (sy + 20 < bot - 4) {
+          const s1 = sy + 20;
+          for (let bx = x + 6; bx < x + w - 7;) {
+            const k = hash2(bx, s1, seed + 90 + n);
+            if (k < 0.07) { bx += 5; continue; }
+            const bw = 3 + ((hash2(bx, s1, seed + 91) * 4) | 0), bh = 11 + ((hash2(bx, s1, seed + 92) * 8) | 0), col = C.books[(hash2(bx, s1, seed + 93) * C.books.length) | 0];
+            const ww = Math.min(bw, x + w - 7 - bx);
+            F(col, bx, s1 - bh, ww, bh); F(mixHex(col, '#ffffff', 0.18), bx, s1 - bh, ww, 1); F(mixHex(col, '#000000', 0.35), bx, s1 - bh + 3, ww, 1); F(mixHex(col, '#000000', 0.25), bx + ww - 1, s1 - bh, 1, bh);
+            if (k > 0.9) F(C.gilt, bx, s1 - bh + 6, ww, 1);
+            bx += ww + (k < 0.3 ? 1 : 0);
+          }
+          F(Wd[3], x + 5, s1, w - 10, 3); F(C.woodHi, x + 5, s1, w - 10, 1); F(C.woodLo, x + 5, s1 + 3, w - 10, 1);
+          sy = s1 + 3; n++;
+        }
+        for (const sx of [x, x + w - 5]) { F(Wd[3], sx, y0, 5, tall + 4); F(sx === x ? C.woodHi : C.woodLo, sx === x ? sx : sx + 4, y0, 1, tall + 4); }
+        F(Wd[3], x - 3, y0, w + 6, 8); F(C.woodHi, x - 3, y0, w + 6, 1); F(Wd[4], x - 3, y0 + 1, w + 6, 1); F(C.woodLo, x - 3, y0 + 7, w + 6, 1);
+        F(Wd[2], x - 2, bot - 4, w + 4, 8); F(C.woodHi, x - 2, bot - 4, w + 4, 1);
+        break;
+      }
+      default: break;
+    }
+  }
+
+  // What joins two breakers under a shared ceiling: a blind arch over a recessed bay, a timber truss, or
+  // iron cross-bracing. s: { x0, x1, top, bot } in world px.
+  wallSpan(b, s, ox, oy) {
+    const S = this.wallStyle, C = this.wallCols, R5 = C.ramp, I = C.iron, Wd = C.wood;
+    const F = (c, a, bb, cc, dd) => { b.fillStyle = c; b.fillRect(a, bb, cc, dd); };
+    const x0 = s.x0 - ox, x1 = s.x1 - ox, top = s.top - oy, bot = s.bot - oy, cx = (x0 + x1) / 2, a = (x1 - x0) / 2;
+    if (S.span === 'arch') {
+      const rise = Math.round(Math.min(56, Math.max(30, (s.bot - s.top) * 0.3))), ys = top + 4 + rise, ai = a - 10, bi = rise - 10;
+      const half = (A, Bv, y) => { const t = (y - ys) / Bv; return t < -1 ? -1 : A * Math.sqrt(Math.max(0, 1 - t * t)); };
+      // the bay under the arch, set back: shaded, more under the arch's soffit and beside the breakers
+      b.globalAlpha = 0.24; b.fillStyle = C.inner;
+      for (let y = ys - bi; y < bot; y++) { const hw = y < ys ? half(ai, bi, y) : ai; if (hw > 0) b.fillRect(Math.round(cx - hw), y, Math.round(hw * 2), 1); }
+      for (let y = ys - bi; y < ys + 6; y++) {
+        const hw = y < ys ? half(ai, bi, y) : ai, hs = half(ai, bi, y - 6);
+        if (hw <= 0) continue;
+        if (hs <= 0) b.fillRect(Math.round(cx - hw), y, Math.round(hw * 2), 1);
+        else { b.fillRect(Math.round(cx - hw), y, Math.max(1, Math.round(hw - hs + 2)), 1); b.fillRect(Math.round(cx + hs - 2), y, Math.max(1, Math.round(hw - hs + 2)), 1); }
+      }
+      b.fillRect(x0, ys, 5, bot - ys); b.fillRect(x1 - 5, ys, 5, bot - ys);
+      b.globalAlpha = 1;
+      // the ring of voussoirs: lit on its back, shadowed on its soffit
+      const ring = (A0, B0, A1, B1, col) => {
+        b.fillStyle = col;
+        for (let y = Math.ceil(ys - B0); y <= ys; y++) {
+          const wo = half(A0, B0, y); if (wo < 0) continue;
+          const wi = half(A1, B1, y);
+          if (wi < 0) b.fillRect(Math.round(cx - wo), y, Math.round(wo * 2), 1);
+          else { b.fillRect(Math.round(cx - wo), y, Math.round(wo - wi), 1); b.fillRect(Math.round(cx + wi), y, Math.round(wo - wi), 1); }
+        }
+      };
+      ring(a + 1, rise + 1, ai - 1, bi - 1, C.mortar);
+      ring(a, rise, ai, bi, C.hi);
+      ring(a - 2, rise - 2, ai, bi, R5[4]);
+      ring(ai + 1, bi + 1, ai, bi, C.lo);
+      const n = Math.max(5, Math.round(Math.PI * (a - 5) / 15)) | 1;
+      for (let k = 1; k < n; k++) {
+        const th = Math.PI * k / n, c = Math.cos(th), sn = Math.sin(th);
+        for (let r = 0; r <= 10; r++) { const A = ai + r, Bv = bi + r; F(C.mortar, Math.round(cx - c * A), Math.round(ys - sn * Bv), 1, 1); }
+      }
+      // keystone
+      F(C.mortar, Math.round(cx - 5), top + 3, 11, 12); F(C.hi, Math.round(cx - 4), top + 3, 9, 11); F(R5[4], Math.round(cx - 3), top + 5, 7, 8);
+      if (S.gilt) F(C.gilt, Math.round(cx - 3), top + 9, 7, 1);
+      // springers on the breakers
+      for (const sx of [x0 - 2, x1 - 6]) { F(C.mortar, sx, ys - 1, 8, 7); F(R5[4], sx, ys, 8, 5); F(C.hi, sx, ys, 8, 1); }
+    } else if (S.span === 'truss') {
+      // a tie beam, a king post and two struts up to the ridge, strapped with iron
+      const ty = top + 34;
+      this.bar(b, x0, ty, cx - 5, top - 2, 7, Wd[2], C.woodHi, C.woodLo);
+      this.bar(b, x1, ty, cx + 5, top - 2, 7, Wd[2], C.woodHi, C.woodLo);
+      F(C.woodLo, Math.round(cx - 6), top - 8, 12, ty - top + 8); F(Wd[2], Math.round(cx - 5), top - 8, 10, ty - top + 8); F(C.woodHi, Math.round(cx - 5), top - 8, 1, ty - top + 8);
+      F(C.woodLo, x0, ty - 1, x1 - x0, 13); F(Wd[2], x0, ty, x1 - x0, 11); F(C.woodHi, x0, ty, x1 - x0, 1); F(Wd[3], x0, ty + 1, x1 - x0, 1); F(Wd[0], x0, ty + 9, x1 - x0, 2);
+      for (let k = 0; k < 6; k++) F(Wd[1], x0 + (((x1 - x0) * hash2(s.x0, k, 95)) | 0), ty + 3 + ((hash2(s.x0, k, 96) * 5) | 0), 10 + ((hash2(s.x0, k, 97) * 20) | 0), 1);
+      F(I[2], Math.round(cx - 8), ty - 3, 16, 5); F(C.hi, Math.round(cx - 8), ty - 3, 16, 1); F(C.rivet, Math.round(cx - 5), ty - 1, 1, 1); F(C.rivet, Math.round(cx + 4), ty - 1, 1, 1);
+      // a hanging rope now and then
+      if (hash2(s.x0, 1, 98) < 0.5) { const rx = Math.round(x0 + (x1 - x0) * (0.25 + hash2(s.x0, 2, 99) * 0.5)); F(Wd[1], rx, ty + 11, 1, 20 + ((hash2(s.x0, 3, 99) * 30) | 0)); }
+    } else if (S.span === 'bracing') {
+      // a riveted strut under the ceiling and a cross of flat bars below it, a gusset where they meet
+      const sy = top + 26;
+      F(C.mortar, x0, sy - 1, x1 - x0, 10); F(I[3], x0, sy, x1 - x0, 8); F(C.hi, x0, sy, x1 - x0, 1); F(C.lo, x0, sy + 7, x1 - x0, 1);
+      for (let rx = x0 + 4; rx < x1 - 3; rx += 10) { F(C.rivet, rx, sy + 3, 1, 1); F(C.lo, rx, sy + 4, 2, 1); }
+      const hX = Math.min(3.5 * T, bot - top - 3.5 * T);
+      if (hX >= 2 * T) {
+        this.bar(b, x0, sy + 8, x1 - 4, sy + 8 + hX, 4, I[2], C.hi, C.lo);
+        this.bar(b, x1 - 4, sy + 8, x0, sy + 8 + hX, 4, I[2], C.hi, C.lo);
+        const gy = Math.round(sy + 8 + hX / 2);
+        F(C.mortar, Math.round(cx - 6), gy - 6, 13, 13); F(I[3], Math.round(cx - 5), gy - 5, 11, 11); F(C.hi, Math.round(cx - 5), gy - 5, 11, 1);
+        F(C.rivet, Math.round(cx - 2), gy - 2, 1, 1); F(C.rivet, Math.round(cx + 2), gy + 2, 1, 1);
+      }
+    }
   }
 
   // The painted ladder, stretched to the ladder's width and stacked down its height.
@@ -510,7 +1026,6 @@ export class Terrain {
     const B = this.bucket(cx, cy), ink = this.backInk;
     b.save(); b.translate(-ox, -oy);
     b.fillStyle = ink; b.strokeStyle = ink;
-    for (const s of B.stamps || []) this.stamp(b, s);
     b.globalAlpha = 1; b.fillStyle = ink; b.strokeStyle = ink;
     // the big set pieces, standing on the floor
     for (const a of B.arches || []) {
@@ -535,19 +1050,67 @@ export class Terrain {
     for (const j of B.floorJunk || []) this.floorPiece(b, j);
     b.restore();
   }
-  // A square of masonry: courses of blocks with their mortar left open, a few blocks fallen out.
-  stamp(b, s) {
-    const x0 = s.x * T, y0 = s.y * T, n = s.size, rows = n * 3, bw = 12;
-    b.globalAlpha = 0.15;
-    for (let r = 0; r < rows; r++) {
-      const y = y0 + r * 8, off = (r & 1) * 6;
-      for (let x = x0 - off; x < x0 + n * T; x += bw) {
-        if (hash2(x, y, s.seed) < 0.12) continue;
-        const l = Math.max(x0, x + 1), rr = Math.min(x0 + n * T, x + bw - 1);
-        if (rr > l) b.fillRect(l, y + 1, rr - l, 6);
+  // A square the decor pass stamped on the back wall: damage or a repair in the wall's own material.
+  // Bricks are knocked out of their courses, facings come away to the rough brick core, iron is patched
+  // with a riveted plate, planks are gone or boarded over, a carved panel is split or missing.
+  stamp(b, s, ox, oy) {
+    const S = this.wallStyle, C = this.wallCols, n = s.size, X = s.x * T, Y = s.y * T, sz = n * T, x = X - ox, y = Y - oy;
+    const H = (k) => hash2(s.seed, k, 233), F = (c, a, bb, cc, dd) => { b.fillStyle = c; b.fillRect(a, bb, cc, dd); };
+    if (n < 2 && H(0) < 0.5) return;
+    b.save(); b.beginPath(); b.rect(x, y, sz, sz); b.clip();
+    switch (S.pattern) {
+      case 'plates': {
+        const I = C.iron, pw = Math.round(sz * (0.5 + H(1) * 0.3)), ph = Math.round(sz * (0.45 + H(2) * 0.3));
+        const px = x + Math.round((sz - pw) * H(3)), py = y + Math.round((sz - ph - 10) * H(4));
+        F(C.mortar, px + 2, py + 2, pw, ph); F(I[3], px, py, pw, ph); F(C.hi, px, py, pw, 1); F(C.lo, px, py + ph - 1, pw, 1); F(C.lo, px + pw - 1, py, 1, ph);
+        for (let rx = px + 2; rx < px + pw - 2; rx += 6) { F(C.rivet, rx, py + 2, 1, 1); F(C.rivet, rx, py + ph - 3, 1, 1); }
+        for (let ry = py + 8; ry < py + ph - 6; ry += 6) { F(C.rivet, px + 2, ry, 1, 1); F(C.rivet, px + pw - 3, ry, 1, 1); }
+        for (let k = 0; k < 2; k++) F(C.rust, px + 3 + ((H(5 + k) * (pw - 6)) | 0), py + ph, 1, 5 + ((H(7 + k) * 10) | 0));
+        break;
+      }
+      case 'boards': {
+        const Wd = C.wood, gx = x + 4 + ((H(1) * (sz - 16)) | 0);
+        F(C.inner, gx, y + 4, 7 + ((H(2) * 6) | 0), sz - 8);
+        const ya = y + sz * (0.2 + H(3) * 0.25), yb = y + sz * (0.55 + H(5) * 0.25);
+        this.bar(b, x + 2, ya, x + sz - 3, yb, 7, Wd[3], C.woodHi, C.woodLo);
+        F(C.rivet, x + 5, Math.round(ya + 3), 1, 1); F(C.rivet, x + sz - 6, Math.round(yb + 3), 1, 1);
+        break;
+      }
+      case 'panels': {
+        // the panels whose middles fall in the square: split along the grain, or gone to the dark
+        const Wd = C.wood;
+        for (let py = Math.floor(Y / 76) * 76; py < Y + sz; py += 76) for (let px = Math.floor(X / 46) * 46; px < X + sz; px += 46) {
+          if (px + 23 < X || px + 23 >= X + sz || py + 33 < Y || py + 33 >= Y + sz) continue;
+          const k = hash2(px, py, s.seed), fx = px + 6 - ox, fy = py + 7 - oy;
+          if (k < 0.4) {
+            F(C.inner, fx, fy, 34, 52);
+            for (let t = 0; t < 34; t += 2) { F(Wd[1], fx + t, fy, 2, 1 + ((hash2(px + t, py, 7) * 6) | 0)); F(Wd[1], fx + t, fy + 52 - 1 - ((hash2(px + t, py, 8) * 6) | 0), 2, 7); }
+          } else if (k < 0.8) {
+            let cx = fx + 8 + ((hash2(px, py, 9) * 18) | 0);
+            for (let t = 0; t < 52; t++) { F(C.woodLo, cx, fy + t, 1, 1); F(Wd[4], cx + 1, fy + t, 1, 1); if (hash2(cx, t, 10) < 0.3) cx += hash2(cx, t, 11) < 0.5 ? -1 : 1; }
+          }
+        }
+        break;
+      }
+      case 'brick': case undefined: {
+        // bricks knocked out of their courses: the dark behind, the lit top of the brick below each
+        const ch = S.course, slot = S.slot, seed = this.seed;
+        for (let k = 0, m = 1 + n * 2; k < m; k++) {
+          const wy = Y + H(10 + k) * sz, r = Math.floor(wy / ch), shift = Math.round((r & 1) * slot * 0.5 + (hash2(r, 3, seed) - 0.5) * 6);
+          const j = Math.floor((X + H(30 + k) * sz - shift) / slot), sx = j * slot + shift, by = r * ch;
+          const cut = hash2(j, r, seed + 17) < S.split ? Math.round(slot * (0.36 + hash2(j, r, seed + 18) * 0.28)) : slot;
+          const [bx, bw] = cut < slot && H(50 + k) < 0.5 ? [sx + cut, slot - cut] : [sx, cut];
+          F(C.inner, bx + 1 - ox, by + 1 - oy, bw - 1, ch - 1); F(C.hi, bx + 1 - ox, by + ch - oy, bw - 1, 1);
+        }
+        break;
+      }
+      default: {
+        if (H(1) < 0.35) break;
+        const w = Math.min(34, Math.round(sz * (0.6 + H(2) * 0.3))), h = Math.min(24, Math.round(sz * (0.5 + H(3) * 0.35)));
+        this.brickPatch(b, x + Math.round((sz - w) * H(4)), y + Math.round((sz - h) * H(5)), w, h, s.seed);
       }
     }
-    b.globalAlpha = 1;
+    b.restore();
   }
   // Wall junk, drawn from shapes: rings, plaques, cracks, vents, gears, shelves, barred windows, chains,
   // pipes, shields, niches, tapestries and grates.
@@ -728,43 +1291,114 @@ export class Terrain {
   // the stone shows: a pale worn edge one pixel deep, courses of blocks fading out over a dozen pixels,
   // then the dark core. A top you can stand on gets a lit lip two or three pixels deep. Anything opaque
   // that is not rock (grass, roots, moss, ivy) is a plant: dark, with its upper edges caught by the light.
+  // The rock's colour, pixel by pixel, in four parts, none of them the back wall's brick:
+  // - a ground lip on every top you can stand on: 4-6 px of stone blocks, the top two lit in the biome's
+  //   light colour, a seam between blocks and a dark underside, wrapping down the side as an end cap
+  //   where the top turns into a drop;
+  // - a ceiling strip under every overhang: an edge catching a little bounce light, darker stones above;
+  // - a band of hewn stones (irregular, from a cellular noise) along every face, fading into
+  // - the fill: dark stone in slow patches, meandering cracks with a lit lip under them, sinking into the
+  //   biome's fog the deeper it lies from the nearest face (measured on the tile grid, so chunks agree).
+  // Anything opaque that is not rock (grass, roots, moss, ivy) is a plant: dark, its upper edges lit.
   colourRock(t, ox, oy) {
-    const im = t.getImageData(0, 0, W, W), q = im.data, q32 = new Uint32Array(q.buffer), RK = this.rock, Dd = this.dist, C = this.rockCols, seed = this.seed;
-    const n = W * W, P = this.rockLut || (this.rockLut = rockLut(C));
-    for (let i = 0; i < n; i++) Dd[i] = q[i * 4 + 3] >= 110 ? 40 : 0;
+    const im = t.getImageData(0, 0, W, W), q = im.data, q32 = new Uint32Array(q.buffer), RK = this.rock, Dd = this.dist, seed = this.seed;
+    const n = W * W, P = this.rockLut || (this.rockLut = rockLut(this.rockCols));
+    // distance to the air (a chamfer pass, capped), from the rock alone, so grass does not push the lip down
+    for (let i = 0; i < n; i++) Dd[i] = RK[i] ? 40 : 0;
     for (let y = 1; y < W; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (Dd[i]) { let v = Dd[i]; const a = Dd[i - 1] + 1, b = Dd[i - W] + 1, c = Dd[i - W - 1] + 1, d = Dd[i - W + 1] + 1; if (a < v) v = a; if (b < v) v = b; if (c < v) v = c; if (d < v) v = d; Dd[i] = v; } }
     for (let y = W - 2; y >= 0; y--) for (let x = W - 2; x >= 1; x--) { const i = y * W + x; if (Dd[i]) { let v = Dd[i]; const a = Dd[i + 1] + 1, b = Dd[i + W] + 1, c = Dd[i + W + 1] + 1, d = Dd[i + W - 1] + 1; if (a < v) v = a; if (b < v) v = b; if (c < v) v = c; if (d < v) v = d; Dd[i] = v; } }
-    const opq = (i) => i >= 0 && Dd[i] > 0;
+    // runs of rock: how far it is to the air straight up, down, left and right
+    const U = this.runU, Dn = this.runD, Lf = this.runL, Rt = this.runR;
+    for (let x = 0; x < W; x++) {
+      let r = 0; for (let i = x; i < n; i += W) { r = RK[i] ? (r < 255 ? r + 1 : 255) : 0; U[i] = r; }
+      r = 0; for (let i = n - W + x; i >= 0; i -= W) { r = RK[i] ? (r < 255 ? r + 1 : 255) : 0; Dn[i] = r; }
+    }
     for (let y = 0; y < W; y++) {
-      const wy = y + oy, row = Math.floor(wy / 9), rowM = ((wy % 9) + 9) % 9, off = (row & 1) * 8 + ((hash2(row, 1, seed) * 6) | 0);
-      let lastB = -1e9, shade = 0, coreB = -1e9, coreRow = -1e9, coreK = 0;
+      const row = y * W; let r = 0;
+      for (let x = 0; x < W; x++) { const i = row + x; r = RK[i] ? (r < 255 ? r + 1 : 255) : 0; Lf[i] = r; }
+      r = 0; for (let x = W - 1; x >= 0; x--) { const i = row + x; r = RK[i] ? (r < 255 ? r + 1 : 255) : 0; Rt[i] = r; }
+    }
+    // depth into the rock on the tile grid (so chunks agree): a chamfer distance from each cell's centre to
+    // the nearest open cell, over the chunk and a margin as wide as the fog reaches, read bilinearly
+    const nt = W / T, CAP = Math.ceil(FOG_FAR / T) + 1, nm = nt + CAP * 2, TD = this.tileDepth;
+    const tx0 = Math.round(ox / T) - CAP, ty0 = Math.round(oy / T) - CAP;
+    for (let j = 0; j < nm; j++) for (let i = 0; i < nm; i++) TD[j * nm + i] = this.solid(tx0 + i, ty0 + j) ? 999 : 0;
+    const D1 = T, D2 = T * 1.414;
+    for (let j = 1; j < nm; j++) for (let i = 1; i < nm - 1; i++) { const o = j * nm + i; let v = TD[o]; if (!v) continue; v = Math.min(v, TD[o - 1] + D1, TD[o - nm] + D1, TD[o - nm - 1] + D2, TD[o - nm + 1] + D2); TD[o] = v; }
+    for (let j = nm - 2; j >= 0; j--) for (let i = nm - 2; i >= 1; i--) { const o = j * nm + i; let v = TD[o]; if (!v) continue; v = Math.min(v, TD[o + 1] + D1, TD[o + nm] + D1, TD[o + nm + 1] + D2, TD[o + nm - 1] + D2); TD[o] = v; }
+    const depthAt = (x, y) => {
+      const fx = x / T - 0.5 + CAP, fy = y / T - 0.5 + CAP, i0 = fx | 0, j0 = fy | 0, tx = fx - i0, ty = fy - j0, o = j0 * nm + i0;
+      const a = TD[o] + (TD[o + 1] - TD[o]) * tx, b = TD[o + nm] + (TD[o + nm + 1] - TD[o + nm]) * tx;
+      return a + (b - a) * ty - T / 2;
+    };
+    // the fill's noise: slow patches, fine grain, and the cracks (stretched, so they run more across than down)
+    const nb = lattice(ox, oy, 61, seed + 30), ng = lattice(ox, oy, 6, seed + 31), nc = lattice(ox, oy, 29, seed + 32, 15), nm2 = lattice(ox, oy, 41, seed + 34);
+    const SC = 15;                                   // the hewn stones' cell, px
+    const lipSeg = (wx) => { let k = Math.floor(wx / 13); if (wx < k * 13 + ((hash2(k, 5, seed) * 5) | 0)) k--; return k; };
+    for (let y = 0; y < W; y++) {
+      const wy = y + oy;
       for (let x = 0, i = y * W; x < W; x++, i++) {
-        const dd = Dd[i];
-        if (!dd) { q32[i] = 0; continue; }
-        if (dd > 17 && RK[i]) {
-          // deep in the rock: the dark core, but still stone. Big faint courses (twice the size of the
-          // ones at the face) and slow patches of grime, so a mass of rock reads as built, not as a void.
-          const wx = x + ox, by = Math.floor(wy / 18), bym = ((wy % 18) + 18) % 18, bsx = wx + (by & 1) * 17 + ((hash2(by, 2, seed) * 9) | 0);
-          const bxm = ((bsx % 34) + 34) % 34, bb = Math.floor(bsx / 34);
-          if (bym === 0 || bxm === 0) { q32[i] = P.core; continue; }
-          // the stone's tone, once a stone (its own shade, darkened in grimy patches)
-          if (bb !== coreB || by !== coreRow) { coreB = bb; coreRow = by; coreK = ROCK_CORE_TEX * (0.35 + hash2(bb, by, seed + 4) * 0.65) * (0.55 + smooth(bb * 34 / 90, by * 18 / 70, seed + 7) * 0.9); }
-          const k = coreK * (bym === 1 ? 1.4 : 1);
-          q32[i] = P.toMid[Math.min(31, (k * 31 + 0.5) | 0)];
+        if (!RK[i]) {
+          if (q[i * 4 + 3] < 110) { q32[i] = 0; continue; }
+          q32[i] = i < W || q[(i - W) * 4 + 3] < 110 ? P.plantHi : P.plant;
           continue;
         }
-        const above = !opq(i - W) ? 1 : !opq(i - 2 * W) ? 2 : !opq(i - 3 * W) ? 3 : 4;
-        if (!RK[i]) { q32[i] = above === 1 ? P.plantHi : P.plant; continue; }
-        if (above <= 3 && dd <= 3) { q32[i] = above === 1 ? P.lipHi : above === 2 ? P.lip : P.lipLo; continue; }
+        const dd = Dd[i], u = U[i], dn = Dn[i], sd = Lf[i] < Rt[i] ? Lf[i] : Rt[i], wx = x + ox;
+        // ---- the ground lip, and its end cap where the top turns down into a drop
+        if (u <= 8) {
+          const k = lipSeg(wx), depth = 4 + ((hash2(k, 6, seed) * 3) | 0), tone = hash2(k, 7, seed);
+          if (sd <= 2 && u <= depth + 5) {
+            q32[i] = u <= 1 ? P.lipTop[31] : u >= depth + 4 ? P.lipUnder : sd === 1 ? (u === 2 ? P.lipTop2 : P.capSide) : (u === 2 ? P.lipTop[26] : P.lipBody[24]);
+            continue;
+          }
+          if (u <= depth + 1) {
+            const seam = sd > 6 && (wx === k * 13 + ((hash2(k, 5, seed) * 5) | 0));
+            if (u === 1) q32[i] = P.lipTop[seam ? 22 : 27 + ((tone * 4.9) | 0)];
+            else if (u === 2) q32[i] = seam ? P.lipSeam : P.lipTop2;
+            else if (u < depth) q32[i] = seam ? P.lipSeam : P.lipBody[18 + ((tone * 9) | 0) + (u === 3 ? 4 : 0) - (hash2(wx, wy, seed + 8) < 0.06 ? 9 : 0)];
+            else q32[i] = P.lipUnder;
+            continue;
+          }
+        }
+        // ---- the strip under a ceiling
+        if (dn <= 4 && u > 8) {
+          if (dn === 1) { q32[i] = P.ceilEdge; continue; }
+          const k = Math.floor((wx + (hash2(Math.floor(wx / 10), 9, seed) * 3 | 0)) / 10);
+          q32[i] = dn === 4 || ((wx - k * 10) === 0 && sd > 3) ? P.ceilSeam : P.ceilBody[14 + ((hash2(k, 10, seed) * 12) | 0)];
+          continue;
+        }
         if (dd <= 1) { q32[i] = P.edge; continue; }
-        // the stone courses, aligned to the world so chunks meet cleanly
-        const sx = x + ox + off, sxm = ((sx % 17) + 17) % 17, blk = Math.floor(sx / 17);
-        if (blk !== lastB) { lastB = blk; shade = 0.62 + (hash2(blk, row, seed + 3) - 0.5) * 0.6; }
-        const mortar = rowM === 0 || sxm === 0;
-        const band = 1 - (dd - 2) / 16;
-        // (never darker than the core's own courses, so the face fades into them without a seam)
-        const k = Math.max(mortar ? 0 : ROCK_CORE_TEX * 0.45, Math.min(1, band * (mortar ? 0.15 : shade + (rowM === 1 ? 0.18 : 0)) * 1.3));
-        q32[i] = (dd <= 3 ? P.toEdge : P.toMid)[(k * 31 + 0.5) | 0];
+        // ---- hewn stones along the faces
+        if (dd <= FACE_BAND) {
+          const gx = Math.floor(wx / SC), gy = Math.floor(wy / SC);
+          let d1 = 1e9, d2 = 1e9, id = 0, cyF = 0;
+          for (let jy = -1; jy <= 1; jy++) for (let jx = -1; jx <= 1; jx++) {
+            const cx = gx + jx, cy = gy + jy;
+            const fx = (cx + 0.15 + hash2(cx, cy, seed + 60) * 0.7) * SC - wx, fy = (cy + 0.15 + hash2(cx, cy, seed + 61) * 0.7) * SC - wy;
+            const d = fx * fx + fy * fy * 1.6;
+            if (d < d1) { d2 = d1; d1 = d; id = cx * 7919 + cy; cyF = fy; } else if (d < d2) d2 = d;
+          }
+          const gap = Math.sqrt(d2) - Math.sqrt(d1), band = 1 - (dd - 2) / (FACE_BAND - 1) * 0.75;
+          let kk;
+          if (gap < 1.4) kk = 0.06;                                         // the joint
+          else kk = band * (0.42 + hash2(id, 3, seed) * 0.36) + (gap < 3 && cyF > 2 ? 0.2 : 0) - (gap < 2.6 && cyF < -2 ? 0.1 : 0);
+          kk = Math.max(0.1, Math.min(1, kk));
+          q32[i] = (dd <= 3 ? P.toEdge : P.toMid)[(kk * 31 + 0.5) | 0];
+          continue;
+        }
+        // ---- the fill: dark stone, cracks, and fog with depth
+        let dep = depthAt(x, y); if (dd > dep) dep = dd;
+        let fz = (dep - FOG_NEAR) / (FOG_FAR - FOG_NEAR); fz = fz <= 0 ? 0 : fz >= 1 ? 7 : ((fz * fz * (3 - 2 * fz)) * 7 + 0.5) | 0;
+        // cracks: where one noise crosses zero, and only where a second lets it, so they run in broken
+        // lengths instead of closing into cells; each with a lit lip under it
+        if (sample(nm2, wx, wy) > 0.05) {
+          const c0 = sample(nc, wx, wy);
+          if (c0 > -0.04 && c0 < 0.04) { q32[i] = P.crack[fz]; continue; }
+          const c1 = sample(nc, wx, wy - 1);
+          if (c1 > -0.04 && c1 < 0.04) { q32[i] = P.crackHi[fz]; continue; }
+        }
+        const tone = 0.42 + sample(nb, wx, wy) * 0.42 + sample(ng, wx, wy) * 0.1 + (hash2(wx, wy, seed + 33) < 0.03 ? 0.2 : 0);
+        q32[i] = P.fill[fz * 32 + (tone <= 0 ? 0 : tone >= 1 ? 31 : (tone * 31) | 0)];
       }
     }
     t.putImageData(im, 0, 0);
