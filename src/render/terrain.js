@@ -79,6 +79,20 @@ function wallRows(S) {
     case 'panels': return [{ h: 66, slot: 46, split: 0, stagger: 0, kind: 'panel' }, { h: 10, slot: 96, kind: 'rail' }];
     case 'halftimber': return [{ h: 64, slot: 64, split: 0, stagger: 0.5, kind: 'plaster' }];
     case 'sewer': { const h = S.big ? 20 : 15, s = S.big ? 34 : 26, r = { h, slot: s, split: 0.5, stagger: 0.5, kind: 'stone' }; return [r, r, r, r, r, { h: 14, slot: 96, kind: 'channel' }]; }
+    // rough granite, 48 x 24 with a 2 px joint, banded with riveted iron every third course
+    case 'granite': { const r = { h: 24, slot: 48, split: 0.2, stagger: 0.5, kind: 'granite' }; return [r, r, r, { h: 8, slot: 96, kind: 'strap' }]; }
+    // clay brick, 24 x 12 in Flemish bond (a stretcher and a header in each slot), in a pale sandy joint
+    case 'claybrick': return [{ h: 12, slot: 36, split: 0, stagger: 0.5, kind: 'flemish' }];
+    // wet dressed stone, two courses and a projecting sill that sheds the water
+    case 'wetashlar': { const r = { h: 30, slot: 70, split: 0.3, stagger: 0.5, kind: 'wet' }; return [r, r, { h: 12, slot: 96, kind: 'sill' }]; }
+    // the ramparts: weathered blocks in courses of three heights, streaked by the birds
+    case 'rampart': return [{ h: 20, slot: 42, split: 0.5, stagger: 0.5, kind: 'weather' }, { h: 14, slot: 30, split: 0.45, stagger: 0.5, kind: 'weather' }, { h: 24, slot: 54, split: 0.5, stagger: 0.5, kind: 'weather' }];
+    // knapped flints in lime, laced every few courses with two courses of thin brick
+    case 'flint': { const r = { h: 10, slot: 12, split: 0, stagger: 0.5, kind: 'flint' }, l = { h: 6, slot: 22, split: 0, stagger: 0.5, kind: 'lacing' }; return [r, r, r, r, l, l]; }
+    // a timber frame: bays of plank infill between posts and rails, every other one braced
+    case 'timberframe': return [{ h: 72, slot: 96, split: 0, stagger: 0, kind: 'bay' }];
+    // lime plaster over a stone dado, a timber rail between
+    case 'plaster': return [{ h: 66, slot: 132, split: 0, stagger: 0.5, kind: 'lime' }, { h: 10, slot: 96, kind: 'rail' }, { h: 20, slot: 44, split: 0.4, stagger: 0.5, kind: 'block' }];
     default: return [{ h: S.course, slot: S.slot, split: S.split, stagger: 0.5 }];
   }
 }
@@ -89,10 +103,19 @@ function wallRows(S) {
 function wallColours(p, S) {
   const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = 0.299 * r + 0.587 * g + 0.114 * b; return mixHex(hex, '#' + [l, l, l].map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''), k); };
   const lo = grey(mixHex(p.wallLo || p.wall, p.deep, 0.35), 0.3), mid = grey(mixHex(p.wall, p.deep, 0.15), 0.35), hi = grey(mixHex(p.wallHi || p.wall, p.haze, 0.1), 0.35);
-  const ramp = [mixHex(lo, p.deep, 0.5), mixHex(lo, p.deep, 0.2), lo, mixHex(lo, mid, 0.5), mid];
-  const wood = ramp.map((c, i) => mixHex(c, ['#1e120a', '#2e1d10', '#3e2816', '#4e341e', '#5e4026'][i], 0.42));
+  let ramp = [mixHex(lo, p.deep, 0.5), mixHex(lo, p.deep, 0.2), lo, mixHex(lo, mid, 0.5), mid];
+  let wood = ramp.map((c, i) => mixHex(c, ['#1e120a', '#2e1d10', '#3e2816', '#4e341e', '#5e4026'][i], 0.42));
+  let mortar = mixHex(lo, p.deep, 0.75), lo2 = mixHex(lo, p.deep, 0.55), hiE = mixHex(mid, hi, 0.5), hi2 = hi;
+  // a material with tones of its own (biomes.js surface.wall.tones: [dark, light]) lays its ramp between
+  // them, the light end held for the lit edges
+  if (S.tones) {
+    const [a, b] = S.tones;
+    ramp = [mixHex(a, '#000000', 0.45), mixHex(a, '#000000', 0.2), a, mixHex(a, b, 0.25), mixHex(a, b, 0.45)];
+    mortar = S.mortarTone || mixHex(a, '#000000', 0.55); lo2 = mixHex(a, '#000000', 0.4); hiE = mixHex(a, b, 0.62); hi2 = mixHex(a, b, 0.82);
+    if (S.pattern === 'timberframe') wood = ramp.slice();
+  }
   return {
-    ramp, mortar: mixHex(lo, p.deep, 0.75), lo: mixHex(lo, p.deep, 0.55), hi: mixHex(mid, hi, 0.5), hi2: hi,
+    ramp, mortar, lo: lo2, hi: hiE, hi2,
     crack: mixHex(lo, p.deep, 0.85), moss: mixHex(mixHex(mid, p.glow || p.rim, 0.3), '#1c2a10', 0.35), inner: mixHex(p.deep, '#000000', 0.35),
     wood, woodHi: mixHex(wood[4], hi, 0.45), woodLo: mixHex(wood[0], p.deep, 0.4),
     plaster: [mixHex(mid, '#bfae90', 0.28), mixHex(hi, '#d8c8a8', 0.3), mixHex(hi, '#efe2c4', 0.38)],
@@ -100,6 +123,10 @@ function wallColours(p, S) {
     gilt: mixHex(mixHex(p.accent || p.torch || '#ffd76a', '#c89a3a', 0.4), mid, 0.25), slag: mixHex(p.glow || '#ff6a1a', '#ffb040', 0.3),
     slime: mixHex(mixHex(p.glow || p.rim, mid, 0.55), '#14240a', 0.3),
     books: ['#5a2820', '#24402e', '#4e4022', '#33284a', '#5a3a1c'].map((c) => mixHex(c, mid, 0.35)),
+    // the materials' own: a wet film, birds' lime, brick lacing, limewash
+    wet: mixHex(hi2, '#e8f4f0', 0.35), guano: mixHex(hi2, '#e4e0d0', 0.55),
+    lace: [mixHex(ramp[2], '#5a2a22', 0.45), mixHex(ramp[3], '#7a3a2a', 0.45), mixHex(ramp[4], '#9a5a44', 0.45)],
+    lime: [mixHex(ramp[3], hi2, 0.35), mixHex(ramp[4], hi2, 0.45), mixHex(ramp[4], hi2, 0.7)],
   };
 }
 // The rock in front of the play: a near-black core in the biome's deep colour, stone courses that show
@@ -162,15 +189,20 @@ function rockMaterial(p, R) {
   const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = Math.round(0.299 * r + 0.587 * g + 0.114 * b); return mixHex(hex, '#' + [l, l, l].map((v) => v.toString(16).padStart(2, '0')).join(''), k); };
   const t = R.tones || [mixHex(p.deep, p.wallLo || p.wall, 0.5), mixHex(p.wallHi || p.wall, p.haze, 0.25)];
   // the rock sits a step under the lit back wall: its light tone is held down and both are greyed a little
-  const lo = grey(t[0], 0.2), hi = grey(mixHex(t[0], t[1], 0.78), 0.28), mid = mixHex(lo, hi, 0.5), rim = p.rim || '#ffffff';
-  const mortar = R.mortarTone || mixHex(lo, '#000000', 0.45);
-  const top = mixHex(mixHex(hi, rim, 0.3), '#ffffff', 0.12);
+  // (a dark body, so it stands in front of the wall, but a lit top on every piece and a deep joint, so the
+  // material reads in two values)
+  const lo = grey(mixHex(t[0], '#000000', 0.22), 0.2), hi = grey(mixHex(t[0], t[1], 0.74), 0.28), mid = mixHex(lo, hi, 0.42), rim = p.rim || '#ffffff';
+  const mortar = R.mortarTone ? mixHex(R.mortarTone, '#000000', 0.25) : mixHex(lo, '#000000', 0.6);
+  const top = mixHex(mixHex(hi, rim, 0.34), '#ffffff', 0.16);
   const C = (h) => hexToRgb(h), stops = [mortar, lo, mid, hi, top].map(C);
   const at = (v) => { const s = v * 4, i = Math.min(3, Math.floor(s)); return mix3(stops[i], stops[i + 1], s - i); };
   // the face: 32 places on the ramp by 8 steps of depth (deeper: toward a dim, flat stone, keeping a
   // little texture; the floor of it stays well above black)
-  const dim = mix3(C(lo), C(mid), 0.22), face = new Uint32Array(32 * 8), quiet = R.quiet ?? ({ hewn: 0.72, strata: 0.66, rubble: 0.66 }[R.face] || 0.58);
-  for (let f = 0; f < 8; f++) for (let k = 0; k < 32; k++) face[f * 32 + k] = pack(mix3(at(k / 31), dim, (f / 7) * quiet));
+  const dim = mix3(C(lo), C(mid), 0.22), face = new Uint32Array(32 * 8), quiet = R.quiet ?? ({ hewn: 0.5, strata: 0.45, rubble: 0.45 }[R.face] || 0.38);
+  // the patterns' values are spread about the body's tone first, so a joint goes to the deep stop and a
+  // lit top to the high one (a luma contrast of about 20% across a piece)
+  const spread = (v) => Math.max(0, Math.min(1, 0.28 + (v - 0.38) * (R.spread ?? 1.45)));
+  for (let f = 0; f < 8; f++) for (let k = 0; k < 32; k++) face[f * 32 + k] = pack(mix3(at(spread(k / 31)), dim, (f / 7) * quiet));
   const lipPal = (L) => L.map((h) => pack(C(h)));
   const stone = [mixHex(lo, '#000000', 0.35), mixHex(lo, mid, 0.4), mixHex(mid, hi, 0.4), mixHex(hi, rim, 0.38), mixHex(mixHex(hi, rim, 0.7), '#ffffff', 0.12)];
   const tint = (L, k) => L.map((h) => mixHex(h, mid, k));
@@ -559,6 +591,26 @@ export class Terrain {
       while (isLadderTile(L.tile(xs, ys + m)) && !(L.flag(xs, ys + m) & F_VINE)) m++;
       this.ladderArt(b, xs * T - ox, ys * T - oy, k, m, xs, ys);
     }
+    // the slag in the wall's seams, picked out by its colour (what was drawn over it has covered it)
+    ch.glowB = this.wallStyle.slag ? this.slagGlow(ch.back, ch.glowB) : null;
+  }
+  slagGlow(src, c) {
+    const s = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, CPX, CPX).data, [r, g, bl] = hexToRgb(SLAG_CORE), [r2, g2, b2] = hexToRgb(SLAG_HOT);
+    const m = new Uint8Array(CPX * CPX);
+    let any = false;
+    for (let i = 0, o = 0; i < m.length; i++, o += 4) if (s[o + 3] === 255 && ((s[o] === r && s[o + 1] === g && s[o + 2] === bl) || (s[o] === r2 && s[o + 1] === g2 && s[o + 2] === b2))) { m[i] = 1; any = true; }
+    if (!any) return null;
+    if (!c) c = makeCanvas(CPX, CPX);
+    const x = c.getContext('2d'), img = x.createImageData(CPX, CPX), d = img.data;
+    for (let y = 0; y < CPX; y++) for (let xx = 0; xx < CPX; xx++) {
+      const i = y * CPX + xx;
+      let a = m[i] ? 255 : 0;
+      if (!a && ((xx > 0 && m[i - 1]) || (xx < CPX - 1 && m[i + 1]) || (y > 0 && m[i - CPX]) || (y < CPX - 1 && m[i + CPX]))) a = 90;
+      if (!a) continue;
+      const o = i * 4; d[o] = r; d[o + 1] = g; d[o + 2] = bl; d[o + 3] = a;
+    }
+    x.putImageData(img, 0, 0);
+    return c;
   }
 
   // The back wall, in the biome's own material (BIOME_WALL): rows of brick or dressed ashlar with string
@@ -799,7 +851,7 @@ export class Terrain {
   planBreakers() {
     const L = this.level, D = this.dec, S = this.wallStyle, out = { posts: [], spans: [] };
     if (!S.breaker || !D) return out;
-    const W = { buttress: 40, column: 34, girder: 30, post: 18, bookcase: 72 }[S.breaker] || 32, Wt = L.w;
+    const W = { buttress: 40, column: 34, girder: 30, post: 18, bookcase: 72, cell: 64, mould: 60 }[S.breaker] || 32, Wt = L.w;
     const BLOCK = K.Door | K.Ladder | K.LadderTop | K.NoDeco | K.Secret | K.Water;
     // what may hang on a breaker (rings, chains, sconces, shields, cracks) and what may not (openings and
     // the big wall pieces, the set pieces standing on the floor)
@@ -823,7 +875,7 @@ export class Terrain {
       while (g1 < L.h - 1 && freeRow(c0, c1, g1 + 1)) g1++;
       if (g1 - g0 + 1 < 4) return null;
       for (let c = c0; c <= c1; c++) if (!this.solid(c, g1 + 1)) return null;          // it stands on a floor
-      const reach = S.breaker === 'bookcase' ? Math.max(g0, g1 - 5) : g0;
+      const reach = S.breaker === 'bookcase' || S.breaker === 'cell' || S.breaker === 'mould' ? Math.max(g0, g1 - 5) : g0;
       for (let y = reach; y <= g1; y++) for (let c = c0; c <= c1; c++) if (D.flags[y * Wt + c] & BLOCK) return null;
       if (clash(px - 8, reach * T, px + W + 8, (g1 + 1) * T)) return null;
       let ceil = true;
@@ -930,6 +982,14 @@ export class Terrain {
         if (u > 0.55 && w > 20 && h > 20) { const px = x + 7, py = y + 8, pw = w - 14, ph = h - 16; F(C.lo, px, py, pw, 1); F(C.lo, px, py, 1, ph); F(C.hi, px + 1, py + ph - 1, pw - 1, 1); F(C.hi, px + pw - 1, py + 1, 1, ph - 1); }
         for (let rx = x + 3; rx <= x + w - 5; rx += 8) { rivet(rx, y + 3, I[4]); rivet(rx, y + h - 5, I[4]); }
         if (H(1) < 0.4) { const rx = x + 3 + 8 * ((H(2) * Math.max(1, (w - 8) / 8)) | 0), len = 5 + ((H(3) * (h - 12)) | 0); F(C.rust, rx, y + h - 3 - len, 1, len); F(C.rust, rx + 1, y + h - 3 - len, 1, (len * 0.5) | 0); }
+        if (S.slag && H(7) < 0.14 && w > 12) {
+          // a slag seam along the plate's foot: a crust either side of the glowing core (its core pixels
+          // are picked out after the bake for the glow, bakeBack)
+          F(SLAG_CRUST, x, y + h - 4, w, 4);
+          // the core runs hot in stretches, crusted over between them
+          for (let k = x + 1; k < x + w - 1;) { const run = 3 + ((hash2(k, wy, seed + 147) * 12) | 0), e = Math.min(x + w - 1, k + run); if (hash2(k, wy, seed + 148) < 0.68) { F(SLAG_CORE, k, y + h - 3, e - k, 2); if (run > 8) F(SLAG_HOT, k + 2, y + h - 3, 2, 1); } k = e + 1; }
+          if (H(9) < 0.3) { F(SLAG_CRUST, x + w - 4, y + 2, 4, h - 4); F(SLAG_CORE, x + w - 3, y + 5, 2, h - 12); }
+        }
         if (S.slag && u < 0.32) { b.globalAlpha = 0.5; F(C.mortar, x + 1, y + 1, w - 2, (h * 0.35) | 0); b.globalAlpha = 0.25; F(C.mortar, x + 1, y + 1 + ((h * 0.35) | 0), w - 2, (h * 0.25) | 0); b.globalAlpha = 1; }
         if (H(4) < 0.2) { const dx = x + 5 + ((H(5) * (w - 12)) | 0), dy = y + 6 + ((H(6) * (h - 14)) | 0); F(C.lo, dx, dy, 3, 1); F(C.hi, dx, dy + 1, 3, 1); }
         break;
@@ -998,6 +1058,141 @@ export class Terrain {
         timber(x, y, 7, h); timber(x, y, w, 7);
         F(C.woodLo, x + 7, y + 7, w - 7, 1);
         for (const [a, c] of [[x + 2, y + 2], [x + 2, y + h - 4]]) { F(C.rivet, a + 1, c, 1, 1); }
+        break;
+      }
+      case 'granite': {
+        // rough granite, pitched faced: a 2 px joint, the face bulging (lighter high and left, a shadow low
+        // and right), the arrises knocked off, a broken lit top edge and the stone's crystals as light and
+        // dark flecks; rust run down from the iron band over it
+        const bx = x + 1, by = y + 1, bw = w - 2, bh = h - 2, up = R5[Math.min(4, ti + 1)];
+        F(C.mortar, x, y, w, h); F(R5[ti], bx, by, bw, bh);
+        F(up, bx + 2, by + 2, bw - 7, bh - 8); F(R5[Math.min(4, ti + 2)], bx + 3, by + 2, (bw * 0.35) | 0, 2);
+        F(C.lo, bx + 1, by + bh - 3, bw - 1, 3); F(C.lo, bx + bw - 3, by + 2, 3, bh - 2); F(R5[0], bx + 2, by + bh - 1, bw - 2, 1);
+        for (let k = bx + 1; k < bx + bw - 3;) { const run = 3 + ((hash2(k, wy, seed + 140) * 10) | 0); if (hash2(k, wy, seed + 141) < 0.72) F(C.hi, k, by, Math.min(run, bx + bw - 3 - k), 1); k += run + 1; }
+        F(C.hi, bx, by + 1, 1, (bh * 0.6) | 0);
+        for (let q = 0; q < 4; q++) if (H(10 + q) < 0.55) { const cx2 = q & 1 ? bx + bw - 3 : bx, cy2 = q & 2 ? by + bh - 3 : by; F(C.mortar, cx2, cy2, 3, 2); F(C.mortar, q & 1 ? cx2 + 1 : cx2, q & 2 ? cy2 - 1 : cy2 + 2, 2, 1); }
+        for (let k = 0, nf = (bw * bh / 22) | 0; k < nf; k++) {
+          const fx = bx + 2 + ((hash2(wx + k, wy, seed + 142) * (bw - 5)) | 0), fy = by + 2 + ((hash2(wx, wy + k, seed + 143) * (bh - 5)) | 0), v = hash2(fx, fy, seed + 144);
+          F(v < 0.4 ? C.mortar : v < 0.7 ? R5[Math.max(0, ti - 1)] : v < 0.93 ? C.hi : C.hi2, fx, fy, 1, 1);
+        }
+        if (H(15) < 0.18 && bw > 20) { b.fillStyle = C.mortar; let px = bx + 6 + ((H(16) * (bw - 12)) | 0); for (let py = by + 1; py < by + bh - 1; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 145) < 0.45) px += hash2(px, py, seed + 146) < 0.5 ? -1 : 1; } }
+        if (row === 0 && H(17) < 0.45) { const rx = bx + 4 + ((H(18) * (bw - 8)) | 0), len = 4 + ((H(19) * (bh - 4)) | 0); F(C.rust, rx, by, 2, len); F(C.rust, rx + 2, by, 1, (len * 0.4) | 0); }
+        break;
+      }
+      case 'strap': {
+        // the iron band across the granite: a riveted flat bar, butt-jointed, lit on its top, a shadow under it
+        const I = C.iron;
+        F(C.inner, x, y, w, h); F(I[3], x, y + 1, w, h - 3); F(C.hi2, x, y + 1, w, 1); F(I[4], x, y + 2, w, 1); F(C.lo, x, y + h - 3, w, 1);
+        F(C.lo, x, y + 1, 1, h - 3); F(I[4], x + 1, y + 1, 1, h - 3);
+        for (let rx = x + 5; rx < x + w - 3; rx += 12) rivet(rx, y + 3, I[4]);
+        if (H(20) < 0.5) { const rx = x + 8 + ((H(21) * (w - 16)) | 0); F(C.rust, rx, y + 4, 3, 2); }
+        break;
+      }
+      case 'flemish': {
+        // Flemish bond: a stretcher and a header in each slot, the headers' burnt ends darker, in a pale
+        // sandy joint; each brick lit along its top, shadowed at its foot, a fire-flash or a spall on some
+        const tone2 = Math.max(0, ti - 2), hd = mixHex(R5[tone2], C.inner, 0.3), st = R5[Math.max(2, ti)];
+        F(C.mortar, x, y, w, h);
+        const brick = (bx, bw2, col, k) => {
+          F(col, bx, y + 1, bw2, h - 1);
+          if (H(30 + k) < 0.7) F(col === hd ? R5[Math.min(4, tone2 + 1)] : C.hi, bx, y + 1, bw2 - 1, 1);
+          F(R5[0], bx, y + h - 1, bw2, 1); F(R5[Math.max(0, ti - 1)], bx + bw2 - 1, y + 2, 1, h - 3);
+          if (H(32 + k) < 0.25) F(C.lo, bx + 2 + ((H(34 + k) * (bw2 - 6)) | 0), y + 3 + ((H(36 + k) * 4) | 0), 3, 2);
+          if (H(38 + k) < 0.3) F(C.hi2, bx + 2 + ((H(40 + k) * (bw2 - 4)) | 0), y + 4, 1, 1);
+        };
+        brick(x + 1, 23, st, 0); brick(x + 25, w - 25, hd, 1);
+        break;
+      }
+      case 'wet': {
+        // wet dressed stone: a bevel, a sheen line just under the top where the film of water catches the
+        // light, drip streaks run down from the joint (heavier under the sill), weed along the foot
+        F(C.mortar, x, y, w, h); F(R5[ti], x + 1, y + 1, w - 1, h - 1);
+        F(C.hi, x + 1, y + 1, w - 2, 1); F(C.lo, x + 1, y + h - 2, w - 1, 2); F(C.lo, x + w - 2, y + 2, 1, h - 3);
+        for (let k = x + 2; k < x + w - 3;) { const run = 4 + ((hash2(k, wy, seed + 150) * 14) | 0); if (hash2(k, wy, seed + 151) < 0.6) F(C.wet, k, y + 3, Math.min(run, x + w - 3 - k), 1); k += run + 2; }
+        const nd = row === 0 ? 5 : 2 + ((u * 2) | 0), dk = R5[Math.max(0, ti - 2)];
+        for (let k = 0; k < nd; k++) {
+          const dx = x + 3 + ((H(50 + k) * (w - 6)) | 0), len = 5 + ((H(60 + k) * (h - 8)) | 0);
+          F(dk, dx, y + 1, 1, len); F(R5[Math.max(0, ti - 1)], dx + 1, y + 1, 1, (len * 0.55) | 0); F(C.wet, dx, y + 1 + len, 1, 1);
+        }
+        if (row === 1 && u < 0.5) { F(C.slime, x + 1, y + h - 4, w - 1, 2); for (let k = 0; k < 3; k++) F(C.slime, x + 2 + ((H(70 + k) * (w - 4)) | 0), y + h - 6, 2, 2); }
+        break;
+      }
+      case 'sill': {
+        // a projecting sill that sheds the water: a lit wet top, its front face, a drip groove, the dark
+        // under it, a drop hanging here and there
+        F(C.inner, x, y, w, h); F(R5[4], x, y, w, h - 4); F(C.wet, x, y, w, 1); F(C.hi2, x, y + 1, w, 1); F(C.hi, x, y + 2, w, 1);
+        F(R5[2], x, y + h - 6, w, 1); F(C.lo, x, y + h - 5, w, 1); F(C.mortar, x, y, 1, h - 4);
+        for (let k = 0; k < 4; k++) if (H(80 + k) < 0.6) { const dx = x + 4 + ((H(84 + k) * (w - 8)) | 0); F(C.wet, dx, y + h - 4, 1, 1 + ((H(88 + k) * 3) | 0)); }
+        break;
+      }
+      case 'weather': {
+        // weathered ramparts: the softer beds eaten back (a groove across some blocks), the arrises rounded,
+        // lichen in spots, and the birds' lime streaked pale down the faces under the ledges they sit on
+        F(C.mortar, x, y, w, h); F(R5[ti], x + 1, y + 1, w - 1, h - 1);
+        for (const [a, c] of [[x + 1, y + 1], [x + w - 1, y + 1], [x + 1, y + h - 1], [x + w - 1, y + h - 1]]) F(C.mortar, a, c, 1, 1);
+        F(C.hi, x + 2, y + 1, w - 4, 1); if (tone > 0.45) F(C.hi2, x + 3, y + 1, (w * 0.35) | 0, 1);
+        F(C.lo, x + 2, y + h - 1, w - 3, 1); F(C.lo, x + w - 1, y + 2, 1, h - 3);
+        if (H(90) < 0.4 && h > 12) { const gy = y + 4 + ((H(91) * (h - 9)) | 0); F(R5[Math.max(0, ti - 2)], x + 2, gy, w - 4, 1); F(C.hi, x + 2, gy + 1, w - 4, 1); }
+        for (let k = 0, n = 2 + ((u * 3) | 0); k < n; k++) { const px = x + 2 + ((hash2(wx + k, wy, seed + 152) * (w - 4)) | 0), py = y + 2 + ((hash2(wx, wy + k, seed + 153) * (h - 4)) | 0); F(k & 1 ? C.lo : C.hi, px, py, 1, 1); }
+        if (H(92) < 0.18) { const lx = x + 3 + ((H(93) * (w - 8)) | 0), ly = y + 2 + ((H(94) * (h - 6)) | 0); F(C.moss, lx, ly, 3, 2); F(C.moss, lx + 1, ly + 2, 2, 1); }
+        if (u < 0.3) {
+          const gu = C.guano, gx = x + 3 + ((H(95) * (w - 8)) | 0);
+          F(gu, gx - 1, y + 1, 4, 1);
+          for (let k = 0; k < 3; k++) { const sx = gx + k - 1 + ((H(96 + k) * 2) | 0), len = 3 + ((H(99 + k) * (h - 3)) | 0); F(gu, sx, y + 1, 1, len); }
+        }
+        break;
+      }
+      case 'flint': {
+        // a knapped flint set in lime: the pale joint round it, the nodule dark and glassy, its knocked-off
+        // corners, a pale crust of cortex along one edge of some and a glint on the split face
+        F(C.mortar, x, y, w, h);
+        const fw = w - 2 - ((H(1) * 3) | 0), fh = h - 2 - ((H(2) * 3) | 0), fx = x + 1 + ((H(3) * (w - 1 - fw)) | 0), fy = y + 1 + ((H(4) * (h - 1 - fh)) | 0);
+        const body = R5[ti < 2 ? 0 : ti < 4 ? 1 : 2];
+        F(body, fx, fy, fw, fh);
+        for (let q = 0; q < 4; q++) if (H(5 + q) < 0.6) F(C.mortar, q & 1 ? fx + fw - 1 : fx, q & 2 ? fy + fh - 1 : fy, 1, 1);
+        if (u < 0.45) F(C.hi, fx + 1, fy, fw - 2, 1); else if (u > 0.8) F(C.hi, fx, fy + 1, 1, fh - 2);
+        F(C.hi2, fx + 1 + ((H(9) * Math.max(1, fw - 3)) | 0), fy + 1 + ((H(10) * Math.max(1, fh - 3)) | 0), 1, 1);
+        F(R5[0], fx + 1, fy + fh - 1, fw - 1, 1);
+        break;
+      }
+      case 'lacing': {
+        // a course of thin brick laced through the flint, in a warmer tone
+        F(C.mortar, x, y, w, h); F(C.lace[ti > 2 ? 1 : 0], x + 1, y + 1, w - 1, h - 1); F(C.lace[2], x + 1, y + 1, w - 2, 1); F(R5[0], x + 1, y + h - 1, w - 1, 1);
+        break;
+      }
+      case 'bay': {
+        // a bay of the bell frame: a post on its left, a rail along its top, upright boards between (set
+        // back, in shadow under the rail), a brace corner to corner in every other bay, an iron strap where
+        // post meets rail
+        const Wd = C.wood, I = C.iron, P = 11, iy = y + P, ih = h - P;
+        F(C.woodLo, x, y, w, h);
+        for (let px = x + P, k = 0; px < x + w; px += 9, k++) {
+          const bw2 = Math.min(8, x + w - px), col = Wd[1 + ((hash2(px, wy, seed + 160) * 2.2) | 0)];
+          F(col, px, iy, bw2, ih); F(Wd[3], px, iy, 1, ih);
+          for (let g = 0; g < 2; g++) { const gx = px + 2 + ((hash2(px, wy + g, seed + 161) * Math.max(1, bw2 - 3)) | 0), g0 = iy + ((hash2(px, g, seed + 162) * ih * 0.5) | 0); F(Wd[0], gx, g0, 1, 8 + ((hash2(px, g, seed + 163) * ih * 0.5) | 0)); }
+          nail(px + 3, iy + 4); nail(px + 3, y + h - 4);
+        }
+        b.globalAlpha = 0.5; F(C.woodLo, x + P, iy, w - P, 5); b.globalAlpha = 1;
+        if (((Math.floor(wx / w) + Math.floor(wy / h)) & 1) === 0) this.bar(b, x + P, y + h - 1, x + w - 8, iy, 8, Wd[3], C.woodHi, C.woodLo);
+        else this.bar(b, x + w - 8, y + h - 1, x + P, iy, 8, Wd[3], C.woodHi, C.woodLo);
+        const timber = (a, c, tw, th) => {
+          F(C.woodLo, a, c, tw, th); F(Wd[3], a + 1, c + 1, tw - 2, th - 2); F(C.woodHi, a + 1, c + 1, tw > th ? tw - 2 : 1, tw > th ? 1 : th - 2); F(Wd[4], a + 2, c + 2, tw > th ? tw - 4 : 1, tw > th ? 1 : th - 4);
+          for (let k = 0; k < 3; k++) { const along = hash2(a + k, c, seed + 164); if (tw > th) F(Wd[1], a + ((along * tw * 0.8) | 0), c + 3 + k * 2, 6 + ((hash2(a, c + k, seed + 165) * 14) | 0), 1); else F(Wd[1], a + 3 + k * 2, c + ((along * th * 0.8) | 0), 1, 6 + ((hash2(a, c + k, seed + 165) * 14) | 0)); }
+        };
+        timber(x, y, P, h); timber(x, y, w, P);
+        F(I[2], x - 2, y + 2, 18, 6); F(I[2], x + 2, y - 2, 6, 18); F(C.hi, x - 2, y + 2, 18, 1); F(C.rivet, x + 4, y + 4, 1, 1); F(C.rivet, x + 12, y + 4, 1, 1); F(C.rivet, x + 4, y + 12, 1, 1);
+        break;
+      }
+      case 'lime': {
+        // limewash over rubble: a pale soft field in a few washes, a tide-mark of damp and grime rising
+        // from the dado, hairline cracks, here and there fallen away to the stones beneath
+        const P = C.lime;
+        F(P[1], x, y, w, h);
+        for (let k = 0; k < 9; k++) F(P[H(k) < 0.45 ? 0 : 2], x + ((H(k + 9) * (w - 10)) | 0), y + ((H(k + 18) * (h - 6)) | 0), 6 + ((H(k + 27) * 22) | 0), 2 + ((H(k + 36) * 5) | 0));
+        b.globalAlpha = 0.45; F(C.mortar, x, y + h - 10, w, 10); b.globalAlpha = 0.25; F(C.mortar, x, y + h - 18, w, 8); b.globalAlpha = 1;
+        for (let k = 0; k < 5; k++) { const sx = x + ((H(45 + k) * w) | 0); b.globalAlpha = 0.35; F(C.mortar, sx, y + h - 18 - ((H(50 + k) * 16) | 0), 1 + ((H(55 + k) * 3) | 0), 18); b.globalAlpha = 1; }
+        if (H(60) < 0.6) { b.fillStyle = C.lo; let px = x + 10 + ((H(61) * (w - 20)) | 0); for (let py = y + 4 + ((H(62) * 10) | 0), e = py + 14 + H(63) * 30; py < e; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 170) < 0.45) px += hash2(px, py, seed + 171) < 0.5 ? -1 : 1; } }
+        if (H(64) < 0.3) this.brickPatch(b, x + 10 + ((H(65) * (w - 40)) | 0), y + 8 + ((H(66) * (h - 30)) | 0), 20 + ((H(67) * 14) | 0), 14 + ((H(68) * 8) | 0), wx);
         break;
       }
       default: break;
@@ -1128,6 +1323,60 @@ export class Terrain {
         for (const sx of [x, x + w - 5]) { F(Wd[3], sx, y0, 5, tall + 4); F(sx === x ? C.woodHi : C.woodLo, sx === x ? sx : sx + 4, y0, 1, tall + 4); }
         F(Wd[3], x - 3, y0, w + 6, 8); F(C.woodHi, x - 3, y0, w + 6, 1); F(Wd[4], x - 3, y0 + 1, w + 6, 1); F(C.woodLo, x - 3, y0 + 7, w + 6, 1);
         F(Wd[2], x - 2, bot - 4, w + 4, 8); F(C.woodHi, x - 2, bot - 4, w + 4, 1);
+        break;
+      }
+      case 'cell': {
+        // a cell let into the gaol wall: a dressed granite surround and lintel, the dark behind with its
+        // back wall faint in it, iron bars leaded into sill and lintel, two cross bands, straw on its floor
+        const I = C.iron, tall = Math.min(H, 4 * T + 8), y0 = bot - tall;
+        const ix = x + 8, iw = w - 16, iy = y0 + 11, ih = bot - 6 - iy;
+        F(C.mortar, x - 2, y0 - 2, w + 4, tall + 2);
+        F(C.inner, ix, iy, iw, ih);
+        b.globalAlpha = 0.4; for (let yy = iy + 10; yy < iy + ih; yy += 12) { F(R5[1], ix, yy, iw, 1); for (let xx = ix + ((yy / 12 & 1) ? 6 : 18); xx < ix + iw; xx += 24) F(R5[1], xx, yy - 11, 1, 11); } b.globalAlpha = 1;
+        for (let k = 0; k < 14; k++) F(k & 1 ? C.wood[3] : C.wood[2], ix + ((hh(k) * (iw - 6)) | 0), bot - 7 - ((hh(k + 14) * 3) | 0), 3 + ((hh(k + 28) * 6) | 0), 1);
+        for (let yy = iy, r = 0; yy < bot - 6; yy += 14, r++) for (const sx of [x - 1, x + w - 8]) {
+          const hgt = Math.min(13, bot - 6 - yy);
+          F(R5[(r + (sx > x ? 1 : 0)) & 1 ? 4 : 3], sx, yy + 1, 9, hgt); F(C.hi, sx, yy + 1, 9, 1); F(C.hi2, sx, yy + 1, 1, hgt); F(C.lo, sx + 8, yy + 2, 1, hgt - 1);
+        }
+        F(R5[4], x - 2, y0 - 1, w + 4, 11); F(C.hi2, x - 2, y0 - 1, w + 4, 1); F(C.hi, x - 2, y0, w + 4, 1); F(C.lo, x - 2, y0 + 9, w + 4, 2);
+        F(C.mortar, x + ((w / 3) | 0), y0 - 1, 1, 10); F(C.mortar, x + ((w * 2 / 3) | 0), y0 - 1, 1, 10);
+        for (let bx = ix + 3; bx < ix + iw - 1; bx += 6) { F(I[1], bx, iy, 2, ih); F(I[4], bx, iy, 1, ih); F(C.rust, bx + 1, iy + ih - 6, 1, 6); }
+        for (const by of [iy + 9, iy + ih - 20]) { F(I[2], ix, by, iw, 3); F(C.hi, ix, by, iw, 1); F(C.lo, ix, by + 3, iw, 1); for (let bx = ix + 3; bx < ix + iw - 1; bx += 6) F(C.rivet, bx, by + 1, 1, 1); }
+        F(I[3], ix + iw - 4, iy + ((ih / 2) | 0) - 4, 5, 9); F(C.rivet, ix + iw - 2, iy + ((ih / 2) | 0), 1, 1);
+        F(C.mortar, x - 4, bot - 7, w + 8, 8); F(R5[4], x - 3, bot - 6, w + 6, 7); F(C.hi2, x - 3, bot - 6, w + 6, 1); F(C.lo, x - 3, bot - 1, w + 6, 1);
+        break;
+      }
+      case 'mould': {
+        // a bell-mould niche: an arched recess in the brick, its ring of rubbed bricks, and in it the clay
+        // cope of a bell, banded with iron, standing on a brick plinth
+        const tall = Math.min(H, 4 * T + 12), y0 = bot - tall, cx = x + w / 2, r = w / 2 - 6, ys = y0 + r + 6;
+        const hw = (y, rr) => (y < ys ? Math.sqrt(Math.max(0, rr * rr - (ys - y) * (ys - y))) : rr);
+        for (let y = Math.ceil(ys - r - 6); y < bot; y++) {
+          const wo = hw(y, r + 6); if (wo <= 0) continue;
+          F(C.mortar, Math.round(cx - wo), y, Math.round(wo * 2), 1);
+        }
+        for (let y = Math.ceil(ys - r - 5); y < bot; y++) {
+          const wo = hw(y, r + 5), wi = y < ys - r ? -1 : hw(y, r);
+          if (wo <= 0) continue;
+          const col = y < ys ? R5[3] : R5[2];
+          if (wi < 0) F(col, Math.round(cx - wo), y, Math.round(wo * 2), 1);
+          else { F(col, Math.round(cx - wo), y, Math.round(wo - wi), 1); F(col, Math.round(cx + wi), y, Math.round(wo - wi), 1); F(C.inner, Math.round(cx - wi), y, Math.round(wi * 2), 1); }
+        }
+        for (let k = 1; k < 9; k++) { const th = Math.PI * k / 9, c = Math.cos(th), sn = Math.sin(th); for (let q = 0; q <= 5; q++) F(C.mortar, Math.round(cx - c * (r + q)), Math.round(ys - sn * (r + q)), 1, 1); }
+        for (let y = ys + 6; y < bot - 2; y += 6) { F(C.mortar, Math.round(cx - r - 5), y, 5, 1); F(C.mortar, Math.round(cx + r), y, 5, 1); }
+        F(C.hi, Math.round(cx - r - 5), ys, 1, bot - ys);
+        // the cope: a bell's profile, lit from the left, two iron hoops and the crown's lifting eye
+        const clay = C.lace[2], clayHi = mixHex(C.lace[2], C.hi2, 0.5), clayLo = C.lace[0], I = C.iron;
+        const base = bot - 8, bh = Math.min(48, Math.round((base - (ys - r + 8)) * 0.85)), top2 = base - bh;
+        for (let yy = 0; yy < bh; yy++) {
+          const t2 = yy / bh, half2 = Math.max(3, (0.34 + 0.16 * t2 + 0.48 * t2 * t2 * t2) * (r - 2)), lx = Math.round(cx - half2), ww = Math.round(half2 * 2);
+          F(clayLo, lx, top2 + yy, ww, 1); F(clay, lx + 1, top2 + yy, Math.round(ww * 0.62), 1); F(clayHi, lx + 2, top2 + yy, 2, 1);
+        }
+        F(clayLo, Math.round(cx - r + 1), base - 2, Math.round((r - 1) * 2), 2);
+        for (const t2 of [0.28, 0.66]) { const yy = top2 + Math.round(bh * t2), half2 = (0.34 + 0.16 * t2 + 0.48 * t2 * t2 * t2) * (r - 2) + 1; F(I[2], Math.round(cx - half2), yy, Math.round(half2 * 2), 3); F(C.hi, Math.round(cx - half2), yy, Math.round(half2), 1); }
+        F(clayLo, Math.round(cx - 4), top2 - 6, 8, 6); F(clay, Math.round(cx - 3), top2 - 6, 4, 5); F(C.inner, Math.round(cx - 1), top2 - 4, 2, 2);
+        F(C.mortar, Math.round(cx - r - 6), base, Math.round(r * 2 + 12), 9); F(R5[3], Math.round(cx - r - 5), base + 1, Math.round(r * 2 + 10), 7); F(C.hi, Math.round(cx - r - 5), base + 1, Math.round(r * 2 + 10), 1);
+        for (let k = 0; k < 4; k++) F(C.mortar, Math.round(cx - r - 5 + (r * 2 + 10) * (k + 0.5) / 4), base + 1, 1, 4);
         break;
       }
       default: break;
@@ -1693,8 +1942,8 @@ export class Terrain {
           const r = Math.floor(wy / bh), ly = wy - r * bh, shift = (r & 1) * (bw >> 1), j = Math.floor((wx - shift) / bw), lx = wx - shift - j * bw;
           // a channel of slag along the foot of some plates (a plate's width long), now and then down a side
           if (slag && dd < 64) {
-            if (H(j, r, seed + 70) < 0.16 && ly >= bh - 3 && lx >= 1) return ly === bh - 2 ? -2 : -1;
-            if (H(j, r, seed + 71) < 0.07 && lx >= bw - 3 && ly >= 1) return lx === bw - 2 ? -2 : -1;
+            if (H(j, r, seed + 70) < 0.13 && ly >= bh - 3 && lx >= 1) return ly === bh - 2 && H(wx >> 2, r, seed + 73) < 0.7 ? -2 : -1;
+            if (H(j, r, seed + 71) < 0.06 && lx >= bw - 3 && ly >= 1) return lx === bw - 2 && H(wy >> 2, j, seed + 74) < 0.7 ? -2 : -1;
           }
           if (ly < 2 || lx < 2) return ly < 1 || lx < 1 ? 0 : 0.12;
           const hj = H(j, r, seed + 72);
