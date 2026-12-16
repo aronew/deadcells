@@ -567,7 +567,8 @@ export class Player {
       const ctx = { player: this, enemy: e, move: m, moveIndex: a.idx, dist, pinned: wallBehind(g, e, f) };
       const crit = !!item.def.crit(ctx) || this.riposte > 0;
       const res = hitEnemy(g, e, { dmg: m.dmg * mult, crit, critMul: m.critMul, breachBonus: m.breachBonus, dir: f, kb: m.push ?? (m.heavy ? 230 : m.big ? 190 : 110), lift: m.heavy ? 120 : 0, poise: m.poise, item, src: 'melee', status: m.status, ignoreShield: m.ignoreShield, breach: m.breach, big: m.big, cut: cutAngle(m, a.t, f), finisher: m.big || m.heavy, pal: bladeColour(item),
-        x: clamp(this.x + f * Math.min(m.reach, dist), e.x - e.w / 2, e.x + e.w / 2), y: clamp(this.y - 22, e.y - e.h, e.y) });
+        // the contact point: the side of the body that faces the hero (between the two when they overlap)
+        x: f > 0 ? clamp(e.x - e.w / 2, Math.min(this.x, e.x), e.x) : clamp(e.x + e.w / 2, e.x, Math.max(this.x, e.x)), y: clamp(this.y - 22, e.y - e.h, e.y) });
       if (!res.blocked) { n++; if (this.riposte > 0 && crit) this.riposte = 0; }
       else if (!m.heavy) { this.vx = -f * 140; }       // a blocked light blow bounces off
     }
@@ -753,7 +754,8 @@ export class Player {
     const blink = this.invuln > 0 && this.state !== 'roll' && this.state !== 'slam' && this.state !== 'ledge' && !this.dead && (Math.floor(this.animT * 22) & 1);
     return {
       x: this.x, y: this.y + (this.state === 'roll' ? 1 : 0), facing: this.facing, look: L, pose, weapon, offhand, shield, t: this.animT, vx: this.vx, vy: this.vy,
-      flash: hurtRed ? 1 : this.parryFlash > 0 ? 1 : this.blockFlash > 0 ? 0.6 : 0, flashColor: hurtRed ? '#ff3a34' : '#ffffff', alpha: hurtRed ? 1 : blink ? 0.45 : 1,
+      // tints capped at 60%, so the hero's own shading always shows (a red hit, a white parry, a pale block)
+      flash: hurtRed ? 0.6 : this.parryFlash > 0 ? 0.6 : this.blockFlash > 0 ? 0.45 : 0, flashColor: hurtRed ? '#ff3a34' : '#ffffff', alpha: hurtRed ? 1 : blink ? 0.45 : 1,
       whipLen: a && a.move.anim === 'whip' ? a.move.reach - 10 : 0, shieldColor: '#7f8a99', shieldFlash: this.parryFlash > 0 ? 0.8 : 0,
     };
   }
