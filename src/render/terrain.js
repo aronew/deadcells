@@ -260,6 +260,11 @@ const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7, SPIKE_DARK = 0.95;
 // (PLAT_K, over PLAT_R px below its deck; only on the wall, never on the sky).
 const AO_K = 0.35, AO_R = 2 * T, TOP_K = 0.3, TOP_SHARE = 0.25, GRIME_K = 0.18, GRIME_A = 8 * T, GRIME_B = 3.3 * T;
 const PLAT_K = 0.34, PLAT_R = 1.6 * T, PLAT_DECK = 8, VP = 4;
+// Stains run down the wall from the underside of every ceiling and ledge: in streaks 8-30 px wide over
+// about a third of the width, STREAK_K darker at the top, fading out over 2.5-5.5 cells.
+const STREAK_K = 0.3, STREAK_UP = 6;
+// patches of soot and damp over about a quarter of the wall, SOOT_K darker at their hearts
+const SOOT_K = 0.32;
 // the pieces of the wall darkened in clusters (up to PIECE_K, noise at PIECE_SCALE px) and one in eight on
 // its own (PIECE_LONE), as they are laid (masonry)
 const PIECE_K = 0.42, PIECE_SCALE = 2.6 * T, PIECE_LONE = 0.16;
@@ -635,6 +640,18 @@ export class Terrain {
       // grime, two octaves, stretched so its swings reach the full +-GRIME_K
       const g = smooth(wx / GRIME_A, wy / GRIME_A, seed + 301) * 0.65 + smooth(wx / GRIME_B, wy / GRIME_B, seed + 302) * 0.35;
       f *= 1 + GRIME_K * Math.max(-1, Math.min(1, (g - 0.5) * 5.5));
+      // and patches of wall, 3-6 cells across, gone dark with soot and damp, soft-edged
+      { const n = smooth(wx / (5 * T), wy / (4 * T), seed + 321) * 0.7 + smooth(wx / (2 * T), wy / (2 * T), seed + 322) * 0.3, e = Math.max(0, Math.min(1, (n - 0.55) / 0.13)); f *= 1 - SOOT_K * e * e * (3 - 2 * e); }
+      // a stain running down from the rock above, in some columns
+      const sc = smooth(wx / 14, 0.5, seed + 311) * 0.75 + smooth(wx / 5, 3.5, seed + 312) * 0.25;
+      if (sc > 0.55) {
+        let up = -1;
+        for (let k = 1; k <= STREAK_UP; k++) if (this.solid(gx, gy - k)) { up = k; break; }
+        if (up > 0) {
+          const dy = wy - (gy - up + 1) * T, len = (2.5 + 3 * smooth(wx / 40, 7.5, seed + 313)) * T;
+          if (dy < len) { const q = 1 - dy / len; f *= 1 - STREAK_K * Math.min(1, (sc - 0.55) / 0.12) * q * Math.sqrt(q); }
+        }
+      }
       // a platform's shadow on the wall under it: the one-way in this column (this cell or the one above)
       for (const py of [gy, gy - 1]) {
         if (!isOneWayTile(L.tile(gx, py))) continue;
@@ -909,7 +926,8 @@ export class Terrain {
     // the wall's value structure (occlusion, the rooms' dark tops, grime, platform shadows), on the wall only
     if (this.walled) this.valuePass(b, x0, y0, ox, oy);
     // the slag seams, over the value pass so their colours stay exact (slagGlow picks them out)
-    if (this.walled) for (const s of this.slag) if (s.x1 > ox && s.x0 < ox + CPX && s.y1 > oy && s.y0 < oy + CPX) this.slagSeam(b, s, ox, oy);
+    let seams = 0;
+    if (this.walled) for (const s of this.slag) if (s.x1 > ox && s.x0 < ox + CPX && s.y1 > oy && s.y0 < oy + CPX) { this.slagSeam(b, s, ox, oy); seams++; }
     this.backDressing(b, cx, cy, ox, oy);
     b.fillStyle = INK; b.strokeStyle = INK;
     const done = new Set();
@@ -932,7 +950,7 @@ export class Terrain {
       this.ladderArt(b, xs * T - ox, ys * T - oy, k, m, xs, ys);
     }
     // the slag in the wall's seams, picked out by its colour (what was drawn over it has covered it)
-    const got = this.slag.length ? this.slagGlow(ch.back, ch.glowB) : null;
+    const got = seams ? this.slagGlow(ch.back, ch.glowB) : null;
     ch.glowB = got && got.cv; ch.glowBS = got && got.strips;
   }
   // The glow over the slag: its core and body at full strength, a halo of heat 4 px round them on the
