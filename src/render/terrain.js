@@ -213,7 +213,7 @@ function rockMaterial(p, R) {
   const stone = [mixHex(lo, '#000000', 0.35), mixHex(lo, mid, 0.4), mixHex(mid, hi, 0.4), mixHex(hi, rim, 0.38), mixHex(mixHex(hi, rim, 0.7), '#ffffff', 0.12)];
   const tint = (L, k) => L.map((h) => mixHex(h, mid, k));
   const lips = {
-    slab: stone, capstone: stone, wet: stone, moulding: stone,
+    slab: stone, capstone: stone, wet: stone, moulding: stone, frieze: stone,
     plank: tint(LIP_WOOD, 0.12), iron: tint(LIP_IRON, 0.1), marble: tint(LIP_MARBLE, 0.08),
     soldier: [mixHex(mortar, '#000000', 0.2), lo, mid, hi, mixHex(hi, rim, 0.45)],
   };
@@ -355,6 +355,35 @@ export class Terrain {
     this.hasHoles = !!(this.dec && this.dec.hole && this.dec.hole.some((v) => v));
     if (this.hasHoles) this.findHoles();
     this.topShade = this.roomShade();
+    this.findPillars();
+  }
+
+  // The narrow piers of rock: a cell of a run no more than 2 cells across with open air on both sides, in a
+  // stack at least 2 cells tall. Bits: 1 pier, 2 its free lower end (open below), 4 its top where it meets
+  // wider rock, 8 its foot where it stands on wider rock. bakeFront cuts them square.
+  findPillars() {
+    const L = this.level, Wt = L.w, Hh = L.h, P = new Uint8Array(Wt * Hh);
+    let any = false;
+    for (let y = 0; y < Hh; y++) for (let x = 0; x < Wt;) {
+      if (!this.solid(x, y)) { x++; continue; }
+      let e = x; while (e + 1 < Wt && this.solid(e + 1, y)) e++;
+      if (e - x <= 1 && x > 0 && e < Wt - 1) for (let k = x; k <= e; k++) P[y * Wt + k] = 1;
+      x = e + 1;
+    }
+    for (let y = 0; y < Hh; y++) for (let x = 0; x < Wt; x++) {
+      const i = y * Wt + x; if (!P[i]) continue;
+      const up = y > 0 && P[i - Wt], dn = y < Hh - 1 && P[i + Wt];
+      if (!up && !dn) { P[i] = 0; continue; }                     // a lone narrow block: left to the rock
+      if (!up && this.solid(x, y - 1)) P[i] |= 4;
+      if (!dn) P[i] |= this.solid(x, y + 1) ? 8 : 2;
+      any = true;
+    }
+    this.pillars = any ? P : null;
+  }
+  pillarIn(x0, y0, x1, y1) {
+    const L = this.level, P = this.pillars;
+    for (let y = Math.max(0, y0); y <= Math.min(L.h - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(L.w - 1, x1); x++) if (P[y * L.w + x]) return true;
+    return false;
   }
 
   // The darkening toward the top of each room, per cell (1 = none): the room's open interior from its
@@ -1798,6 +1827,31 @@ export class Terrain {
       }
       if (on) { d[i * 4 + 3] = 255; RK[i] = 1; }
     }
+    // narrow piers (a run of rock no more than 2 cells across, open on both sides) are cut square, as
+    // masonry: no rounded ends; a capital where one meets the rock above, a corbel where it hangs free, a
+    // base where it stands
+    if (this.pillars && this.pillarIn(x0 - 1, y0 - 1, x0 + CHUNK, y0 + CHUNK)) {
+      const P = this.pillars, Wt = L.w, pil = (gx, gy) => gx >= 0 && gy >= 0 && gx < Wt && gy < L.h ? P[gy * Wt + gx] : 0;
+      for (let y = 1; y < W - 1; y++) for (let x = 0; x < W; x++) {
+        const wx = x + ox, wy = y + oy, gx = Math.floor(wx / T), gy = Math.floor(wy / T), lx = wx - gx * T, ly = wy - gy * T;
+        const me = pil(gx, gy);
+        let zone = me & 1, on = zone ? true : false;
+        if (!zone) {
+          // beside a pier (8 px of the cell next to it), or just under its free end
+          for (const [dx, near] of [[-1, lx], [1, T - 1 - lx]]) {
+            const q = pil(gx + dx, gy);
+            if (!(q & 1) || near >= 8) continue;
+            zone = 1;
+            const ext = ((q & 2) && ly >= T - 9) || ((q & 4) && ly < 7) || ((q & 8) && ly >= T - 7) ? 3 : 0;
+            if (near < ext && !((q & 2) && ly >= T - 2 && near === ext - 1)) on = true;
+          }
+          if (!zone && ly < 8) for (const dx of [-1, 0, 1]) { const q = pil(gx + dx, gy - 1); if ((q & 1) && (q & 2) && (dx === 0 || (dx < 0 ? lx : T - 1 - lx) < 8)) zone = 1; }
+        }
+        if (!zone) continue;
+        const i = y * W + x;
+        if (on) { d[i * 4 + 3] = 255; RK[i] = 1; } else { d[i * 4 + 3] = 0; RK[i] = 0; }
+      }
+    }
     t.putImageData(img, 0, 0);
     const t2 = this.tctx2; t2.clearRect(0, 0, W, W); t2.fillStyle = INK; t2.strokeStyle = INK; this.timber = false;
     // 4. what grows on the edges (on the rock's canvas), and the timber and iron (on the second)
@@ -1942,8 +1996,9 @@ export class Terrain {
     // the line of the cut-away, wandering like a broken edge
     const nw = lattice(ox, oy, 53, seed + 70), nw2 = lattice(ox, oy, 13, seed + 71);
     const face = this.facePattern(R, ox, oy), lip = this.lipPattern(R, M);
-    const LIPD = { slab: [4, 3], capstone: [6, 2], wet: [4, 3], plank: [5, 1], iron: [6, 1], soldier: [9, 1], marble: [6, 1], moulding: [7, 1] }[M.lipKind] || [4, 3];
-    const SEG = { capstone: 27, plank: 26, iron: 46, soldier: 7, marble: 41, moulding: 33 }[M.lipKind] || 13, SEGJ = SEG > 10 ? 5 : 0;
+    const LIPD = { slab: [4, 3], capstone: [6, 2], wet: [4, 3], plank: [5, 1], iron: [6, 1], soldier: [9, 1], marble: [6, 1], moulding: [7, 1], frieze: [21, 0] }[M.lipKind] || [4, 3];
+    const SEG = { capstone: 27, plank: 26, iron: 46, soldier: 7, marble: 41, moulding: 33, frieze: 48 }[M.lipKind] || 13, SEGJ = SEG > 10 && SEG < 48 ? 5 : 0;
+    const LIPMAX = Math.max(10, LIPD[0] + LIPD[1] + 1);
     const lipSeg = (wx) => { let k = Math.floor(wx / SEG); if (wx < k * SEG + ((hash2(k, 5, seed) * SEGJ) | 0)) k--; return k; };
     const LP = M.lip;
     for (let y = 0; y < W; y++) {
@@ -1956,7 +2011,7 @@ export class Terrain {
         }
         const dd = Dd[i], u = U[i], dn = Dn[i], sd = Lf[i] < Rt[i] ? Lf[i] : Rt[i], wx = x + ox;
         // ---- the ground lip, and its end cap where the top turns down into a drop
-        if (u <= 10) {
+        if (u <= LIPMAX) {
           const k = lipSeg(wx), depth = LIPD[0] + ((hash2(k, 6, seed) * LIPD[1]) | 0);
           if (sd <= 2 && u <= depth + 5) {
             q32[i] = u <= 1 ? LP[4] : u >= depth + 4 ? LP[0] : sd === 1 ? LP[3] : LP[2];
@@ -1973,7 +2028,7 @@ export class Terrain {
           }
         }
         // ---- the strip under a ceiling
-        if (dn <= 3 && u > 10) {
+        if (dn <= 3 && u > LIPMAX) {
           if (dn === 1) { q32[i] = M.ceilEdge; continue; }
           const k = Math.floor((wx + (hash2(Math.floor(wx / 10), 9, seed) * 3 | 0)) / 10);
           q32[i] = dn === 3 || ((wx - k * 10) === 0 && sd > 3) ? M.ceilSeam : M.ceilBody;
@@ -2011,7 +2066,17 @@ export class Terrain {
     switch (R.face) {
       case 'courses': {
         const bw = R.bw || 32, bh = R.bh || 16, mw = R.mortar ?? 1, flem = R.bond === 'flemish', wet = R.wet || 0, rough = R.rough || 0;
+        // dressed stone: a bevel (or a chamfer, its corners cut at 45 degrees) round each block, lit on its
+        // top and left, in shade on its bottom and right; sparse veins; a plaster skim over part of the face
+        const bev = R.chamfer || R.bevel || 0, cham = !!R.chamfer, vary = R.vary ?? 0.34, vein = R.vein || 0, skim = R.skim || 0;
+        const ns = skim ? lattice(ox, oy, 64, seed + 9) : null, ns2 = skim ? lattice(ox, oy, 11, seed + 10) : null;
         return (wx, wy) => {
+          if (skim) {
+            // the skim: where a slow noise is high, the brick is under plaster, its broken edge in shadow
+            const f = sample(ns, wx, wy) * 0.8 + sample(ns2, wx, wy) * 0.2, e = f - (0.62 - skim * 1.2);
+            if (e > 0.06) return clamp01(0.66 + two(wx, wy) * 0.4 + sample(ns2, wx + 31, wy) * 0.05 + (e < 0.1 ? 0.06 : 0));
+            if (e > 0) return 0.16;
+          }
           const r = Math.floor(wy / bh), ly = wy - r * bh;
           const shift = ((r & 1) * bw * (flem ? 0.75 : 0.5) + (H(r, 3, seed) - 0.5) * 8) | 0;
           let j, lx, w;
@@ -2025,11 +2090,26 @@ export class Terrain {
           if (rough) { const e = H(wx >> 2, r, seed + 41); m = mw + (e < 0.25 ? 1 : 0); if (lx < 3 && ly < 3 && lx + ly < 3 + (H(j, r, seed + 42) < 0.5 ? 1 : 0)) return 0; if (lx > w - 3 && ly > bh - 3 && H(j, r, seed + 43) < 0.4) return 0; }
           if (ly < m || lx < m) return 0;
           const hj = H(j, r, seed + 20);
-          let v = 0.38 + (hj - 0.5) * 0.34 + big(wx, wy);
-          if (flem && w < bw) v -= 0.12;                                   // the headers burnt darker
-          if (ly < m + 1) v += 0.3; else if (ly < m + 2) v += 0.1;          // a lit top
-          if (lx < m + 1) v += 0.1;
-          if (ly >= bh - 1) v -= 0.2; if (lx >= w - 1) v -= 0.14;           // a shadowed foot and right side
+          let v = 0.38 + (hj - 0.5) * vary + big(wx, wy);
+          if (flem && w < bw) v -= 0.05;                                   // the headers burnt a little darker
+          if (bev) {
+            // the bevel: whichever edge is nearest, within `bev` px of it (a mitre at the corners)
+            const t = ly - m, l = lx - m, b2 = bh - 1 - ly, rr = w - 1 - lx, near = Math.min(t, l, b2, rr);
+            if (cham && Math.min(t, b2) + Math.min(l, rr) < bev) return 0.04;      // the corner cut off
+            if (near < bev) {
+              const k = near === 0 ? 1 : 0.5;
+              if (near === t || near === l) v += (near === t ? 0.2 : 0.12) * k; else v -= (cham ? 0.2 : 0.16) * k;
+            }
+            if (vein && hj < vein) {
+              // a vein across the block: a slow wandering line, a step lighter
+              const a = H(j, r, seed + 21), sl = (H(j, r, seed + 22) - 0.5) * 0.9, y0 = 3 + a * (bh - 6);
+              if (Math.abs(ly - (y0 + sl * lx + Math.sin(lx / 6 + a * 9) * 1.4)) < 0.55) v += 0.08;
+            }
+          } else {
+            if (ly < m + 1) v += 0.3; else if (ly < m + 2) v += 0.1;          // a lit top
+            if (lx < m + 1) v += 0.1;
+            if (ly >= bh - 1) v -= 0.2; if (lx >= w - 1) v -= 0.14;           // a shadowed foot and right side
+          }
           v += two(wx, wy);
           if (rough && H(wx, wy, seed + 44) < 0.05) v += 0.16;              // the granite's sparkle
           if (wet) {
@@ -2251,6 +2331,21 @@ export class Terrain {
         if (u === 1) return 4; if (u === 2) return 3; if (u === depth - 1) return -3; if (u === depth) return 1;
         const vein = Math.abs(Math.sin((wx + u * 3) / 7 + k)) < 0.18;
         return vein ? 2 : 3;
+      };
+      case 'frieze': return (u, depth, wx, lx, k) => {
+        // a carved band a cell deep along every top: a lit cornice and a fillet, a row of lozenges in
+        // relief (lit on their upper left, in shade below right, a gilt boss in every other one) on a sunk
+        // ground, a fillet and a roll under it; the joints every two cells
+        if (u >= depth) return 0;
+        if (lx === 0 && u > 2) return 0;
+        if (u <= 1) return 4; if (u === 2) return 3; if (u === 3) return 1;
+        if (u >= depth - 3) return u === depth - 3 ? 1 : u === depth - 2 ? 3 : 2;
+        const P = 16, mx = (((wx % P) + P) % P) - 7.5, my = u - (4 + (depth - 7) / 2), ry = (depth - 8) / 2;
+        const q = Math.abs(mx) / 6.5 + Math.abs(my) / ry;
+        if (q > 1.12) return 1;                                                 // the sunk ground
+        if (q > 0.95) return mx + my < 0 ? 4 : 0;                               // the lozenge's edge, lit or in shade
+        if (Math.abs(mx) < 1 && Math.abs(my) < 1 && ((Math.floor(wx / P) & 1) === 0)) return -3;
+        return q < 0.45 ? 3 : 2;
       };
       case 'moulding': return (u, depth, wx, lx) => {
         if (u >= depth + 1) return 0;

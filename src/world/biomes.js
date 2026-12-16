@@ -550,8 +550,12 @@ for (const [id, v] of Object.entries(LIGHTS)) if (BIOMES[id]) BIOMES[id].visuals
 //         palette). slag: glowing slag runs in its seams; gilt: a gilt line in its bands; iron: iron straps.
 //   rock  the solid rock in front of the play: its face (hewn stones, courses of blocks bw x bh with a
 //         mortar of `mortar` px, strata, cobbles, plates, rubble or timber), how rough the blocks are,
-//         wet (drip streaks and a sheen line), its tones [dark, light], the mortar's tone, and the ledge top
-//         (lip: slab, plank, iron, soldier, marble, wet, capstone)
+//         wet (drip streaks and a sheen line), a bevel or a chamfer round each block (px), veins (the
+//         share of blocks with one), a plaster skim over part of the face (its share), how much the blocks'
+//         values vary, its tones [dark, light], the mortar's tone, and the ledge top (lip: slab, plank,
+//         iron, soldier, marble, wet, capstone, moulding, or frieze: a carved band a cell deep). No face
+//         repeats a pattern of 2 cells or less that alternates by more than 20% luma: a biome's rock reads
+//         by its block size, its edges and its lip, never a graphic tile.
 //   deck  the one-way platform: trestle, grate, corbel, chain, bellbeam, girder, marble, tracery, slimy,
 //         plank, shelf, brickcorbel
 const SURFACES = {
@@ -566,7 +570,7 @@ const SURFACES = {
   foundry: { wall: { pattern: 'plates', small: true, slag: true, vary: 0.9, breaker: 'girder', span: 'bracing', tones: ['#161c22', '#6a7682'] },
     rock: { face: 'plates', bw: 44, bh: 30, slag: true, tones: ['#10161b', '#4c5862'], lip: 'iron' }, deck: 'girder' },
   reliquary: { wall: { pattern: 'ashlar', gilt: true, breaker: 'column', span: 'arch' },
-    rock: { face: 'lozenge', tones: ['#1a1436', '#5a4888'], lip: 'moulding' }, deck: 'tracery' },
+    rock: { face: 'courses', bw: 24, bh: 24, mortar: 1, chamfer: 2, vary: 0.24, tones: ['#1a1436', '#5a4888'], lip: 'frieze' }, deck: 'tracery' },
   chandlery: { wall: { pattern: 'halftimber', breaker: 'post' },
     rock: { face: 'rubble', tones: ['#22140a', '#7a5430'], lip: 'plank' }, deck: 'trestle' },
   gallows: { wall: { pattern: 'flint', breaker: 'buttress', tones: ['#16142a', '#5e587e'], mortarTone: '#6a6484' },
@@ -574,13 +578,13 @@ const SURFACES = {
   weir: { wall: { pattern: 'wetashlar', breaker: 'buttress', span: 'arch', tones: ['#162624', '#6a8a80'] },
     rock: { face: 'courses', bw: 40, bh: 20, mortar: 1, wet: 2, tones: ['#10201e', '#587a70'], lip: 'wet' }, deck: 'slimy' },
   scriptorium: { wall: { pattern: 'panels', breaker: 'bookcase' },
-    rock: { face: 'basket', tones: ['#20120a', '#7a5034'], lip: 'plank' }, deck: 'shelf' },
+    rock: { face: 'courses', bw: 16, bh: 8, mortar: 1, vary: 0.3, skim: 0.3, tones: ['#20120a', '#7a5034'], lip: 'plank' }, deck: 'shelf' },
   gaol: { wall: { pattern: 'granite', breaker: 'cell', vary: 0.8, tones: ['#242a32', '#6d7a86'] },
     rock: { face: 'courses', bw: 48, bh: 24, mortar: 2, rough: 1, tones: ['#1c2128', '#646f7a'], lip: 'iron' }, deck: 'grate' },
   bellframe: { wall: { pattern: 'timberframe', breaker: 'post', span: 'truss', tones: ['#26180e', '#94683e'] },
     rock: { face: 'timber', tones: ['#1c120a', '#6e4a2a'], lip: 'plank' }, deck: 'bellbeam' },
   crown: { wall: { pattern: 'ashlar', gilt: true, big: true, breaker: 'column', span: 'arch' },
-    rock: { face: 'chequer', tones: ['#122636', '#74a0ac'], lip: 'marble' }, deck: 'marble' },
+    rock: { face: 'courses', bw: 48, bh: 24, mortar: 1, bevel: 2, vein: 0.33, vary: 0.2, tones: ['#16222e', '#5a6e82'], lip: 'marble' }, deck: 'marble' },
   lull: { wall: { pattern: 'plaster', breaker: 'column', span: 'arch', tones: ['#2a2420', '#b8a488'] },
     rock: { face: 'drystone', tones: ['#10262a', '#4a7a70'], lip: 'slab' }, deck: 'plank' },
 };
