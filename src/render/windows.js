@@ -23,8 +23,6 @@ export class WindowLight {
   constructor(level, pal, terrain, bg) {
     const D = level.decor;
     this.level = level; this.terrain = terrain; this.bg = bg;
-    // the holes in the back wall show the backdrop as it was drawn, before the light map
-    if (bg && terrain.hasHoles) bg.wantSnap = true;
     this.items = D ? D.wallJunk.filter((w) => w.kind === 'window' || w.kind === 'bars') : [];
     this.col = pal.shaft || pal.haze || '#c8dcff';
     this.slant = (level.seed & 1) ? 1 : -1;
@@ -69,9 +67,8 @@ export class WindowLight {
     return out;
   }
 
-  // the vista through the holes in the back wall, then the glass and the halo on the wall, after the back wall is lit
+  // the glass and the halo on the wall, after the back wall is lit
   drawGlass(ctx, ox, oy, vw, vh, t) {
-    this.terrain.drawHoles(ctx, ox, oy, vw, vh, this.bg);
     const list = this.visible(ox, oy, vw, vh, 80);
     if (!list.length) return;
     ctx.save(); ctx.globalCompositeOperation = 'lighter';

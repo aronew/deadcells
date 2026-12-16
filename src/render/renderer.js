@@ -13,6 +13,8 @@ import { Ambience } from '../game/fx.js';
 import { Critters } from './critters.js';
 import { WindowLight } from './windows.js';
 import { Foreground } from './foreground.js';
+import { Water } from './water.js';
+import { Gallows } from './gallows.js';
 import { KIT, flicker } from '../world/decor.js';
 import { Lighting, LIGHT, lightAt, luma, occluded, falloff } from './lighting.js';
 import * as VFX from './vfx.js';
@@ -95,10 +97,12 @@ export class Renderer {
     this.smoke = D ? D.smoke : [];
     this.water = D ? D.water : [];
     this.puddles = D && D.puddles ? D.puddles : [];
+    this.waterArt = new Water(g.level, pal, this.puddles);
     this.smokeTex = makeSmoke(mixHex(pal.haze, '#ffffff', 0.35));
     this.critters = new Critters(D);
     this.windows = new WindowLight(g.level, pal, this.terrain, this.bg);
     this.fg = new Foreground(g.level, pal);
+    this.gallows = new Gallows(g.level, pal);
     this.lighting.setLevel(g.level, g.level.biomeDef);
     this.bg.flashToLight = true;
     this.entLights.clear();
@@ -226,6 +230,8 @@ export class Renderer {
     this.lighting.applyBack(ctx);
     // daylight through the windows: their glass and a halo on the wall
     this.windows.drawGlass(ctx, ox, oy, RW, RH, time);
+    // the gallows out on the walls, behind the play
+    this.gallows.draw(ctx, ox, oy, RW, RH, time, this.bg.flash);
 
     // ---- props: lit, fogged at depth 0.36
     // (only the part of the screen that holds them is composited)
@@ -244,6 +250,9 @@ export class Renderer {
     if (box[2] > box[0]) this.lighting.applyLayer(ctx, this.propsCv, LIGHT.layer.props, [box[0] - ox, box[1] - oy, box[2] - box[0], box[3] - box[1]]);
     // the warm lamps' glow, over the wall and props, under the characters and the rock in front
     this.lighting.bloom(ctx, LS, ox, oy);
+    // the view through the holes in the back wall: after the lamps' wash, which lights the wall but not
+    // the space beyond it, and round the props standing in front
+    this.terrain.drawHoles(ctx, ox, oy, RW, RH, this.bg, this.propsCv, LS);
 
     // ---- characters: toon-lit, not graded or fogged
     const ac = this.actx;
@@ -327,7 +336,7 @@ export class Renderer {
     VFX.drawDecals(ctx, fx, ox, oy, RW, RH);
     this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
     // ---- the foreground: silhouettes on a nearer plane, sliding past in front of it all
-    this.fg.draw(ctx, ox, oy, RW, RH, g.hidePlayer ? null : p);
+    this.fg.draw(ctx, ox, oy, RW, RH, g, LS);
 
     ctx.save(); ctx.translate(-ox, -oy);
     // health bars, once a mob is hurt (elites always): a dark frame round a deep red well, the red
@@ -514,43 +523,8 @@ export class Renderer {
 
   // The kit's water: the body, then four drifting surface layers at 0.6 alpha, scrolling -0.15 px a tick
   // with a 4-px wobble; each surface cell carries its own light (decor pass).
-  drawLiquid(ctx, L, color, ox, oy, time) {
-    const cx0 = Math.floor(ox / T), cx1 = Math.floor((ox + RW) / T), cy0 = Math.floor(oy / T), cy1 = Math.floor((oy + RH) / T);
-    const lite = mixHex(color, '#ffffff', 0.5), tick = time * 60;
-    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
-      if (!(L.flag(cx, cy) & F_LIQUID)) continue;
-      const x = cx * T - ox, y = cy * T - oy, top = !(L.flag(cx, cy - 1) & F_LIQUID);
-      ctx.globalAlpha = 0.45; ctx.fillStyle = color;
-      if (!top) { ctx.fillRect(x, y, T, T); continue; }
-      ctx.fillRect(x, y + 6, T, T - 6);
-      for (let k = 0; k < 4; k++) {
-        const scroll = -0.15 * tick * (1 + k * 0.35), wob = Math.sin(time * (0.9 + k * 0.4) + k * 1.7) * 4;
-        ctx.globalAlpha = 0.6 / (1 + k * 0.6); ctx.fillStyle = k === 0 ? lite : color;
-        for (let i = 0; i < T; i += 2) {
-          const wx = cx * T + i + scroll + wob, h = 4 + k * 1.5 + Math.sin(wx * (0.09 + k * 0.03) + k) * 1.6;
-          ctx.fillRect(x + i, Math.round(y + h), 2, k === 0 ? 1 : 2);
-        }
-      }
-    }
-    // shallow standing water in the floor's hollows (decor puddles): a body over the floor's lip, the same
-    // four drifting surface layers, thinning at the ends where it laps the rock
-    for (const q of this.puddles) {
-      const x0 = q.x0 * T - ox, x1 = (q.x1 + 1) * T - ox, fy = q.y * T - oy, top = fy - q.depth;
-      if (x1 < 0 || x0 > RW || top > RH || fy + 4 < 0) continue;
-      ctx.globalAlpha = 0.42; ctx.fillStyle = color; ctx.fillRect(x0, top + 1, x1 - x0, fy + 3 - top);
-      for (let k = 0; k < 4; k++) {
-        const scroll = -0.15 * tick * (1 + k * 0.35), wob = Math.sin(time * (0.9 + k * 0.4) + k * 1.7 + q.ph) * 4;
-        ctx.fillStyle = k === 0 ? lite : color;
-        for (let i = 0; i < x1 - x0; i += 2) {
-          const end = Math.min(i, x1 - x0 - i), fade = Math.min(1, end / 6);
-          const wx = x0 + ox + i + scroll + wob, h = k * 1.2 + Math.sin(wx * (0.09 + k * 0.03) + k) * 1.1;
-          ctx.globalAlpha = 0.6 / (1 + k * 0.6) * fade;
-          ctx.fillRect(x0 + i, Math.round(top + Math.max(0, h)), 2, k === 0 ? 1 : 2);
-        }
-      }
-    }
-    ctx.globalAlpha = 1;
-  }
+  // the pools and the puddles (render/water.js)
+  drawLiquid(ctx, L, color, ox, oy, time) { if (this.waterArt) this.waterArt.draw(ctx, this.terrain, ox, oy, RW, RH, time); }
 
   // Ground smoke along each floor run of four cells or more (the kit's 0.25-0.4): two sheets of the cloud
   // strip drifting at their own speeds, the nearer one lower and slower, so the haze rolls.

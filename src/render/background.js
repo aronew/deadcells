@@ -366,10 +366,10 @@ export class Background {
     const p = biome.palette; this.pal = p; this.vw = vw; this.vh = vh;
     this.vis = biome.visuals || {};
     this.ramp = biomeRamp(p, this.vis);
-    // weather: lightning bursts of 3-7 flashes every 3-7 s, 0.1-0.3 s apart
+    // weather: lightning bursts of 3-7 flashes every 3-7 s, 0.1-0.3 s apart, the first a second or so in
     this.weather = WEATHER[biome.id] || this.vis.weather || null;
     this.open = !!biome.outdoor;
-    this.storm = this.weather === 'storm' ? { next: 2 + Math.random() * 3, flashes: [], last: 0, bolt: null } : null;
+    this.storm = this.weather === 'storm' ? { next: 1 + Math.random() * 0.5, flashes: [], last: null, bolt: null } : null;
     this.flash = 0;
     const seed = biome.id.length * 131 + (biome.depth + 1) * 17 + 7;
     this.fog = layerCanvas(512, 96, (x) => {
@@ -463,7 +463,7 @@ export class Background {
   draw(ctx, camX, camY, t, levelH, levelW = 4000) {
     const vw = this.vw, vh = this.vh;
     const depth = Math.max(1, levelH - vh), fy = Math.min(1, Math.max(0, camY / depth));
-    if (this.art) { this.drawArt(ctx, camX, camY, t, fy); this.drawFog(ctx, camX, t); this.drawRain(ctx, camX, t); this.drawStorm(ctx, t); this.keep(ctx, camX, fy); return; }
+    if (this.art) { this.stormTick(t); this.drawArt(ctx, camX, camY, t, fy); this.drawFog(ctx, camX, t); this.drawRain(ctx, camX, t); this.stormSky(ctx, 0.2, false); this.t = t; return; }
     ctx.drawImage(this.sky, 0, -Math.round((this.sky.height - vh) * fy));
     if (this.stars) { const ox = -((camX * 0.02) % LW); ctx.drawImage(this.stars, ox, 0); ctx.drawImage(this.stars, ox + LW, 0); }
     if (this.orb) ctx.drawImage(this.orb, Math.round(vw * (this.stars ? 0.64 : 0.24) - camX * 0.012), Math.round((this.stars ? 6 : 96) - fy * 50));
@@ -483,52 +483,133 @@ export class Background {
     this.drawFog(ctx, camX, t);
     this.drawRain(ctx, camX, t);
     this.drawStorm(ctx, t);
-    this.keep(ctx, camX, fy);
+    this.t = t;
   }
-  // The backdrop as drawn, before the light map darkens it: what the holes in the back wall show
-  // (Terrain.drawHoles). Only kept where a level has holes (wantSnap). Indoors a nearer plane of the
-  // biome's own architecture (the kit's middle silhouettes: arcades and gears, pipework, cranes and
-  // crucibles, clustered piers) is added at z 0.62, so a hole looks out over a hall beyond the wall.
-  keep(ctx, camX, fy) {
-    if (!this.wantSnap) return;
-    const c = ctx.canvas;
-    if (!this.snap || this.snap.width !== c.width || this.snap.height !== c.height) this.snap = makeCanvas(c.width, c.height);
-    const x = this.snap.getContext('2d'); x.clearRect(0, 0, c.width, c.height); x.drawImage(c, 0, 0);
-    const V = this.vistaLayer();
-    if (!V) return;
-    let ox = -((camX * 0.62) % LW); if (ox > 0) ox -= LW;
-    const oy = Math.round(this.vh - V.height + 70 + (0.5 - fy) * 480 * 0.3);
-    x.globalAlpha = 0.9;
-    for (let sx = ox; sx < this.vw; sx += LW) x.drawImage(V, Math.round(sx), oy);
-    x.globalAlpha = 1;
-  }
-  vistaLayer() {
-    if (this.vista !== undefined) return this.vista;
-    const p = this.pal;
-    if (p.kit === 'ruins' || !KITS[p.kit]) return (this.vista = null);
-    const kit = KITS[p.kit], seed = p.kit.length * 977 + 31, col = mixHex(p.layers[2], p.deep, 0.35);
-    this.vista = layerCanvas(LW, this.vh + 160, (x, w, h) => {
-      const lit = [];
-      for (const dx of [-w, 0, w]) { x.save(); x.translate(dx, 0); x.fillStyle = col; x.strokeStyle = col; kit(x, w, h, 1, seed, dx === 0 ? lit : []); x.restore(); }
-      x.globalCompositeOperation = 'source-atop';
-      const g = x.createLinearGradient(0, 0, 0, h);
-      g.addColorStop(0, rgba(p.deep, 0.35)); g.addColorStop(0.5, rgba(p.haze, 0.05)); g.addColorStop(1, rgba(p.haze, 0.4));
-      x.fillStyle = g; x.fillRect(0, 0, w, h);
-      x.globalCompositeOperation = 'lighter';
-      for (const dx of [-w, 0, w]) for (const l of lit) {
-        const lx = l.x + dx, rg = x.createRadialGradient(lx, l.y, 1, lx, l.y, l.r);
-        rg.addColorStop(0, rgba(p.torch, 0.7)); rg.addColorStop(0.3, rgba(p.torch, 0.22)); rg.addColorStop(1, rgba(p.torch, 0));
-        x.fillStyle = rg; x.fillRect(lx - l.r, l.y - l.r, l.r * 2, l.r * 2);
+  // The view through a hole in the back wall (Terrain.drawHoles masks it to the opening), three planes
+  // fogged by depth, each sliding with the camera at its own rate so the wall reads as having something
+  // behind it: far, a void graded from shadow above to a pale haze below, with mist drifting through it
+  // (scroll 0.6); mid, the biome's own architecture in two values, a body and its lit edge (0.8); near,
+  // just behind the wall, a pier or an arch caught by a lamp, with one or two soft bokeh lights (0.95).
+  // Each opening is painted in its own box, the planes placed from its middle, so no two look alike.
+  paintVista(x, ox, oy, vw, vh, holes) {
+    const V = this.vistaArt(), p = this.pal, t = this.t || 0;
+    for (const H of holes) {
+      const bx = Math.floor(H.x0 - ox) - 26, by = Math.floor(H.y0 - oy) - 26, bw = H.x1 - H.x0 + 52, bh = H.y1 - H.y0 + 52;
+      if (bx > vw || by > vh || bx + bw < 0 || by + bh < 0) continue;
+      const hx = H.cx - ox, hy = H.cy - oy, top = H.y0 - oy, bot = H.y1 - oy, w = H.x1 - H.x0, h = H.y1 - H.y0;
+      const px = (k) => (1 - k) * (ox + vw / 2 - H.cx), py = (k) => (1 - k) * (oy + vh / 2 - H.cy) * 0.6;
+      const r = (k) => hash2(H.seed & 0xffff, k, 4111);
+      x.save(); x.beginPath(); x.rect(bx, by, bw, bh); x.clip();
+      // far: the void, and a glow low down where the space beyond opens out
+      const fy = py(0.6), g = x.createLinearGradient(0, top - 30 + fy, 0, bot + 40 + fy);
+      g.addColorStop(0, V.void[0]); g.addColorStop(0.5, V.void[1]); g.addColorStop(1, V.void[2]);
+      x.fillStyle = g; x.fillRect(bx, by, bw, bh);
+      const gx = hx + (r(1) - 0.5) * w * 0.8 + px(0.6), gy = bot - h * 0.2 + fy, gr = Math.max(w, h) * 0.9;
+      const rg = x.createRadialGradient(gx, gy, 2, gx, gy, gr);
+      rg.addColorStop(0, rgba(V.glow, 0.3)); rg.addColorStop(1, rgba(V.glow, 0));
+      x.fillStyle = rg; x.fillRect(bx, by, bw, bh);
+      {
+        let mx = -((ox * 0.6 + t * 5 + r(2) * 512) % 512); if (mx > 0) mx -= 512;
+        x.globalAlpha = 0.3;
+        for (let k = mx + bx; k < bx + bw; k += 512) x.drawImage(this.fog, Math.round(k), Math.round(hy - 40 + fy));
+        x.globalAlpha = 1;
       }
-      x.globalCompositeOperation = 'source-over';
-    });
-    return this.vista;
+      // mid: the hall beyond in two values
+      if (V.mid) {
+        const MW = V.mid.width;
+        let mx = -((ox * 0.8 + r(3) * MW) % MW); if (mx > 0) mx -= MW;
+        const my = Math.round(hy - V.mid.height * (0.45 + r(4) * 0.25) + py(0.8));
+        for (let k = mx; k < bx + bw; k += MW) if (k + MW > bx) x.drawImage(V.mid, Math.round(k), my);
+      }
+      // the air between the hall and the wall: haze gathering low
+      const hz = x.createLinearGradient(0, top, 0, bot + 10);
+      hz.addColorStop(0, rgba(V.glow, 0)); hz.addColorStop(1, rgba(V.glow, 0.08));
+      x.fillStyle = hz; x.fillRect(bx, by, bw, bh);
+      // near: a pier or an arch just behind the wall, lit from one side, and its lamps out of focus
+      const nx = Math.round(hx + (r(5) - 0.5) * w * 0.5 + px(0.95)), ny = py(0.95), side = r(6) < 0.5 ? -1 : 1;
+      const lamps = [];
+      x.fillStyle = V.near;
+      if (w >= 3 * 24 && r(7) < 0.55) {
+        // an arch: masonry over a round head, its piers running down out of sight
+        const aw = Math.round(w * (0.7 + r(8) * 0.25)), a0 = nx - aw / 2, a1 = nx + aw / 2, spring = Math.round(top + h * (0.4 + r(9) * 0.2) + ny), rise = aw * 0.42, pw = 10;
+        // the ring of the arch, not a wall over it: the hall beyond shows above
+        const crown = Math.max(by, Math.round(spring - rise * 1.05 - 12)), pointed = r(10) < 0.4, m = (a0 + a1) / 2;
+        const ring = (dy) => {
+          x.beginPath(); x.rect(a0 - pw, crown + dy, aw + pw * 2, spring - crown); x.moveTo(a0, spring + dy);
+          if (pointed) { x.quadraticCurveTo(a0, spring + dy - rise * 0.72, m, spring + dy - rise); x.quadraticCurveTo(a1, spring + dy - rise * 0.72, a1, spring + dy); }
+          else x.bezierCurveTo(a0, spring + dy - rise * 1.33, a1, spring + dy - rise * 1.33, a1, spring + dy);
+          x.closePath(); x.fill('evenodd');
+        };
+        x.fillStyle = V.nearLit; ring(1);
+        x.fillStyle = V.near; ring(0);
+        x.fillStyle = V.nearLit; R(x, a0 - pw - 2, crown, aw + pw * 2 + 4, 1);
+        R(x, a0 - pw, spring, pw + 1, by + bh - spring); R(x, a1 - 1, spring, pw + 1, by + bh - spring);
+        x.fillStyle = V.nearLit2; R(x, side < 0 ? a0 + 1 : a1 - 3, spring, 1, by + bh - spring);
+        x.fillStyle = V.nearLit; R(x, side < 0 ? a0 : a1 - 2, spring, 1, by + bh - spring);
+        lamps.push([nx + (r(11) - 0.5) * aw * 0.4, spring + 14 + r(12) * 16]);
+      } else {
+        // a pier with a capital and a plinth
+        const cw = 14 + Math.round(r(8) * 8), c0 = nx - cw / 2, cap = Math.round(top + h * (0.15 + r(9) * 0.25) + ny), base = Math.round(bot - h * (0.12 + r(10) * 0.2) + ny);
+        R(x, c0, by, cw, bh);
+        R(x, c0 - 4, cap, cw + 8, 4); R(x, c0 - 2, cap + 4, cw + 4, 2);
+        R(x, c0 - 3, base, cw + 6, 6);
+        x.fillStyle = V.nearLit2; R(x, side < 0 ? c0 + 1 : c0 + cw - 2, by, 1, bh);
+        x.fillStyle = V.nearLit;
+        R(x, side < 0 ? c0 : c0 + cw - 1, by, 1, bh); R(x, c0 - 4, cap, cw + 8, 1); R(x, c0 - 3, base, cw + 6, 1);
+        lamps.push([nx + side * (cw / 2 + 8 + r(11) * 10), cap + 10 + r(12) * 20]);
+      }
+      if (r(13) < 0.6) lamps.push([hx + (r(14) - 0.5) * w * 0.8 + px(0.8), top + h * (0.25 + r(15) * 0.5) + py(0.8)]);
+      x.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < lamps.length; i++) {
+        const [lx, ly] = lamps[i], a = 0.85 + 0.15 * Math.sin(t * (2.1 + i) + H.seed), lr = i ? 4 : 6;
+        const bg = x.createRadialGradient(lx, ly, 0, lx, ly, lr * 2.4);
+        bg.addColorStop(0, rgba(V.lamp, 0.55 * a)); bg.addColorStop(0.45, rgba(V.lamp, 0.32 * a)); bg.addColorStop(0.5, rgba(V.lamp, 0.12 * a)); bg.addColorStop(1, rgba(V.lamp, 0));
+        x.fillStyle = bg; x.fillRect(lx - lr * 2.4, ly - lr * 2.4, lr * 4.8, lr * 4.8);
+        x.fillStyle = rgba(V.lampHi, 0.8 * a); R(x, lx - 1, ly - 1, 2, 2);
+      }
+      // a lightning flash outside lights the far space too
+      if (this.flash > 0.01) { x.globalCompositeOperation = 'lighter'; x.fillStyle = rgba(mixHex(p.sky[2], '#ffffff', 0.5), Math.min(0.6, this.flash * 0.5)); x.fillRect(bx, by, bw, bh); }
+      x.restore();
+    }
+  }
+  vistaArt() {
+    if (this.vistaV) return this.vistaV;
+    const p = this.pal, deep = p.deep || mixHex(p.sky[0], '#000000', 0.5), torch = p.torch || '#ffb060';
+    const grey = (hex, k) => { const n = parseInt(hex.slice(1), 16), l = Math.round(0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)); return mixHex(hex, '#' + [l, l, l].map((v) => v.toString(16).padStart(2, '0')).join(''), k); };
+    // every plane at a set brightness (luma 0-255), whatever the biome's haze: the hue is the biome's,
+    // the values are the vista's own, so a pale-hazed biome does not get a bright flat hole
+    const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255); };
+    const at = (hex, l) => { const n = parseInt(hex.slice(1), 16), k = l / Math.max(1, lum(hex)); return '#' + [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.min(255, Math.round(v * k)).toString(16).padStart(2, '0')).join(''); };
+    const haze = grey(mixHex(p.haze, deep, 0.3), 0.4), wk = Math.max(0.85, Math.min(1.25, lum(p.wallHi || p.wall || haze) / 90));
+    const V = {
+      void: [at(mixHex(deep, haze, 0.4), 20 * wk), at(haze, 38 * wk), at(haze, 50 * wk)],
+      glow: at(grey(mixHex(p.haze, p.sky[2], 0.4), 0.4), 96 * wk), lamp: torch, lampHi: mixHex(torch, '#ffffff', 0.55),
+      near: at(mixHex(deep, haze, 0.1), 8), nearLit: at(mixHex(deep, torch, 0.6), 82 * wk), nearLit2: at(mixHex(deep, torch, 0.45), 40 * wk), mid: null,
+    };
+    const kit = KITS[p.kit] || KITS.hall, MH = this.vh + 160, seed = (p.kit || 'hall').length * 977 + 31;
+    const body = at(grey(mixHex(p.layers[2], haze, 0.3), 0.4), 14 * wk), lit = at(mixHex(haze, torch, 0.45), 62 * wk);
+    // the kit's middle plane at half size, so it reads as farther off and a small opening still catches
+    // a pier or two and the arches between them
+    const HW = LW / 2, HH = MH / 2;
+    const shape = layerCanvas(HW, HH, (x) => { x.scale(0.5, 0.5); for (const dx of [-LW, 0, LW]) { x.save(); x.translate(dx, 0); x.fillStyle = '#ffffff'; x.strokeStyle = '#ffffff'; kit(x, LW, MH, 1, seed, []); x.restore(); } });
+    // hard-edged: the half-size copy is thresholded back to two values
+    { const sx = shape.getContext('2d'), im = sx.getImageData(0, 0, HW, HH), d = im.data; for (let o = 3; o < d.length; o += 4) d[o] = d[o] > 110 ? 255 : 0; sx.putImageData(im, 0, 0); }
+    const tint = (c) => layerCanvas(HW, HH, (x, w, h) => { x.drawImage(shape, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = c; x.fillRect(0, 0, w, h); });
+    V.mid = layerCanvas(HW, HH, (x) => { const l = tint(lit); x.drawImage(l, -1, -1); x.drawImage(l, 0, -1); x.drawImage(l, -1, 0); x.drawImage(tint(body), 0, 0); });
+    return (this.vistaV = V);
   }
 
-  // A flash washes over the backdrop only, so the rock and the actors stand out black against it.
+  // A flash washes over the backdrop only, so the rock and the actors stand out black against it. Out on
+  // the walls with painted layers, the sky behind the first layer flashes hard and the bolt is drawn on
+  // it, so the painted silhouettes in front stay dark against the light, then a softer wash goes over
+  // all the layers (stormSky); indoors the flash goes into the light map instead.
   drawStorm(ctx, t) {
+    this.stormTick(t);
+    if (!this.art) this.stormSky(ctx, 0.4, true);
+  }
+  stormTick(t) {
     const S = this.storm;
-    if (!S) return;
+    if (!S || S.last === t) return;
     const dt = Math.min(0.1, Math.max(0, t - S.last)); S.last = t;
     S.next -= dt;
     if (S.next <= 0) {
@@ -541,15 +622,16 @@ export class Background {
     for (const f of S.flashes) { f.at -= dt; if (f.at <= 0) a = Math.max(a, f.power * Math.max(0, 1 + f.at / f.fade)); }
     S.flashes = S.flashes.filter((f) => f.at > -f.fade);
     this.flash = a;
-    // indoors the flash is a flat wash in the light map (depth -1); out on the walls, where the light map is
-    // at full day and a wash there shows nothing, the sky itself flashes and the bolt is drawn on it
-    if (a <= 0.01 || (this.flashToLight && !this.open)) return;
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.4;
+  }
+  stormSky(ctx, k, bolt) {
+    const S = this.storm, a = this.flash;
+    if (!S || a <= 0.01 || (this.flashToLight && !this.open)) return;
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, a * k);
     ctx.fillStyle = mixHex(this.pal.sky[2], '#ffffff', 0.6); ctx.fillRect(0, 0, this.vw, this.vh);
-    if (S.bolt && a > 0.15) {
+    if (bolt && S.bolt && a > 0.15) {
       const B = S.bolt;
-      for (const [w, al] of [[5, 0.18], [2, 0.9]]) {
-        ctx.globalAlpha = Math.min(1, a * 1.3) * al; ctx.strokeStyle = '#eef4ff'; ctx.lineWidth = w; ctx.lineJoin = 'round';
+      for (const [w, al] of [[7, 0.16], [4, 0.3], [2, 1]]) {
+        ctx.globalAlpha = Math.min(1, a * 1.4) * al; ctx.strokeStyle = '#f4f8ff'; ctx.lineWidth = w; ctx.lineJoin = 'round';
         for (const line of B) { ctx.beginPath(); ctx.moveTo(line[0][0], line[0][1]); for (const q of line) ctx.lineTo(q[0], q[1]); ctx.stroke(); }
       }
     }
@@ -673,6 +755,7 @@ export class Background {
         let cx = -((camX * 0.06 + t * (this.weather === 'storm' ? 14 : 6)) % LW); if (cx > 0) cx -= LW;
         for (let x = cx; x < vw; x += LW) ctx.drawImage(this.clouds, Math.round(x), Math.round(20 - fy * 40));
       }
+      if (i === 0 && this.storm) this.stormSky(ctx, 0.85, true);
       if (i === 1 && this.ridge) {
         let rx = -((camX * 0.62) % LW); if (rx > 0) rx -= LW;
         ctx.globalAlpha = 0.75;
