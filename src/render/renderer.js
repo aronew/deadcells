@@ -2,7 +2,7 @@
 // between pixels when the buffer is put on screen): backdrop, interior walls, actors, the terrain
 // silhouette and effects. Standing lights glow behind the actors; moving ones over everything.
 import { clamp, lerp, damp, mixHex, easeOut } from '../core/util.js';
-import { T, F_LIQUID, isDrawnSolid } from '../world/tiles.js';
+import { T, F_LIQUID, F_SECRET, isDrawnSolid } from '../world/tiles.js';
 import { Terrain } from './terrain.js';
 import { makeCanvas } from './art.js';
 import { Background, makeRamp } from './background.js';
@@ -26,9 +26,13 @@ const RW = VIEW_W + 1, RH = VIEW_H + 1;
 // [m] the kit's gradientScale by layer (backgrounds take the biome's own `grade`, see background.js)
 const GRADE = { playfield: 0.4, props: 0.2, frontWalls: 0.4, characters: 0 };
 // framing (see target): where his feet sit down the view, the vertical deadzone (px), the look-ahead (px),
-// how much of the frame may lie outside the room on each axis, and the door distances (cells) over which
-// the view eases open into the next room
-const CAM = { feet: 0.7, deadzone: 40, look: 48, voidX: 0.15, voidY: 0.15, doorNear: 3, doorFar: 13 };
+// the wall (cells) shown round a room's open part and the floor below it, the door distances (cells) over
+// which the view eases open into the next room; the lean toward open space (frame): how far it may move
+// the view (px), the share of rock it tolerates, and where the hero must stay ([x0, x1, y0, y1] of the view)
+const CAM = {
+  feet: 0.76, deadzone: 40, look: 48, edge: 1, floor: 2.5, doorNear: 3, doorFar: 13,
+  reachX: 96, reachY: 72, rock: 0.24, zone: [0.24, 0.76, 0.5, 0.86],
+};
 
 const lightSprites = new Map();
 function lightSprite(color) {
@@ -60,6 +64,21 @@ function makeSmoke(tint) {
   x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, 256, SMOKE_H);
   x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.7; x.fillStyle = tint; x.fillRect(0, 0, 256, SMOKE_H);
   return c;
+}
+
+// The level's summed-area table of drawn rock (hidden pockets count as rock: they are drawn as it), so
+// the camera can tell how much of any view would be rock in four lookups.
+function rockTable(L) {
+  const W = L.w + 1, sum = new Float32Array(W * (L.h + 1));
+  for (let y = 0; y < L.h; y++) {
+    let row = 0;
+    for (let x = 0; x < L.w; x++) {
+      const i = y * L.w + x;
+      if (isDrawnSolid(L.tiles[i]) || (L.flags[i] & F_SECRET)) row++;
+      sum[(y + 1) * W + x + 1] = sum[y * W + x + 1] + row;
+    }
+  }
+  return { w: L.w, h: L.h, sum };
 }
 
 export class Renderer {
@@ -106,72 +125,119 @@ export class Renderer {
     this.fg = new Foreground(g.level, pal);
     this.gallows = new Gallows(g.level, pal);
     this.lighting.setLevel(g.level, g.level.biomeDef);
+    this.rock = rockTable(g.level);
     this.bg.flashToLight = true;
     this.entLights.clear();
     this.snap(g);
   }
-  // The camera frames the hero low, the way Dead Cells does, so the view shows the level ahead of him and
+  // The camera frames the hero low, the way Dead Cells does, so the view shows the room ahead of him and
   // above him rather than the slab he stands on: his feet sit CAM.feet of the way down when he stands,
   // with a look-ahead in the way he faces. A vertical deadzone holds the view still through hops; it
   // follows him up once he climbs out of it and at once when he drops below where he last stood. The view
-  // is held inside the room he is in (plus a margin, so rock outside the room never fills more than about
-  // 15% of the frame), eased open toward the next room as he nears one of its doors.
+  // is held on the open part of the room he is in (one cell of wall at the sides and top, CAM.floor cells
+  // of floor), eased open toward the next room as he nears one of its doors. Inside that, it leans away
+  // from big masses of rock toward open space (frame): the hero's room fills the view, not the rock.
   target(g) {
     const p = g.player, L = g.level, c = this.cam;
     if (c.anchorY === undefined) c.anchorY = p.y;
     let tx = p.x + c.lookX - VIEW_W / 2, ty = c.anchorY - VIEW_H * CAM.feet + c.lookY;
     const b = this.camBounds(g);
-    if (b) {
-      const fit = (v, lo, hi, view, m) => (hi - lo + 2 * m <= view ? (lo + hi - view) / 2 : clamp(v, lo - m, hi + m - view));
-      tx = fit(tx, b[0], b[2], VIEW_W, VIEW_W * CAM.voidX);
+    const fit = (v, lo, hi, view) => (hi - lo <= view ? (lo + hi - view) / 2 : clamp(v, lo, hi - view));
+    const clampX = (x) => {
+      if (b) x = fit(x, b[0], b[2], VIEW_W);
+      return L.pxW <= VIEW_W ? (L.pxW - VIEW_W) / 2 : clamp(x, 0, L.pxW - VIEW_W);
+    };
+    const clampY = (y) => {
       // open-air rooms keep their sky: only the floor side is held
-      ty = b[4] ? Math.min(ty, b[3] + VIEW_H * CAM.voidY - VIEW_H) : fit(ty, b[1], b[3], VIEW_H, VIEW_H * CAM.voidY);
-    }
-    // under a low ceiling the open span is centred instead, so the rock above and the floor below share
-    // what the span leaves of the frame (rather than the ceiling's rock filling the top half)
-    const top = this.ceilingOver(L, p.x, c.anchorY);
-    if (top !== null) ty = Math.max(ty, (top + c.anchorY) / 2 - VIEW_H / 2 + c.lookY);
-    tx = L.pxW <= VIEW_W ? (L.pxW - VIEW_W) / 2 : clamp(tx, 0, L.pxW - VIEW_W);
-    ty = L.pxH <= VIEW_H ? (L.pxH - VIEW_H) / 2 : clamp(ty, 0, L.pxH - VIEW_H);
-    return [tx, ty];
+      if (b) y = b[4] ? Math.min(y, b[3] - VIEW_H) : fit(y, b[1], b[3], VIEW_H);
+      return L.pxH <= VIEW_H ? (L.pxH - VIEW_H) / 2 : clamp(y, 0, L.pxH - VIEW_H);
+    };
+    tx = clampX(tx); ty = clampY(ty);
+    const [dx, dy] = this.frame(g, tx, ty, clampX, clampY);
+    c.wantX = dx; c.wantY = dy;
+    return [tx, ty, clampX, clampY];
   }
-  // The rectangle the view is held in: the hero's room, grown toward each neighbour whose door he is
-  // near (fully within CAM.doorNear cells, not at all past CAM.doorFar), as [x0, y0, x1, y1, open].
+  // The offset from the plain framing (tx, ty) that shows the least rock: a small search over offsets
+  // within CAM.reach, each kept inside the bounds, scored by the share of the view that is solid rock
+  // (from the level's summed-area table) against how far it moves the view and how far it is from the
+  // offset already held, so the view settles rather than hunts. The hero stays inside CAM.zone.
+  frame(g, tx, ty, clampX, clampY) {
+    const p = g.player, c = this.cam, Z = CAM.zone;
+    const out = (h, lo, hi) => Math.max(0, lo - h, h - hi);
+    const hx0 = out((p.x - tx) / VIEW_W, Z[0], Z[1]), hy0 = out((c.anchorY - ty) / VIEW_H, Z[2], Z[3]);
+    const ox = c.offX || 0, oy = c.offY || 0;
+    let best = Infinity, bx = 0, by = 0;
+    const seen = new Set();
+    for (let sy = -CAM.reachY; sy <= CAM.reachY; sy += 8) {
+      const y = clampY(ty + sy), ey = y - ty;
+      if (out((c.anchorY - y) / VIEW_H, Z[2], Z[3]) > hy0 + 1e-6) continue;
+      for (let sx = -CAM.reachX; sx <= CAM.reachX; sx += 16) {
+        const x = clampX(tx + sx), ex = x - tx;
+        const key = Math.round(ex) * 4096 + Math.round(ey);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (out((p.x - x) / VIEW_W, Z[0], Z[1]) > hx0 + 1e-6) continue;
+        const s = this.rockShare(x, y);
+        const cost = 4 * s + 12 * Math.max(0, s - CAM.rock) + 5 * (ex / VIEW_W) ** 2 + 6 * (ey / VIEW_H) ** 2
+          + 3 * ((ex - ox) / VIEW_W) ** 2 + 4 * ((ey - oy) / VIEW_H) ** 2;
+        if (cost < best) { best = cost; bx = ex; by = ey; }
+      }
+    }
+    return [bx, by];
+  }
+  // The share of a view-sized rectangle at (x, y) that is drawn rock (or a hidden pocket), exact to the
+  // pixel: corner sums of the summed-area table, interpolated (the sum is bilinear within a cell).
+  rockShare(x, y) {
+    const R = this.rock; if (!R) return 0;
+    const at = (px, py) => {
+      const u = clamp(px / T, 0, R.w), v = clamp(py / T, 0, R.h);
+      const i = Math.min(Math.floor(u), R.w - 1), j = Math.min(Math.floor(v), R.h - 1), fu = u - i, fv = v - j, W = R.w + 1, S = R.sum;
+      const a = S[j * W + i], b2 = S[j * W + i + 1], c2 = S[(j + 1) * W + i], d = S[(j + 1) * W + i + 1];
+      return a + (b2 - a) * fu + (c2 - a) * fv + (d - b2 - c2 + a) * fu * fv;
+    };
+    const s = at(x + VIEW_W, y + VIEW_H) - at(x, y + VIEW_H) - at(x + VIEW_W, y) + at(x, y);
+    return s * T * T / (VIEW_W * VIEW_H);
+  }
+  // The rectangle the view is held in: the open part of the hero's room, grown toward each neighbour whose
+  // door he is near (fully within CAM.doorNear cells, not at all past CAM.doorFar), as [x0, y0, x1, y1, open].
   camBounds(g) {
     const p = g.player, L = g.level, c = this.cam;
     const r = L.roomAtPx(p.x, p.y - 12) || (c.room && L.rooms[c.room.id] === c.room ? c.room : null);
     if (!r) return null;
     c.room = r;
-    const b = [r.x * T, r.y * T, (r.x + r.w) * T, (r.y + r.h) * T, r.open ? 1 : 0];
+    const b = this.roomBox(L, r).slice();
     for (const d of r.doors || []) {
       const n = L.rooms[d.to]; if (!n) continue;
       const dist = Math.hypot((d.x + 0.5) * T - p.x, (d.y + 0.5) * T - (p.y - 20)) / T;
       const w = clamp((CAM.doorFar - dist) / (CAM.doorFar - CAM.doorNear), 0, 1);
       if (w <= 0) continue;
-      const e = w * w * (3 - 2 * w);
-      b[0] = lerp(b[0], Math.min(b[0], n.x * T), e); b[1] = lerp(b[1], Math.min(b[1], n.y * T), e);
-      b[2] = lerp(b[2], Math.max(b[2], (n.x + n.w) * T), e); b[3] = lerp(b[3], Math.max(b[3], (n.y + n.h) * T), e);
+      const e = w * w * (3 - 2 * w), nb = this.roomBox(L, n);
+      b[0] = lerp(b[0], Math.min(b[0], nb[0]), e); b[1] = lerp(b[1], Math.min(b[1], nb[1]), e);
+      b[2] = lerp(b[2], Math.max(b[2], nb[2]), e); b[3] = lerp(b[3], Math.max(b[3], nb[3]), e);
       if (n.open && e > 0.5) b[4] = 1;
     }
     return b;
   }
-  // The underside of the ceiling over the hero (px), the highest of the few columns around him, or null
-  // when it is out of sight above.
-  ceilingOver(L, px, footY) {
-    const cx = Math.floor(px / T), cy = Math.floor((footY - 1) / T) - 1, reach = Math.ceil(VIEW_H * (1 - CAM.feet) / T) + 9;
-    let top = Infinity;
-    for (let x = cx - 3; x <= cx + 3; x++) {
-      let y = cy;
-      while (y > cy - reach && !isDrawnSolid(L.tile(x, y))) y--;
-      if (y <= cy - reach) return null;
-      top = Math.min(top, (y + 1) * T);
+  // A room's open part (the box round its cells that are not rock), plus the margins, in px; made once.
+  roomBox(L, r) {
+    if (r._camBox) return r._camBox;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) {
+      if (isDrawnSolid(L.tile(x, y)) || (L.flag(x, y) & F_SECRET)) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
     }
-    return top;
+    if (x0 > x1) { x0 = r.x; x1 = r.x + r.w - 1; y0 = r.y; y1 = r.y + r.h - 1; }
+    r._camBox = [(x0 - CAM.edge) * T, (y0 - CAM.edge) * T, (x1 + 1 + CAM.edge) * T, (y1 + 1 + CAM.floor) * T, r.open ? 1 : 0];
+    return r._camBox;
   }
   snap(g) {
     const c = this.cam, p = g.player;
-    c.lookX = p.facing * CAM.look; c.lookY = 0; c.anchorY = p.y; c.room = null;
-    const [x, y] = this.target(g); c.x = c.px = x; c.y = c.py = y; p.px = p.x; p.py = p.y;
+    c.lookX = p.facing * CAM.look; c.lookY = 0; c.anchorY = p.y; c.room = null; c.offX = 0; c.offY = 0;
+    let [x, y, cx, cy] = this.target(g);
+    c.offX = c.wantX; c.offY = c.wantY;
+    [x, y, cx, cy] = this.target(g); c.offX = c.wantX; c.offY = c.wantY;
+    x = cx(x + c.offX); y = cy(y + c.offY);
+    c.x = c.px = x; c.y = c.py = y; p.px = p.x; p.py = p.y;
   }
   updateCamera(g, dt) {
     const p = g.player, c = this.cam;
@@ -186,7 +252,10 @@ export class Renderer {
     else if (p.y < c.anchorY - CAM.deadzone) c.anchorY = p.y + CAM.deadzone;
     const fall = !p.onGround && p.vy > 300 ? clamp((p.vy - 300) * 0.16, 0, 60) : 0;
     c.lookY = lerp(c.lookY, (c.downT > 0.35 ? 84 : 0) + fall, damp(4, dt));
-    const [tx, ty] = this.target(g);
+    const [bx, by, cx, cy] = this.target(g);
+    // the lean toward open space eases in slowly, so it reads as framing, not as the camera moving
+    c.offX = lerp(c.offX || 0, c.wantX, damp(2.5, dt)); c.offY = lerp(c.offY || 0, c.wantY, damp(2.5, dt));
+    const tx = cx(bx + c.offX), ty = cy(by + c.offY);
     c.x = lerp(c.x, tx, damp(9, dt));
     c.y = lerp(c.y, ty, damp(footed ? 7 : 10, dt));
     if (this.motes) this.motes.update(dt, c, VIEW_W, VIEW_H);

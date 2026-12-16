@@ -638,7 +638,11 @@ function populate(biome, level, rng, ctx) {
     for (const m of ms) {
       const p = world(m);
       switch (m.g) {
-        case 'P': level.playerStart = p; level.playerStartCell = { x: m.x, y: m.y }; break;
+        case 'P':
+          level.playerStart = p; level.playerStartCell = { x: m.x, y: m.y };
+          // he starts facing into his room, not the wall beside him
+          p.facing = m.x + 0.5 < room.x + room.w / 2 ? 1 : -1;
+          break;
         case 'X': level.exits.push({ ...p, index: room.exit, to: (biome.exits[room.exit] || biome.exits[0]).to, gate: room.gate, room: room.id, locked: !!biome.boss }); break;
         case '1': case '2': {
           const e = biome.exits[m.g === '1' ? 0 : 1];
