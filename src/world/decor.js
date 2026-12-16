@@ -645,7 +645,7 @@ export function dressLevel(level, biome, seed = level.seed) {
           for (let a = x0 + 1 + gr.int(0, 3); a <= x - 2; ) {
             const hc = 5 + gr.int(0, 2), dir = gr.chance(0.5) ? 1 : -1, arm = 2.5 + gr.next(), len = 26 + gr.int(0, 20);
             const ac = Math.ceil(arm), lx = a + dir * Math.round(arm * 0.85);
-            let fits = lx >= x0 && lx < x;
+            let fits = lx >= x0 && lx < x && !(f(a, y - 1) & K.FightLane);
             for (let k = 1; k <= hc + 1 && fits; k++) fits = clear(a, y - k);
             for (let k = 1; k <= ac && fits; k++) fits = clear(a + dir * k, y - hc) && clear(a + dir * k, y - hc - 1) && clear(a + dir * k, y - hc + 1);
             for (let k = 1; k < hc && fits; k++) fits = clear(lx, y - k);
@@ -731,9 +731,9 @@ export function dressLevel(level, biome, seed = level.seed) {
         // away from the ceiling's middle block and its lamps, a little
         let x = Math.round(sx - 1.5);
         let top = fy; while (top > r.y && !solid(x + 1, top - 1)) top--;
-        const bw = 72 + k * 6, ch = k ? 3 * T + 8 : T + 4;
+        const bw = 72 + k * 6, ch = k ? 3 * T + 8 : T + 4, hh = Math.ceil((ch + Math.round(bw * 0.95) + 12) / T);
         feat.push({ type: 'dress', kind: 'coolbell', x: (x + 1.5) * T + (k ? 12 : -12), y: top * T, sz: [bw, ch], mat: 'hot', seed: fr.int(0, 9999), flip: false, room: r.id });
-        claim(x, top + 4, 3, 5, K.WallUsed);
+        claim(x - 1, top + hh - 1, 5, hh, K.WallUsed);
       });
       // and one standing on the ledge by the way in
       for (let x = r.x + 5; x < r.x + 12; x++) {
@@ -873,6 +873,8 @@ export function dressLevel(level, biome, seed = level.seed) {
       const [w, h] = DRESS_SIZE[kind] || [2, 2], at = DRESS_AT[kind] || 'wall';
       if (B.w < w || B.h < h) return false;
       for (const cx of xs(B, w)) {
+        if (kitRepeats('d:' + kind, cx, B.y + (B.h >> 1))) continue;
+        kitUsed.push({ kind: 'd:' + kind, x: cx, y: B.y + (B.h >> 1) });
         if (at === 'ground') {
           const fl = floorUnder(cx, w, B.y + B.h - 1);
           if (fl < 0 || fl - h + 1 > B.y + B.h - 2 || (!LOW_DRESS.has(kind) && inLane(cx, fl, w)) || !freeBox(cx, fl - h + 1, w, h)) continue;
@@ -930,8 +932,8 @@ export function dressLevel(level, biome, seed = level.seed) {
     const placeHungbell = (B) => {
       if (belled.has(R.id) || B.w < 5 || B.h < 5) return false;
       for (const cx of xs(B, 5)) {
-        if (!roofOver(cx, 5, B.y)) continue;
-        const Wp = 112, ch = 4 + fr.int(0, 10), bottom = ch + 8 + 3 + Math.round(Wp * 0.58 * 0.92) + 10, hh = Math.ceil(bottom / T);
+        if (!roofOver(cx + 1, 3, B.y)) continue;
+        const Wp = 112, ch = 4 + fr.int(0, 8), bottom = ch + 8 + 3 + Math.round(Wp * 0.58 * 0.92) + 10, hh = Math.ceil(bottom / T);
         if (hh > B.h || !freeBox(cx, B.y, 5, hh)) continue;
         // the rope runs down to the floor if the stretch reaches it
         const rope = Math.max(bottom + 14, B.h * T - 3);
@@ -971,6 +973,23 @@ export function dressLevel(level, biome, seed = level.seed) {
       const [t, v] = k.split(':');
       return t === 'arch' ? placeArch(B, v) : t === 'kit' ? placeWall(B, v) : t === 'dress' ? placeDress(B, v) : false;
     };
+    // the Bellframe's bells: one to every ~22 cells of ceiling with room under it, the rope down to the floor
+    if (FE.deck.includes('hungbell')) for (const r of level.rooms) {
+      if (['treasure', 'secret', 'shop'].includes(r.role) || r.kind === 'boss' || r.open || r.w < 9 || r.h < 7) continue;
+      R = r;
+      let last = -99;
+      for (let x = r.x + 2 + (r.id % 4); x < r.x + r.w - 6; x += 2) {
+        if (x - last < 22) continue;
+        for (let y = r.y + 1; y < r.y + r.h - 5; y++) {
+          if (!roofOver(x + 1, 3, y) || !freeBox(x, y, 5, 1)) continue;
+          let hd = 0; while (hd < 14 && freeBox(x, y + hd, 5, 1)) hd++;
+          if (DBG) DBG.bell = (DBG.bell || 0) + 1;
+          if (hd < 5) continue;
+          belled.delete(r.id);
+          if (placeHungbell({ x, y, w: 5, h: hd, a: 5 * hd })) { last = x; break; }
+        }
+      }
+    }
     // first a rhythm along the floors: every 13-17 cells a pier, a set piece or a fixture standing on it
     const GROUND = FE.deck.filter((k) => k === 'pilaster' || k.startsWith('arch:') || (k.startsWith('dress:') && DRESS_AT[k.slice(6)] === 'ground'));
     if (GROUND.length) for (const r of level.rooms) {
@@ -1101,7 +1120,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   //          its floors (the Gallows Walk: warm lights to anchor a storm-grey scene), n cells apart and
   //          as far from the other lamps as decor lights keep
   if (V.outdoorLanterns) {
-    const n = V.outdoorLanterns, bad = K.Door | K.NoDeco | K.Water | K.GroundUsed | K.Ladder | K.LadderTop | K.Secret | K.Spike | K.NearCliff | K.BgWall | K.OneWay | K.Collision;
+    const n = V.outdoorLanterns, bad = K.Door | K.NoDeco | K.Water | K.GroundUsed | K.Ladder | K.LadderTop | K.Secret | K.Spike | K.NearCliff | K.BgWall | K.OneWay | K.Collision | K.FightLane;
     for (let y = 2; y < H - 1; y++) {
       let run = 0;
       for (let x = 1; x < W - 1; x++) {
@@ -1135,14 +1154,14 @@ export function dressLevel(level, biome, seed = level.seed) {
         if (!free(v) || !(v & K.BgWall)) continue;
         switch (AC.kind) {
           case 'fungus':
-            if ((v & K.OnGround) && (v & K.NearWall) && clearUp(x, y, 1)) cands.push({ x, y, up: 1 });
+            if ((v & K.OnGround) && (v & K.NearWall) && !(v & K.FightLane) && clearUp(x, y, 1)) cands.push({ x, y, up: 1 });
             else if ((v & K.Ceiling) && free(f(x, y + 1)) && free(f(x, y + 2)) && !(v & K.CeilingStamped)) cands.push({ x, y, up: -1 });
             break;
           case 'crystal': case 'brazier':
-            if ((v & K.OnGround) && free(f(x - 1, y)) && free(f(x + 1, y)) && clearUp(x, y, 1) && !(v & K.NearCliff)) cands.push({ x, y, up: 1 });
+            if ((v & K.OnGround) && !(v & K.FightLane) && free(f(x - 1, y)) && free(f(x + 1, y)) && clearUp(x, y, 1) && !(v & K.NearCliff)) cands.push({ x, y, up: 1 });
             break;
           case 'coolant':
-            if ((v & K.OnGround) && !(v & (K.WallUsed | K.BgWallHole)) && clearUp(x, y, 1) && (f(x, y - 1) & K.BgWall) && !(f(x, y - 1) & K.BgWallHole)) cands.push({ x, y, up: 1 });
+            if ((v & K.OnGround) && !(v & K.FightLane) && !(v & (K.WallUsed | K.BgWallHole)) && clearUp(x, y, 1) && (f(x, y - 1) & K.BgWall) && !(f(x, y - 1) & K.BgWallHole)) cands.push({ x, y, up: 1 });
             break;
           case 'ghost': {
             if (!(v & K.NearWall) || (v & K.WallUsed) || !(f(x, y + 2) & K.OnGround) || !free(f(x, y + 1))) break;
