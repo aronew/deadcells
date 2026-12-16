@@ -119,6 +119,13 @@ const PIECES = {
     for (const y of [6, 42]) P.rect(0, y, 5, 3, 'iron.3');
     for (const [x, y] of [[1, 1], [28, 1], [1, 48], [28, 48]]) P.put(x, y, 'iron.3');
   } },
+  // floor-to-ceiling bars across an alcove: 2-px bars every 6 px between an iron sill and lintel
+  cellbars: { w: 46, h: 94, at: 'ground', draw(P) {
+    P.rect(0, 0, 46, 5, 'iron'); P.rect(0, 89, 46, 5, 'iron');
+    for (let x = 2; x < 44; x += 6) P.rect(x, 5, 2, 84, 'iron');
+    P.rect(0, 30, 46, 2, 'iron'); P.rect(0, 62, 46, 2, 'iron');
+    for (let x = 2; x < 44; x += 6) { P.put(x, 2, 'iron.3'); P.put(x, 91, 'iron.3'); }
+  } },
   bucket: { w: 14, h: 16, at: 'ground', draw(P) {
     P.ring(7, 5, 6, 5, 'iron'); for (let x = 0; x < 14; x++) for (let y = 5; y < 16; y++) P.clear(x, y);
     P.rows(5, 16, (y) => [1 + (y - 5) * 0.12, 13 - (y - 5) * 0.12], 'wood');
@@ -225,14 +232,26 @@ const PIECES = {
     P.rect(24, 1, 4, 1, 'bronze');
   } },
   urns: { w: 32, h: 20, at: 'ground', draw(P) {
-    const urn = (cx, h, rw) => { const y0 = 20 - h; P.rect(cx - 2, y0, 4, 2, 'clay'); P.rows(y0 + 2, 20, (y) => { const u = (y - y0 - 2) / (h - 2), hw = rw * Math.sin(Math.PI * (0.18 + u * 0.72)) + 1; return [cx - hw, cx + hw]; }, 'clay'); P.rect(cx - rw + 1, y0 + Math.round(h * 0.45), rw * 2 - 2, 1, 'clay.0'); };
-    urn(9, 19, 8); urn(24, 14, 6); urn(17, 10, 4);
+    // each a neck, a shoulder and a belly, with a band round it; the ones in front are outlined off the
+    // ones behind
+    const urn = (cx, h, rw, m) => {
+      const y0 = 20 - h, prof = (y) => { const u = (y - y0 - 2) / (h - 2), hw = rw * Math.sin(Math.PI * (0.18 + u * 0.72)) + 1; return [cx - hw, cx + hw]; };
+      P.rect(cx - 2, y0, 4, 2, m); P.rows(y0 + 2, 20, prof, m);
+      for (let y = y0 + 2; y < 20; y++) P.put(Math.round(prof(y)[0]) - 1, y, OUT);
+      P.put(cx - 3, y0, OUT);
+      P.rect(cx - rw + 1, y0 + Math.round(h * 0.45), rw * 2 - 2, 1, m + '.0');
+    };
+    urn(8, 19, 7, 'clay'); urn(26, 14, 5, 'clay'); urn(17, 10, 3, 'stone');
   } },
   // ---- the Rookery
-  nest: { w: 36, h: 12, at: 'ground', draw(P, r) {
-    P.ell(14, 4, 3, 3.5, '#d8d0bc'); P.ell(20, 4, 3, 3.5, '#cfc4ae'); P.put(13, 3, '#7a6a50'); P.put(21, 5, '#7a6a50');
-    P.rows(5, 12, (y) => { const u = (y - 5) / 7; return [1 + u * u * 6, 35 - u * u * 6]; }, 'wood');
-    for (let k = 0; k < 14; k++) { const x = 2 + r(k) * 30, y = 5 + r(20 + k) * 5; P.line(x, y, x + 4 + r(40 + k) * 4, y + (r(60 + k) - 0.5) * 3, r(80 + k) < 0.5 ? 'wood.3' : 'wood.0'); }
+  nest: { w: 36, h: 15, at: 'ground', draw(P, r) {
+    // the back rim, the eggs sitting in the hollow, then the front of the bowl over their lower halves
+    P.rows(4, 8, (y) => [3 + (8 - y), 33 - (8 - y)], 'wood');
+    P.ell(13, 6, 3.5, 4.5, 'bone'); P.ell(20, 5.5, 3.5, 4.5, 'bone'); P.ell(26, 7, 3, 3.5, 'bone');
+    for (const [x, y] of [[12, 4], [14, 7], [21, 3], [19, 6], [26, 6]]) P.put(x, y, '#7a6a50');
+    P.rows(8, 15, (y) => { const u = (y - 8) / 7; return [1 + u * u * 7, 35 - u * u * 7]; }, 'wood');
+    for (let k = 0; k < 16; k++) { const x = 2 + r(k) * 28, y = 8 + r(20 + k) * 5; P.line(x, y, x + 4 + r(40 + k) * 4, y + (r(60 + k) - 0.5) * 3, r(80 + k) < 0.5 ? 'wood.3' : 'wood.0'); }
+    for (let k = 0; k < 4; k++) { const x = 3 + r(90 + k) * 30; P.line(x, 7, x + (r(95 + k) - 0.5) * 8, 4 + r(99 + k) * 2, 'wood.2'); }
   } },
   perch: { w: 14, h: 60, at: 'ground', draw(P) {
     P.rect(5, 8, 4, 52, 'wood'); P.rect(0, 9, 14, 3, 'wood');
@@ -415,36 +434,42 @@ export function fungusArt(color, seed, up) {
   const v = ((Math.floor(seed * 7) % 5) + 5) % 5, key = color + v + up;
   let a = clusters.get(key);
   if (a) return a;
-  const W = 34, H = 24, P = new Pix(W, H), r = (k) => hash2(v * 61 + 5, k, 9157);
-  const body = mixHex(color, '#2a0820', 0.42), edge = mixHex(color, '#ffffff', 0.42), tip = mixHex(color, '#ffffff', 0.8), gill = mixHex(color, '#12020c', 0.72);
-  const stem = mixHex(color, '#efe2ea', 0.68), stemD = mixHex(stem, '#3a2030', 0.45);
+  const W = 40, H = 26, P = new Pix(W, H), r = (k) => hash2(v * 61 + 5, k, 9157);
+  const body = mixHex(color, '#2a0820', 0.5), shade = mixHex(color, '#14040e', 0.72), edge = mixHex(color, '#ffffff', 0.35), tip = mixHex(color, '#ffffff', 0.78);
+  const line = mixHex(color, '#05010a', 0.86), gill = mixHex(color, '#12020c', 0.8);
+  const stem = mixHex(color, '#efe2ea', 0.66), stemD = mixHex(stem, '#3a2030', 0.45);
+  // spread along the base, the tallest near the middle; the tall ones are drawn first (behind)
   const n = 6 + Math.floor(r(1) * 5), caps = [];
   for (let k = 0; k < n; k++) {
-    const big = k < 2, cx = W / 2 + (r(10 + k) - 0.5) * (big ? 10 : 26), h = big ? 9 + r(20 + k) * 9 : 3 + r(20 + k) * 9, rad = big ? 4 + r(30 + k) * 2.5 : 2 + r(30 + k) * 2.2;
+    const u = (k + 0.5) / n, cx = 4 + u * (W - 8) + (r(10 + k) - 0.5) * 3, mid = 1 - Math.abs(u - 0.5) * 2;
+    const h = 3 + mid * 9 + r(20 + k) * 6, rad = 2 + mid * 2 + r(30 + k) * 1.8;
     caps.push({ cx: Math.round(Math.max(rad + 1, Math.min(W - rad - 2, cx))), h: Math.round(Math.min(H - 6, h)), rad });
   }
   caps.sort((a2, b) => b.h - a2.h);
   const tips = [];
   const Y = (y) => (up > 0 ? y : H - 1 - y);    // drawn growing up, mirrored for a ceiling
+  const inCap = (x, y, c, top, ry, g = 0) => { const dx = (x - c.cx) / (c.rad + g), dy = (y + 0.5 - top) / (ry + g); return y <= top && dx * dx + dy * dy <= 1; };
   for (const c of caps) {
-    const base = H - 1, top = base - c.h, sw = c.rad > 4 ? 2 : 1;
-    for (let y = top; y <= base; y++) { P.put(c.cx, Y(y), stem); if (sw > 1) P.put(c.cx + 1, Y(y), stemD); }
-    const ry = Math.max(1.6, c.rad * 0.62);
-    for (let y = Math.floor(top - ry); y <= top; y++) for (let x = Math.floor(c.cx - c.rad); x <= Math.ceil(c.cx + c.rad); x++) {
-      const dx = (x + 0.5 - c.cx - 0.5) / c.rad, dy = (y + 0.5 - top) / ry;
-      if (dx * dx + dy * dy <= 1) P.put(x, Y(y), body);
+    const base = H - 1, top = base - c.h, ry = Math.max(1.6, c.rad * 0.65);
+    for (let y = top; y <= base; y++) { P.put(c.cx, Y(y), stem); if (c.rad > 3.5) P.put(c.cx + 1, Y(y), stemD); }
+    // a dark line round the cap first, so a cap in front stands off the one behind it
+    for (let y = Math.floor(top - ry - 1); y <= top + 1; y++) for (let x = Math.floor(c.cx - c.rad - 1); x <= Math.ceil(c.cx + c.rad + 1); x++) {
+      if (inCap(x, y, c, top + 1, ry, 1) && !inCap(x, y, c, top, ry)) P.put(x, Y(y), line);
     }
-    for (let x = Math.round(c.cx - c.rad); x <= Math.round(c.cx + c.rad); x++) P.put(x, Y(top + 1), gill);
+    for (let y = Math.floor(top - ry); y <= top; y++) for (let x = Math.floor(c.cx - c.rad); x <= Math.ceil(c.cx + c.rad); x++) {
+      if (inCap(x, y, c, top, ry)) P.put(x, Y(y), x > c.cx + c.rad * 0.35 ? shade : body);
+    }
+    for (let x = Math.round(c.cx - c.rad) + 1; x <= Math.round(c.cx + c.rad) - 1; x++) P.put(x, Y(top + 1), gill);
     // the lit edge: the cap's upper outline, its left half brightest
     for (let x = Math.floor(c.cx - c.rad); x <= Math.ceil(c.cx + c.rad); x++) {
-      let y = Math.floor(top - ry); while (y <= top && P.c[Y(y) * W + x] !== body) y++;
-      if (y <= top) P.put(x, Y(y), x <= c.cx ? edge : mixHex(edge, body, 0.45));
+      let y = Math.floor(top - ry); while (y <= top && !inCap(x, y, c, top, ry)) y++;
+      if (y <= top && x <= c.cx + 1) P.put(x, Y(y), edge);
     }
-    const ty = Math.floor(top - ry) + 1;
-    P.put(c.cx, Y(ty), tip); if (c.rad > 4) P.put(c.cx - 1, Y(ty), tip);
+    const ty = Math.floor(top - ry) + (inCap(c.cx, Math.floor(top - ry), c, top, ry) ? 0 : 1);
+    P.put(c.cx, Y(ty), tip); if (c.rad > 3.5) P.put(c.cx - 1, Y(ty), tip);
     tips.push([c.cx, Y(ty)]);
   }
-  a = { cv: P.canvas(v, { outline: mixHex(color, '#05010a', 0.88) }), w: W, h: H, tips, tip };
+  a = { cv: P.canvas(v, { outline: line }), w: W, h: H, tips, tip };
   clusters.set(key, a);
   return a;
 }

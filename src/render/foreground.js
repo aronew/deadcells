@@ -317,7 +317,6 @@ export class Foreground {
     this.level = level; this.pal = pal;
     const kit = FG_KIT[level.outdoor ? 'ruins' : pal.kit] || FG_KIT.hall, id = (level.biomeDef && level.biomeDef.id) || level.biome;
     this.kit = kit;
-    this.rimDefault = pal.rim || '#c8d0e0';
     this.frame = 0;
     this.rects = []; this.soft = []; this.actors = []; this.uses = [];
     this.scratch = makeCanvas(8, 8);
@@ -519,12 +518,13 @@ export class Foreground {
       const lx = l.x - this.ox, ly = l.y - this.oy, d = Math.hypot(lx - rx, ly - ry);
       if (d < bd && d < l.r * 2.2) { bd = d; best = l; }
     }
-    let dir = 6, col = this.rimDefault, k = 0.3;
-    if (best) {
-      const ang = Math.atan2(best.y - this.oy - ry, best.x - this.ox - rx);
-      dir = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
-      col = best.color; k = 0.6 * clamp(1.25 - bd / (best.r * 2), 0.4, 1);
-    }
+    // with no lamp near it a piece stays a plain silhouette: a rim in some default colour would be off the
+    // scene's palette
+    if (!best) { ctx.globalAlpha = 1; return; }
+    const ang = Math.atan2(best.y - this.oy - ry, best.x - this.ox - rx);
+    let dir = ((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8;
+    const col = best.color;
+    let k = 0.6 * clamp(1.25 - bd / (best.r * 2), 0.4, 1);
     // what stands at the bottom only ever catches light on its upper edges: a side light would outline
     // every blade and post, and the outline would float over the dark rock it stands in front of; the
     // band of weeds and fencing along the bottom is left a plain silhouette, its blades too fine to rim

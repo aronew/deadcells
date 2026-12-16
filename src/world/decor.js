@@ -103,21 +103,21 @@ const GALLOWS = new Set(['gallows']);
 const DRESS = {
   undercroft: { ground: ['coffin', 'urns', 'urns', 'coffin'], wall: ['loculus'] },
   rookery: { ground: ['crate', 'nest'], open: ['nest', 'perch', 'nest', 'crate'] },
-  sump: { ground: ['barrel', 'barrel'], wall: ['pipe', 'grate'] },
+  sump: { ground: ['barrel', 'barrel'], wall: ['pipe'] },
   founder: { ground: ['mould', 'bell', 'clay', 'tools', 'mould'] },
   foundry: { ground: ['crucible', 'slagcart', 'ingots', 'crucible'], ceil: ['chain'] },
   reliquary: { ground: ['case', 'candles', 'kneeler', 'case'] },
   chandlery: { ground: ['vat', 'tallow', 'vat'], wall: ['rack'] },
   gallows: { ground: ['barrel', 'notice'], open: ['gibbet', 'notice', 'barrel', 'gibbet'] },
   weir: { ground: ['sluice', 'sluice', 'barrel'], ceil: ['moss'], wallChance: 0 },
-  gaol: { ground: ['straw', 'celldoor', 'bucket', 'straw'], wall: ['bars', 'shackles'] },
+  gaol: { ground: ['straw', 'celldoor', 'cellbars', 'bucket', 'straw', 'cellbars'], wall: ['bars', 'shackles'] },
   bellframe: { ground: ['rope', 'timber', 'smallbell'], wall: ['pulley'] },
   crown: { ground: ['hammer', 'smallbell', 'rope'] },
   lull: { ground: ['bench', 'barrel'] },
 };
 // each piece's cells (wide, tall); its picture fits inside them
 const DRESS_SIZE = {
-  straw: [2, 1], celldoor: [2, 3], bucket: [1, 1], bars: [2, 2], shackles: [1, 2], mould: [3, 2], bell: [2, 2], clay: [2, 1], tools: [1, 3],
+  straw: [2, 1], celldoor: [2, 3], cellbars: [2, 4], bucket: [1, 1], bars: [2, 2], shackles: [1, 2], mould: [3, 2], bell: [2, 2], clay: [2, 1], tools: [1, 3],
   crucible: [2, 2], slagcart: [3, 2], ingots: [2, 1], sluice: [3, 3], moss: [2, 2], loculus: [3, 2], coffin: [3, 1], urns: [2, 1],
   nest: [2, 1], perch: [1, 3], crate: [1, 1], barrel: [1, 2], pipe: [2, 2], grate: [2, 2], case: [2, 2], candles: [1, 2], kneeler: [2, 1],
   vat: [3, 2], tallow: [2, 1], rack: [3, 2], gibbet: [2, 4], notice: [1, 3], rope: [2, 1], timber: [3, 1], smallbell: [2, 2], pulley: [1, 3],
@@ -347,10 +347,10 @@ export function dressLevel(level, biome, seed = level.seed) {
         }
       }
     }
-    // from the ceilings: one per ~90 cells of room, 6 cells apart, over 3 cells of clear air
+    // from the ceilings: one per ~160 cells of room (3 at most), 6 cells apart, over 3 cells of clear air
     if (DS.ceil) for (const r of level.rooms) {
       if (skip(r) || r.open) continue;
-      const want = Math.min(4, Math.round(r.w * r.h / 90)), got = [];
+      const want = Math.min(3, Math.round(r.w * r.h / 160)), got = [];
       const cands = [];
       for (let y = r.y + 1; y < r.y + r.h - 3; y++) for (let x = r.x + 1; x < r.x + r.w - 2; x++) {
         if (room(x, y) !== r) continue;

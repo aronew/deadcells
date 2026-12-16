@@ -162,7 +162,8 @@ export class Renderer {
   // (from the level's summed-area table) against how far it moves the view and how far it is from the
   // offset already held, so the view settles rather than hunts. The hero stays inside CAM.zone.
   leanOpen(g, tx, ty, clampX, clampY) {
-    const p = g.player, c = this.cam, Z = CAM.zone;
+    // (and the side he faces keeps the larger part of the view)
+    const p = g.player, c = this.cam, Z = p.facing > 0 ? [CAM.zone[0], 0.62, CAM.zone[2], CAM.zone[3]] : [0.38, CAM.zone[1], CAM.zone[2], CAM.zone[3]];
     const out = (h, lo, hi) => Math.max(0, lo - h, h - hi);
     const hx0 = out((p.x - tx) / VIEW_W, Z[0], Z[1]), hy0 = out((c.anchorY - ty) / VIEW_H, Z[2], Z[3]);
     const ox = c.offX || 0, oy = c.offY || 0;
