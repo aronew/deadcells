@@ -319,7 +319,7 @@ export class Enemy {
   // is a micro-stun of at most 0.1 s, shorter for each hit in a row, that blocks starting attacks.
   stagger(t, heavy) {
     if (this.dead) return;
-    if (heavy) { this.stun = Math.max(this.stun, t); this.g.fx.text(this.x, this.y - this.h - 10, 'STAGGERED', { color: '#ffd76a', size: 8 }); this.g.audio.play('break'); this.interrupt(); return; }
+    if (heavy) { this.stun = Math.max(this.stun, t); this.g.fx.text(this.x, this.y - this.h - 10, 'STAGGERED', { color: '#ffd76a', size: 9, target: this }); this.g.audio.play('break'); this.interrupt(); return; }
     if (this.atk || this.def.superArmor) return;
     const g = this.g;
     this.recentHits = g.time - this.lastFlinch < 1 ? this.recentHits + 1 : 0;
@@ -344,7 +344,7 @@ export class Enemy {
     this.breach = 0;
     this.stunFor(AI.breachStun);
     g.fx.slow(BREACH.slow, 0.4); g.fx.addShake(5);
-    g.fx.text(this.x, this.y - this.h - 10, 'BREACH', { color: '#ffd76a', size: 9 });
+    g.fx.text(this.x, this.y - this.h - 10, 'BREACH!', { color: '#ffb04a', size: 9, target: this });
     g.fx.ring(this.x, this.y - this.h / 2, { r: 34, color: '#ffd76a', life: 0.25, width: 3 });
     g.audio.play('break');
   }
@@ -355,7 +355,7 @@ export class Enemy {
     this.raged = true; this.enraged = true;
     this.interrupt(); this.stun = Math.max(this.stun, AI.enrageSelfStun);
     g.fx.ring(this.x, this.y - this.h / 2, { r: 90, color: '#ff5a5a', life: 0.4, width: 4 }); g.fx.addShake(7); g.audio.play('roar', 0.8);
-    g.fx.text(this.x, this.y - this.h - 12, 'ENRAGED', { color: '#ff7a6a', size: 9 });
+    g.fx.text(this.x, this.y - this.h - 12, 'ENRAGED', { color: '#ff7a6a', size: 9, target: this });
     if (!p.dead && Math.abs(p.x - this.x) < 3.5 * T && Math.abs(p.y - this.y) < 2 * T && p.invuln <= 0) {
       const d = Math.sign(p.x - this.x) || 1;
       p.bx = d * 320; p.vy = -180; p.hurtT = Math.max(p.hurtT, AI.enrageStunOthers);

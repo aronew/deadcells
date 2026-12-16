@@ -48,14 +48,14 @@ export function hitEnemy(g, e, h) {
   const cx = h.x ?? e.x, cy = h.y ?? (e.y - e.h * 0.55);
   // ---- shields
   if (e.blocks && e.blocks(h, dir) && !h.ignoreShield) {
-    if (h.breach) { e.guard = 0; e.stunFor(1.8); fx.text(e.x, e.y - e.h - 8, 'GUARD BROKEN', { color: '#ffd76a', size: 8 }); g.audio.play('break'); }
+    if (h.breach) { e.guard = 0; e.stunFor(1.8); fx.text(e.x, e.y - e.h - 8, 'GUARD BROKEN', { color: '#ffd76a', size: 9, target: e }); g.audio.play('break'); }
     else {
       e.guard += (h.poise || 20) * 1.1; e.guardFlash = 0.2;
       fx.sparks(cx - dir * 6, cy, Math.PI * (dir > 0 ? 1 : 0), 7, '#dfe8f4'); fx.stop(0.03);
       g.audio.play('clang');
       e.vx += dir * 30;
-      if (e.guard >= e.def.guard) { e.guard = 0; e.stunFor(1.6); fx.text(e.x, e.y - e.h - 8, 'GUARD BROKEN', { color: '#ffd76a', size: 8 }); g.audio.play('break'); }
-      else fx.text(e.x, e.y - e.h - 4, 'blocked', { color: '#9aa6b8', size: 7 });
+      if (e.guard >= e.def.guard) { e.guard = 0; e.stunFor(1.6); fx.text(e.x, e.y - e.h - 8, 'GUARD BROKEN', { color: '#ffd76a', size: 9, target: e }); g.audio.play('break'); }
+      else fx.text(e.x, e.y - e.h - 4, '\u26e8 BLOCKED', { color: '#dfe8f4', size: 7, target: e });
       if (e.def.boss) { if (!e.aggro) e.notice(); } else e.addThreat(h.dmg || 10, 50);
       return { blocked: true, dmg: 0 };
     }
@@ -117,10 +117,10 @@ export function hitEnemy(g, e, h) {
     // the last blow of a chain lands harder: the view punches in and time drags for a moment
     if (h.finisher && h.src === 'melee') { fx.bump(crit ? 0.03 : 0.02); fx.slow(0.09, 0.45); }
     g.audio.play(crit ? 'crit' : h.big ? 'hitHeavy' : 'hit');
-    fx.text(e.x, e.y - e.h - 2, dmg, { color: crit ? '#ffe066' : '#ffffff', size: crit ? 12 : 9, crit });
+    fx.text(e.x, e.y - e.h - 2, dmg, { color: crit ? '#ffe066' : '#ffffff', size: crit ? 12 : 9, crit, target: e });
   } else if (g.time - (e.dotTextT || 0) > 0.45) {
     e.dotTextT = g.time;
-    fx.text(e.x, e.y - e.h - 2, Math.max(1, Math.round(h.shown || dmg)), { color: h.color || '#ff9a7a', size: 7, vy: -40, life: 0.5 });
+    fx.text(e.x, e.y - e.h - 2, Math.max(1, Math.round(h.shown || dmg)), { color: h.color || '#ff9a7a', size: 7, target: e, channel: 'dot' });
   }
   // ---- what landing a blow gives back
   if (h.src === 'melee' || h.src === 'ranged') p.onWeaponHit(dmg);
@@ -168,7 +168,7 @@ export function hurtPlayer(g, h) {
   if (p.invuln > 0) {
     if (p.state === 'roll' && !p.perfectDodged && p.stateT <= MOVE.perfectDodge && h.src !== 'hazard' && h.src !== 'dot') {   // [m] 0.25 s window
       p.perfectDodged = true;
-      fx.text(p.x, p.y - 44, 'dodged', { color: '#bff5ee', size: 7, vy: -30 });
+      fx.text(p.x, p.y - 44, 'DODGED', { color: '#bff5ee', size: 7, target: p });
       if (p.perks.has('counterweight')) for (const s of p.skills) if (s) s.cd = Math.max(0, s.cd - 3);
       p.afterRoll = Math.max(p.afterRoll, 1.1);
     }
@@ -184,7 +184,7 @@ export function hurtPlayer(g, h) {
       fx.sparks(p.x + p.facing * 10, p.y - 20, p.facing > 0 ? 0 : Math.PI, 16, '#ffe9a8');
       fx.stop(0.11); fx.addShake(4); fx.bump(0.035); fx.light(p.x, p.y - 20, { r: 110, color: '#ffffff', life: 0.18 });
       g.audio.play('parry');
-      fx.text(p.x, p.y - 46, 'PARRY', { color: '#ffffff', size: 10 });
+      fx.text(p.x, p.y - 46, 'PARRY!', { color: '#ffffff', size: 10, target: p });
       if (h.attacker && !h.attacker.dead && !h.ranged && !h.attacker.def.boss) h.attacker.stunFor(1.7);
       if (h.attacker && h.attacker.def.boss && !h.ranged) { h.attacker.poise += 120; }
       if (hasAffix(shield, 'resound')) blast(g, p.x, p.y - 16, 70, 15 * itemMult(shield) * p.statMult(['resolve']), { status: { stun: 1.2 }, color: '#ffe9a8', item: shield, kb: 240 });
@@ -196,7 +196,7 @@ export function hurtPlayer(g, h) {
     const dmgB = Math.max(1, Math.round(h.dmg * (1 - absorb)));
     p.hp -= dmgB; p.bx = (p.bx || 0) + dir * 80; p.blockFlash = 0.2;
     fx.sparks(p.x + p.facing * 10, p.y - 20, p.facing > 0 ? 0 : Math.PI, 8, '#dfe8f4'); fx.stop(0.04); fx.addShake(2);
-    fx.text(p.x, p.y - 44, dmgB, { color: '#c8d2e0', size: 8 });
+    fx.text(p.x, p.y - 44, dmgB, { color: '#c8d2e0', size: 8, target: p, channel: 'block' });
     g.audio.play('clang');
     if (hasAffix(shield, 'thorns') && h.attacker && !h.attacker.dead) hitEnemy(g, h.attacker, { dmg: 18 * itemMult(shield) * p.statMult(['resolve']), src: 'skill', item: shield, poise: 40 });
     if (p.hp <= 0) p.hp = 1;
@@ -208,16 +208,16 @@ export function hurtPlayer(g, h) {
   const reduce = Math.min(DEFENCE.reduceCap, p.perks.has('tempered') ? 0.15 : 0);
   dmg *= 1 - reduce;
   if (h.src === 'hazard') dmg = Math.min(dmg, p.maxHp * DEFENCE.trapCap);
-  if (p.curse > 0 && h.src !== 'dot') { dmg = p.hp + p.barrier + 999; fx.text(p.x, p.y - 50, 'THE CURSE TAKES YOU', { color: '#ff5a8a', size: 9, life: 1.4 }); }
+  if (p.curse > 0 && h.src !== 'dot') { dmg = p.hp + p.barrier + 999; fx.text(p.x, p.y - 50, 'THE CURSE TAKES YOU', { color: '#ff5a8a', size: 9, life: 1.4, target: p }); }
   dmg = Math.max(1, Math.round(dmg));
   if (p.barrier > 0) { const a = Math.min(p.barrier, dmg); p.barrier -= a; dmg -= a; }
   // mercy: one blow cannot take you from healthy to dead
-  if (dmg >= p.hp && p.hp > p.maxHp * 0.3 && p.mercyT <= 0 && !(p.curse > 0)) { dmg = p.hp - 1; p.mercyT = 30; fx.text(p.x, p.y - 52, 'a breath from death', { color: '#ffd76a', size: 7, life: 1.2 }); }
+  if (dmg >= p.hp && p.hp > p.maxHp * 0.3 && p.mercyT <= 0 && !(p.curse > 0)) { dmg = p.hp - 1; p.mercyT = 30; fx.text(p.x, p.y - 52, '\u2665 SPARED', { color: '#ff6a5a', size: 9, life: 1.2, target: p }); }
   const before = p.hp;
   p.hp -= dmg;
   // statuses on the hero scale like enemy damage (bleed and burn bases are sized for the hero's weapons)
   if (h.status) applyStatus(p, h.status, 0.46 * (h.attacker && h.attacker.dmgMul ? h.attacker.dmgMul : SCALE.mobDamage(g.run.tier || 1)));
-  if (h.src === 'dot' && g.time - (p.dotTextT || 0) > 0.5) { p.dotTextT = g.time; fx.text(p.x, p.y - 42, dmg, { color: h.color || '#ff9a7a', size: 7, vy: -36, life: 0.5 }); }
+  if (h.src === 'dot' && g.time - (p.dotTextT || 0) > 0.5) { p.dotTextT = g.time; fx.text(p.x, p.y - 42, dmg, { color: h.color || '#ff9a7a', size: 7, target: p, channel: 'dot' }); }
   if (h.src !== 'dot') {
     p.rallyHit(before, dmg);
     p.invuln = 0.75; p.hurtT = 0.28; p.comboHits = 0;
@@ -226,7 +226,7 @@ export function hurtPlayer(g, h) {
     fx.blood(p.x, p.y - 20, dir > 0 ? 0 : Math.PI, 10, '#ff6a5a');
     fx.stop(0.09); fx.addShake(6); fx.flash('#ff3a3a', 0.28);
     g.audio.play('hurt'); g.input.rumble(0.8, 140);
-    fx.text(p.x, p.y - 44, dmg, { color: '#ff7a6a', size: 10 });
+    fx.text(p.x, p.y - 44, dmg, { color: '#ff7a6a', size: 10, target: p, channel: 'hurt' });
     p.unhit = 0;
     if (p.perks.has('ironhide') && p.barrierCd <= 0) { p.barrier = Math.round(p.maxHp * 0.1); p.barrierT = 4; p.barrierCd = 10; }
     g.run.hitsTaken++; g.run.noHitKills = 0;
@@ -236,7 +236,7 @@ export function hurtPlayer(g, h) {
       p.secondWindUsed = true; p.hp = Math.round(p.maxHp * 0.25); p.invuln = 2; p.rally = 0;
       fx.ring(p.x, p.y - 18, { r: 90, color: '#58d6c9', life: 0.5, width: 4 }); fx.flash('#58d6c9', 0.5);
       blast(g, p.x, p.y - 16, 90, 5, { status: { stun: 1.5 }, kb: 300 });
-      fx.text(p.x, p.y - 52, 'SECOND WIND', { color: '#58d6c9', size: 10, life: 1.4 });
+      fx.text(p.x, p.y - 52, 'SECOND WIND', { color: '#58d6c9', size: 10, life: 1.4, target: p });
     } else { p.hp = 0; p.die(h); }
   }
   return 'hit';

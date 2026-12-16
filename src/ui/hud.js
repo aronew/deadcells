@@ -9,23 +9,44 @@ import { promptFor } from '../core/input.js';
 import { DIFFICULTY } from '../world/world.js';
 import { VIEW_W, VIEW_H } from '../render/renderer.js';
 import { makeCanvas, art, itemArtKey } from '../render/art.js';
+import { drawPixelText, textWidth, FONT_H } from './pixelfont.js';
 
-const UI_FONT = '"Trebuchet MS", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
-const TITLE_FONT = 'Georgia, "Palatino Linotype", "Times New Roman", serif';
+// Two faces, used everywhere: Knell, the pixel display face (ui/pixelfont.js), for titles, headings,
+// numbers, key caps and every word that floats over a fight; and one sans stack for sentences. The
+// stack only names sans faces and ends on the generic sans, so it can never land on a default serif.
+const UI_FONT = 'Inter, "Segoe UI", "Helvetica Neue", Helvetica, Arial, "Liberation Sans", "DejaVu Sans", sans-serif';
 const INK = '#e8edf4', DIM = '#8f9bb0', GOLD = '#ffd76a', TEAL = '#58d6c9', PANEL = 'rgba(8,11,17,0.9)';
+const OUTLINE = '#0b0710';
+// legacy text sizes asked for the title kind, as display-face scales (view units per font pixel)
+const titleU = (size) => (size >= 24 ? 2 : size >= 16 ? 1.5 : size >= 8.5 ? 1 : 0.5);
+// float debris never reaches the screen: anything with three or more decimals is shown whole
+const tidy = (str) => String(str).replace(/\d+\.\d{3,}/g, (m) => String(Math.round(Number(m))));
+// a colour as a lit-top gradient for the display face
+const ramp = (col, lift = 0.45, drop = 0.12) => [mixHex(col, '#ffffff', lift), mixHex(col, '#000000', drop)];
 
 export class Hud {
   constructor(canvas) {
     this.cv = canvas; this.ctx = canvas.getContext('2d'); this.s = 2;
     this.pulses = {}; this.mini = null; this.miniT = 0; this.miniLevel = null; this.hpLag = 1; this.bossLag = 1;
+    this.bannerSeen = new WeakMap(); this.hint = null; this.hintUsed = {}; this.beat = 0; this.lastMercy = 0;
   }
   pulse(k) { this.pulses[k] = 1; }
 
   // ---- primitives (coordinates in 640x360 view units)
-  font(size, kind = 'ui') { this.ctx.font = `${kind === 'title' ? '' : 'bold '}${Math.max(7, Math.round(size * this.s))}px ${kind === 'title' ? TITLE_FONT : UI_FONT}`; }
+  font(size) { this.ctx.font = `bold ${Math.max(7, Math.round(size * this.s))}px ${UI_FONT}`; }
+  // the display face: u view units per font pixel, snapped to whole device pixels so it stays crisp
+  px(u) { return Math.max(1, Math.round(u * this.s)); }
+  display(str, x, y, u, color = INK, align = 'left', alpha = 1, o = {}) {
+    if (alpha <= 0.003) return 0;
+    const fill = Array.isArray(color) ? color : ramp(color);
+    return drawPixelText(this.ctx, tidy(str), x * this.s, y * this.s, this.px(u), { fill, outline: o.outline ?? OUTLINE, align, alpha, spacing: o.spacing, shadow: o.shadow, rot: o.rot }) / this.s;
+  }
+  dwidth(str, u, spacing = 1) { return textWidth(str, spacing) * this.px(u) / this.s; }
   text(str, x, y, size, color = INK, align = 'left', kind = 'ui', alpha = 1) {
+    if (kind === 'title') return this.display(str, x, y, titleU(size), color, align, alpha);
     const c = this.ctx, S = this.s;
-    this.font(size, kind); c.textAlign = align; c.textBaseline = 'alphabetic';
+    str = tidy(str);
+    this.font(size); c.textAlign = align; c.textBaseline = 'alphabetic';
     c.globalAlpha = alpha * 0.8; c.fillStyle = '#000000'; c.fillText(str, x * S + Math.max(1, S * 0.5), y * S + Math.max(1, S * 0.6));
     c.globalAlpha = alpha; c.fillStyle = color; c.fillText(str, x * S, y * S);
     c.globalAlpha = 1;
@@ -43,7 +64,7 @@ export class Hud {
     if (cur) lines.push(cur);
     return lines;
   }
-  width(str, size, kind = 'ui') { this.font(size, kind); return this.ctx.measureText(str).width / this.s; }
+  width(str, size, kind = 'ui') { if (kind === 'title') return this.dwidth(str, titleU(size)); this.font(size); return this.ctx.measureText(tidy(str)).width / this.s; }
   icon(item, x, y, scale = 1) {
     const im = art('icon/' + itemArtKey(item));
     if (im) { const box = 19 * scale, k = box / Math.max(im.width, im.height); this.img(im, x - im.width * k / 2, y - im.height * k / 2, im.width * k, im.height * k); return; }
@@ -100,16 +121,19 @@ export class Hud {
     return true;
   }
   framedPanel(x, y, w, h, border, fill, cs) { if (!this.ornate(x, y, w, h, cs || clamp(Math.min(w, h) * 0.2, 10, 24))) this.panel(x, y, w, h, border, fill); }
-  key(label, x, y, size = 6) {
-    const w = Math.max(11, this.width(label, size) + 6);
-    this.rect(x - w / 2, y - size - 2, w, size + 5, '#0b0f16', 0.92); this.rect(x - w / 2, y + 2, w, 1, '#3a4a60');
-    this.text(label, x, y, size, '#dfe8f4', 'center');
+  // a key cap: the label in the display face on a small dark cap with a lit lower lip
+  key(label, x, y, size = 6, alpha = 1) {
+    const u = 0.5, lw = this.dwidth(label, u), ch = FONT_H * this.px(u) / this.s, w = Math.max(10, lw + 6), top = y - ch - 2;
+    this.rect(x - w / 2, top, w, ch + 4.5, '#0b0f16', 0.92 * alpha); this.rect(x - w / 2, top + ch + 3.5, w, 1, '#3a4a60', alpha);
+    this.rect(x - w / 2, top, w, 0.5, '#566782', 0.6 * alpha);
+    this.display(label, x, y, u, ['#ffffff', '#c8d2e0'], 'center', alpha);
     return w;
   }
 
   // ---- frame
   draw(g, dt) {
     const c = this.ctx;
+    this.dt = dt;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.cv.width, this.cv.height);
     for (const k in this.pulses) this.pulses[k] = Math.max(0, this.pulses[k] - dt * 3);
@@ -121,10 +145,10 @@ export class Hud {
       if (!g.menu && !g.mapOpen) this.prompt(g);
       this.timedClock(g);
       if (g.reading && !g.menu && !g.mapOpen) this.reading(g.reading);
-      this.lowHealth(g);
+      this.lowHealth(g, dt);
     }
     this.toasts(g);
-    if (g.banner && !g.menu && !g.mapOpen) this.banner(g.banner);
+    if (g.banner && !g.menu && !g.mapOpen) this.banner(g.banner, g);
     if (g.mapOpen) this.fullMap(g);
     if (g.menu) this.menu(g);
     if (g.state === 'title') this.title(g);
@@ -133,12 +157,37 @@ export class Hud {
     if (g.transition) { const tr = g.transition, k = tr.t / tr.dur; this.rect(0, 0, VIEW_W, VIEW_H, '#000000', clamp(k < 0.5 ? k * 2.2 : (1 - k) * 2.2, 0, 1)); }
   }
 
+  // Floating combat text (laid out by Fx: lanes, merging, stacking). Numbers pop 1 -> 1.6 -> 1 over
+  // about six frames each time their total grows; crits are bigger, orange-yellow, tilted, and hold the
+  // peak for four frames. Words pop in from small and sit in their own band. All in the display face
+  // with a crisp dark outline, scaled by whole device pixels.
   worldTexts(g) {
-    const R = g.renderer;
+    const R = g.renderer, c = this.ctx, S = this.s, pops = this.pops || (this.pops = new WeakMap());
     for (const t of g.fx.texts) {
-      const [x, y] = R.toScreen(t.x, t.y), k = t.life / t.max;
-      const pop = t.crit ? 1 + 0.5 * clamp((k - 0.8) * 5, 0, 1) : 1;
-      this.text(t.str, x, y, t.size * pop, t.color, 'center', 'ui', clamp(k * 3, 0, 1));
+      // the pop runs on the real clock, so it plays out during hit-stop instead of waiting for it
+      let st = pops.get(t);
+      if (!st || st.hits !== t.hits) { st = { hits: t.hits, age: 0 }; pops.set(t, st); } else st.age += this.dt || 0;
+      const [x, y] = R.toScreen(t.wx, t.wy), age = st.age;
+      let k = 1, rot = 0, a = clamp(t.life / 0.22, 0, 1);
+      if (t.lane === 'num') {
+        const up = 0.034, hold = t.crit ? 0.067 : 0, down = 0.066;
+        const pk = age < up ? age / up : age < up + hold ? 1 : Math.max(0, 1 - (age - up - hold) / down);
+        k = 1 + 0.6 * pk; rot = t.rot * (0.6 + 0.4 * pk);
+      } else {
+        k = age < 0.05 ? 0.5 + age / 0.05 * 0.7 : age < 0.11 ? 1.2 - (age - 0.05) / 0.06 * 0.2 : 1;
+        a *= clamp(age / 0.03, 0, 1);
+      }
+      const base = Math.max(1, Math.round(t.u * S)), px = Math.max(1, Math.round(base * k));
+      // scale about the middle of the text, not its baseline
+      const cy = y * S - FONT_H * base / 2, by = cy + FONT_H * px / 2;
+      const col = t.color;
+      const fill = t.lane === 'word' ? ramp(col, 0.55, 0.05)
+        : t.channel === 'crit' ? ['#fff8b8', '#ff9416']
+        : t.channel === 'hurt' ? ['#ffc0b0', '#e8302a']
+        : t.channel === 'hit' ? ['#ffffff', '#cdd6e4']
+        : ramp(col, 0.4, 0.05);
+      const outline = t.channel === 'crit' ? '#2e0c00' : t.channel === 'hurt' ? '#2a0508' : OUTLINE;
+      drawPixelText(c, t.str, x * S, by, px, { fill, outline, align: 'center', alpha: a, rot });
     }
   }
 
@@ -156,7 +205,7 @@ export class Hud {
     if (p.barrier > 0) this.rect(x, y + h - 2, w * clamp(p.barrier / p.maxHp, 0, 1), 2, '#c8d2e0');
     // the frame's slot runs from source x 63 to 565 and y 33 to 52 (at half scale: 9.5 units tall)
     if (framed) this.hslice('ui/hpbar', x - 31.5, y - 16.75, w + 31.5 + 17.5, 0.5, [76, 300, 336, 552]);
-    this.text(`${Math.max(0, Math.ceil(p.hp))} / ${p.maxHp}`, x + w / 2, y + 7.6, 6.5, '#ffffff', 'center');
+    this.display(`${Math.max(0, Math.ceil(p.hp))} / ${Math.round(p.maxHp)}`, x + w / 2, y + 7, 0.5, ['#ffffff', '#f0d8d0'], 'center');
     // flasks
     const flaskArt = art('icon/flask'), fx = x + w + (framed ? 24 : 9);
     for (let i = 0; i < p.flaskMax; i++) {
@@ -165,17 +214,17 @@ export class Hud {
       this.rect(fx0, y - 1, 9, 11, '#05070b', 0.9); this.rect(fx0 + 3, y - 3, 3, 3, '#05070b', 0.9);
       this.rect(fx0 + 1, y, 7, 9, full ? TEAL : '#1c2630'); if (full) this.rect(fx0 + 2, y + 1, 2, 3, '#c8fff6');
     }
-    this.text(promptFor(g.input, 'heal'), fx + p.flaskMax * 13 + 2, y + 8, 5.5, DIM);
+    this.display(promptFor(g.input, 'heal'), fx + p.flaskMax * 13 + 2, y + 8, 0.5, ['#a8b4c6', '#7a869a']);
     // scrolls read
     let sx = x, sy = framed ? y + 24 : y + 15;
     for (const id of ['fervor', 'cunning', 'resolve']) {
       if (!this.img('icon/scroll_' + id, sx - 2, sy - 2.5, 11, 9)) this.rect(sx, sy, 5, 5, STATS[id].color);
-      this.text(String(p.stats[id]), sx + 11, sy + 5.5, 6.5, INK);
+      this.display(String(Math.round(p.stats[id])), sx + 11, sy + 6, 0.5, ['#ffffff', '#c8d2e0']);
       sx += 27;
     }
-    if (p.curse > 0) this.text(`CURSED  ${p.curse}`, sx + 4, sy + 5.5, 6.5, '#ff5a8a', 'left', 'ui', 0.75 + Math.sin(g.realTime * 8) * 0.25);
+    if (p.curse > 0) this.display(`CURSED ${p.curse}`, sx + 4, sy + 6, 0.5, '#ff5a8a', 'left', 0.75 + Math.sin(g.realTime * 8) * 0.25);
     let ix = x;
-    for (const [on, col, name] of [[p.st.burn > 0, '#ff8a3a', 'BURNING'], [p.st.poison > 0, '#9dff6a', 'POISONED'], [p.st.bleed > 0, '#e0405a', 'BLEEDING']]) if (on) { this.text(name, ix, sy + 16, 5.5, col); ix += this.width(name, 5.5) + 8; }
+    for (const [on, col, name] of [[p.st.burn > 0, '#ff8a3a', 'BURNING'], [p.st.poison > 0, '#9dff6a', 'POISONED'], [p.st.bleed > 0, '#e0405a', 'BLEEDING']]) if (on) { this.display(name, ix, sy + 16, 0.5, col); ix += this.dwidth(name, 0.5) + 8; }
   }
 
   slots(g) {
@@ -203,24 +252,27 @@ export class Hud {
         if (it.def.kind === 'skill' && it.cd > 0) {
           const k = clamp(it.cd / it.def.cd, 0, 1);
           this.rect(x + 1, y + 1 + (sz - 2) * (1 - k), sz - 2, (sz - 2) * k, '#05070b', 0.78);
-          this.text(it.cd.toFixed(it.cd < 3 ? 1 : 0), x + sz / 2, y + sz / 2 + 3, 8, '#ffffff', 'center');
+          this.display(it.cd < 3 ? it.cd.toFixed(1) : String(Math.ceil(it.cd)), x + sz / 2, y + sz / 2 + 4.5, 1, ['#ffffff', '#c8d2e0'], 'center');
         }
         const lv = it.level + 2 * (it.quality || 0);   // quality upgrades count as two levels
-        if (lv > 1) this.text('+' + (lv - 1), x + sz - 2, y + 8, 5.5, GOLD, 'right');
+        if (lv > 1) this.display('+' + (lv - 1), x + sz - 2, y + 7.5, 0.5, GOLD, 'right');
       }
-      this.key(promptFor(g.input, act), x + sz / 2, y + sz + 8, 5.5);
+      this.key(promptFor(g.input, act), x + sz / 2, y + sz + 7.5, 5.5);
     });
   }
 
   purse(g) {
     const p = g.player, x = VIEW_W - 10, y = art('ui/mapframe') ? 112 : 92;
     const b = this.pulses.brass || 0, r = this.pulses.res || 0;
-    const bw = this.width(String(p.brass), 8 + b * 2), rw = this.width(String(p.resonance), 8 + r * 2);
-    this.text(String(p.brass), x, y, 8 + b * 2, '#f0c860', 'right');
+    // the counts in the display face; a pickup makes them jump a size for a moment
+    const bu = b > 0.5 ? 1.5 : 1, ru = r > 0.5 ? 1.5 : 1;
+    const brass = String(Math.round(p.brass)), res = String(Math.round(p.resonance));
+    const bw = this.dwidth(brass, bu), rw = this.dwidth(res, ru);
+    this.display(brass, x, y, bu, ['#fff0b0', '#e0a83a'], 'right');
     if (!this.img('icon/brass', x - bw - 12 - b, y - 8 - b / 2, 9 + b, 9.4 + b)) this.rect(x - bw - 9, y - 6, 5, 5, '#e0a83a');
-    this.text(String(p.resonance), x, y + 13, 8 + r * 2, TEAL, 'right');
+    this.display(res, x, y + 13, ru, ['#c8fff6', TEAL], 'right');
     if (!this.img('icon/res', x - rw - 10 - r, y + 3.5 - r / 2, 6 + r, 10 + r)) this.rect(x - rw - 9, y + 7, 5, 5, TEAL);
-    if (g.meta.resonance > 0) this.text(`banked ${g.meta.resonance}`, x, y + 22, 5, DIM, 'right');
+    if (g.meta.resonance > 0) this.text(`banked ${Math.round(g.meta.resonance)}`, x, y + 22, 5, DIM, 'right');
   }
 
   // [m] a timed door still open somewhere in this level: how long it has left on the run clock
@@ -230,7 +282,7 @@ export class Hud {
     const left = Math.max(0, d.minutes * 60 - g.run.time);
     const x = VIEW_W - 10, y = (art('ui/mapframe') ? 112 : 92) + (g.meta.resonance > 0 ? 34 : 27);
     const urgent = left < 30, a = urgent ? 0.6 + Math.sin(g.realTime * 10) * 0.4 : 0.9;
-    this.text(`TIMED DOOR ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`, x, y, 6, urgent ? '#ff7a5a' : GOLD, 'right', 'ui', a);
+    this.display(`TIMED DOOR ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`, x, y, 0.5, urgent ? '#ff7a5a' : GOLD, 'right', a);
   }
 
   // a lore stone's lines, until the hero walks off
@@ -291,14 +343,17 @@ export class Hud {
     this.rect(x + w / 2 - 1.5, y + h / 2 - 1.5, 3, 3, '#ffffff', 0.6 + Math.sin(g.realTime * 8) * 0.4);
     // the frame's window is source x 25..465, y 55..448
     if (framed) { const k = w / 440; this.vslice('ui/mapframe', x - 25 * k, y - 55 * k, 480 * k, h + (55 + 33) * k, k, [80, 430]); }
-    this.text(promptFor(g.input, 'map'), x + 4, y + h - 4, 5, DIM);
+    this.display(promptFor(g.input, 'map'), x + 4, y + h - 3.5, 0.5, ['#a8b4c6', '#7a869a']);
   }
 
   bossBar(g, dt) {
     const framed = !!art('ui/bossbar'), bh = framed ? 9 : 6;
     const b = g.boss, w = 300, x = (VIEW_W - w) / 2, y = VIEW_H - (framed ? 30 : 26), frac = clamp(b.hp / b.maxHp, 0, 1);
     this.bossLag = Math.max(frac, lerp(this.bossLag, frac, 1 - Math.exp(-dt * 2.5)));
-    this.text(b.def.name, VIEW_W / 2, framed ? y - 30 : y - 5, 9, INK, 'center', 'title');
+    // the name sits on the bar only once the title card has gone, fading in after it
+    const q = g.banner ? this.bannerAge(g.banner, g) : null;
+    const la = q && q.isCard ? clamp((q.age - q.life) / 0.35, 0, 1) : 1;
+    if (la > 0) this.display(b.def.name, VIEW_W / 2, framed ? y - 27 : y - 5, 1, ['#f8eedc', '#c8a878'], 'center', la, { spacing: 2 });
     if (!framed) this.rect(x - 2, y - 2, w + 4, 10, '#05070b', 0.92);
     this.rect(x, y, w, bh, '#1a1216'); this.rect(x, y, w * this.bossLag, bh, '#f0e2b8'); this.rect(x, y, w * frac, bh, b.enraged ? '#ff7a2a' : '#c8402e'); this.rect(x, y, w * frac, 1.5, '#ff9a8a', 0.7);
     const marks = b.type === 'founder' ? [0.55] : [0.66, 0.33];
@@ -307,7 +362,7 @@ export class Hud {
     if (!b.stun && pz > 0.02) this.rect(x, y + bh - 1.5, w * pz, 1.5, GOLD, 0.9);
     // the frame's slot is source x 59..782, y 73..112; it is drawn so the slot wraps the bar
     if (framed) { const k = (bh + 4) / 39; this.hslice('ui/bossbar', x - 59 * k, y - 2 - 73 * k, w + (59 + 58) * k, k, [72, 345, 495, 768]); }
-    if (b.stun > 0) this.text('STAGGERED', VIEW_W / 2, y + (framed ? 24 : 16), 6, GOLD, 'center');
+    if (b.stun > 0) this.display('STAGGERED', VIEW_W / 2, y + (framed ? 24 : 16), 0.5, GOLD, 'center', 0.75 + Math.sin(g.realTime * 10) * 0.25);
   }
 
   prompt(g) {
@@ -334,33 +389,106 @@ export class Hud {
     this.text(label, x + 8 + kwid, y, 6.5, INK);
   }
 
-  lowHealth(g) {
-    const p = g.player, f = p.hp / p.maxHp;
-    if (f > 0.3 || p.dead) return;
-    const c = this.ctx, W = this.cv.width, H = this.cv.height, a = (0.3 - f) / 0.3 * (0.35 + Math.sin(g.realTime * 6) * 0.12);
-    const gr = c.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, W * 0.7);
-    gr.addColorStop(0, 'rgba(180,20,20,0)'); gr.addColorStop(1, `rgba(180,20,20,${clamp(a, 0, 0.6)})`);
+  // A heartbeat in the edges of the screen: a slow lub-dub while life is under 30%, and a few hard
+  // fast beats when a blow that should have killed is survived (the mercy rule). Only the edges redden.
+  lowHealth(g, dt) {
+    const p = g.player;
+    if (p.mercyT > this.lastMercy + 1) this.beat = 1.6;
+    this.lastMercy = p.mercyT;
+    this.beat = Math.max(0, this.beat - dt);
+    const f = p.hp / p.maxHp, low = p.dead ? 0 : clamp((0.3 - f) / 0.3, 0, 1);
+    if (low <= 0 && this.beat <= 0) return;
+    const spared = this.beat > 0, period = spared ? 0.5 : 1.0 - low * 0.3;
+    const ph = ((spared ? 1.6 - this.beat : g.realTime) % period) / period;
+    const bump = (c0, w) => Math.exp(-(((ph - c0) / w) ** 2));
+    const thump = Math.max(bump(0.04, 0.05), 0.65 * bump(0.24, 0.06), bump(1.04, 0.05));
+    const strength = spared ? Math.max(low, clamp(this.beat / 0.6, 0, 1)) : low;
+    const a = clamp(strength * (0.2 + 0.5 * thump), 0, 0.62);
+    const c = this.ctx, W = this.cv.width, H = this.cv.height;
+    const gr = c.createRadialGradient(W / 2, H / 2, H * (0.4 - 0.06 * thump), W / 2, H / 2, W * 0.56);
+    gr.addColorStop(0, 'rgba(150,10,16,0)'); gr.addColorStop(0.6, `rgba(170,14,20,${(a * 0.45).toFixed(3)})`); gr.addColorStop(1, `rgba(200,20,24,${a.toFixed(3)})`);
     c.fillStyle = gr; c.fillRect(0, 0, W, H);
   }
 
   toasts(g) {
+    this.trackHint(g);
     g.toasts.forEach((t, i) => {
-      const a = clamp(Math.min(t.t, t.max - t.t) * 3, 0, 1), y = VIEW_H - 62 - (g.toasts.length - 1 - i) * 14;
-      const w = this.width(t.text, 7) + 16;
-      this.rect((VIEW_W - w) / 2, y - 9, w, 13, '#05070b', 0.7 * a);
+      const a = clamp(Math.min(t.t, t.max - t.t) * 3, 0, 1), y = VIEW_H - 62 - (g.toasts.length - 1 - i) * 16;
+      if (t.controls) { this.controlsHint(g, t, y, a); return; }
+      const w = this.width(t.text, 7) + 18;
+      this.rect((VIEW_W - w) / 2, y - 9.5, w, 14, '#05070b', 0.74 * a);
+      this.rect((VIEW_W - w) / 2 + 3, y - 9.5, w - 6, 0.6, GOLD, 0.35 * a);
       this.text(t.text, VIEW_W / 2, y, 7, INK, 'center', 'ui', a);
     });
   }
 
-  banner(b) {
-    const a = clamp(Math.min(b.t, 1) * 1.4, 0, 1), y = 84;
-    const w = Math.max(this.width(b.title, 20, 'title'), this.width(b.sub || '', 7.5)) + 60;
+  // The first-runs control hint: one key cap per action. Each action drops out of the row once the
+  // hero has done it, and the hint goes once moving, jumping, rolling and striking have all been done
+  // (or when its 12 s run out).
+  hintActions(g) {
+    const P = (a) => promptFor(g.input, a);
+    return [['move', [P('left'), P('right')], 'move'], ['jump', [P('jump')], 'jump'], ['roll', [P('roll')], 'roll'], ['attack', [P('attack')], 'strike'], ['interact', [P('interact')], 'take']];
+  }
+  trackHint(g) {
+    const t = g.toasts.find((q) => q.controls);
+    if (!t) { this.hint = null; return; }
+    if (this.hint !== t) { this.hint = t; this.hintUsed = {}; this.hintFade = {}; }
+    if (g.state !== 'play' || g.menu || g.mapOpen) return;
+    const H = g.input.held, p = g.player, u = this.hintUsed;
+    if (H.left || H.right) u.move = true;
+    if (H.jump) u.jump = true;
+    if (H.roll || p.state === 'roll') u.roll = true;
+    if (H.attack || p.atk) u.attack = true;
+    if (H.interact) u.interact = true;
+    if (u.move && u.jump && u.roll && u.attack) t.t = Math.min(t.t, 0.5);
+  }
+  controlsHint(g, t, y, a) {
+    const items = this.hintActions(g), f = this.hintFade, gap = 9, dt = this.dt || 1 / 60;
+    // each item's share of the row eases away once used
+    for (const [id] of items) f[id] = this.hintUsed[id] ? Math.max(0, (f[id] ?? 1) - dt * 4) : 1;
+    const parts = items.map(([id, keys, label]) => {
+      const kw = keys.reduce((s, k) => s + Math.max(10, this.dwidth(k, 0.5) + 6) + 2, -2), lw = this.width(label, 6.5);
+      return { id, keys, label, kw, w: (kw + 4 + lw) * easeOut(f[id]), k: f[id] };
+    }).filter((q) => q.k > 0.01);
+    if (!parts.length) return;
+    const total = parts.reduce((s, q) => s + q.w, 0) + gap * (parts.length - 1) + 16;
+    this.rect((VIEW_W - total) / 2, y - 10.5, total, 15, '#05070b', 0.74 * a);
+    this.rect((VIEW_W - total) / 2 + 3, y - 10.5, total - 6, 0.6, GOLD, 0.35 * a);
+    let x = (VIEW_W - total) / 2 + 8;
+    for (const q of parts) {
+      const qa = a * q.k * q.k;
+      let kx = x;
+      for (const k of q.keys) { const kw = Math.max(10, this.dwidth(k, 0.5) + 6); this.key(k, kx + kw / 2, y, 5.5, qa); kx += kw + 2; }
+      this.text(q.label, x + q.kw + 4, y, 6.5, INK, 'left', 'ui', qa);
+      x += q.w + gap;
+    }
+  }
+
+  // How long a banner has been up and how long it stays. A boss's title card stays 2.5 s, then
+  // the name lives only on the boss bar.
+  bannerAge(b, g) {
+    let t0 = this.bannerSeen.get(b); if (t0 === undefined) { t0 = b.t; this.bannerSeen.set(b, t0); }
+    const isCard = !!(b.boss && g.boss && !g.boss.dead && b.title === g.boss.def.name);
+    return { age: t0 - b.t, life: isCard ? Math.min(t0, 2.5) : t0, isCard };
+  }
+  banner(b, g) {
+    const { age, life, isCard } = this.bannerAge(b, g);
+    if (age >= life) return;
+    const a = clamp(age / 0.25, 0, 1) * clamp((life - age) / 0.45, 0, 1), y = isCard ? 92 : 84;
+    const u = isCard ? 2 : 1.5, sp = isCard ? 2 : 1;
+    // the title settles from a little larger as it fades in
+    const tw = this.dwidth(b.title, u, sp), w = Math.max(tw, this.width(b.sub || '', 7.5)) + 80;
     const c = this.ctx, S = this.s, gr = c.createLinearGradient((VIEW_W - w) / 2 * S, 0, (VIEW_W + w) / 2 * S, 0);
-    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.25, `rgba(0,0,0,${0.6 * a})`); gr.addColorStop(0.75, `rgba(0,0,0,${0.6 * a})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
-    c.fillStyle = gr; c.fillRect((VIEW_W - w) / 2 * S, (y - 22) * S, w * S, 40 * S);
-    this.text(b.title, VIEW_W / 2, y, 20, b.boss ? '#ff9a7a' : '#f4ecd8', 'center', 'title', a);
-    this.rect(VIEW_W / 2 - 40, y + 4, 80, 0.8, b.boss ? '#ff9a7a' : GOLD, a * 0.8);
-    if (b.sub) this.text(b.sub, VIEW_W / 2, y + 14, 7.5, '#c8d2e0', 'center', 'ui', a);
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.22, `rgba(0,0,0,${0.62 * a})`); gr.addColorStop(0.78, `rgba(0,0,0,${0.62 * a})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    const th = FONT_H * this.px(u) / S;
+    c.fillStyle = gr; c.fillRect((VIEW_W - w) / 2 * S, (y - th - 12) * S, w * S, (th + 34) * S);
+    const fill = b.boss ? ['#ffd8c0', '#d8402e'] : ['#fff6dc', '#d8a850'];
+    this.display(b.title, VIEW_W / 2, y, u, fill, 'center', a, { spacing: sp });
+    // a rule under it that draws outward from the middle
+    const rw = (tw * 0.5 + 10) * easeOut(clamp(age / 0.5, 0, 1)), col = b.boss ? '#ff7a5a' : GOLD;
+    this.rect(VIEW_W / 2 - rw, y + 5, rw * 2, 0.8, col, a * 0.85);
+    this.rect(VIEW_W / 2 - 2, y + 4, 4, 2.8, col, a);
+    if (b.sub) this.text(b.sub, VIEW_W / 2, y + 17, 7.5, '#c8d2e0', 'center', 'ui', a);
   }
 
   fullMap(g) {
@@ -369,7 +497,7 @@ export class Hud {
     this.rect(0, 0, VIEW_W, VIEW_H, '#04060a', 0.86);
     const side = 150, mw = VIEW_W - side - 30, mh = VIEW_H - 60;
     const z = Math.min(mw / L.w, mh / L.h, 5), ox = 15 + (mw - L.w * z) / 2, oy = 40 + (mh - L.h * z) / 2;
-    this.text(g.biome.name, 15, 24, 14, '#f4ecd8', 'left', 'title');
+    this.display(g.biome.name, 15, 26, 1.5, ['#fff6dc', '#d8a850'], 'left', 1, { spacing: 2 });
     this.text(tp ? `Choose a waystone  ·  ${promptFor(g.input, 'left')}/${promptFor(g.input, 'right')} select  ·  ${promptFor(g.input, 'confirm')} travel  ·  ${promptFor(g.input, 'cancel')} close` : `${promptFor(g.input, 'map')} / ${promptFor(g.input, 'cancel')} close`, 15, VIEW_H - 8, 6, DIM);
     c.imageSmoothingEnabled = false;
     c.drawImage(this.mini, ox * S, oy * S, L.w * z * S, L.h * z * S);
@@ -384,14 +512,14 @@ export class Hud {
     // the sexton's ledger
     const x = VIEW_W - side - 6; let y = 24;
     this.framedPanel(x - 6, 10, side + 2, VIEW_H - 30, '#2c3648', PANEL, 18);
-    this.text('LEDGER', x, y, 7, GOLD); y += 12;
+    this.display('LEDGER', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 12;
     for (const id of ['fervor', 'cunning', 'resolve']) { if (!this.img('icon/scroll_' + id, x - 2, y - 7, 10, 8)) this.rect(x, y - 5, 5, 5, STATS[id].color); this.text(`${STATS[id].name}  ${p.stats[id]}`, x + 11, y, 6.5, INK); y += 9; }
-    y += 4; this.text('RITES', x, y, 7, GOLD); y += 10;
+    y += 4; this.display('RITES', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 10;
     if (!p.perks.size) { this.text('None yet.', x, y, 6, DIM); y += 9; }
     for (const id of p.perks) { const ic = this.img('icon/' + id, x - 1, y - 7, 9, 9); this.text(RITES[id].name, x + (ic ? 11 : 0), y, 6.5, '#d8c0ff'); y += 8; for (const l of this.wrap(RITES[id].text, side - 12, 5.5)) { this.text(l, x, y, 5.5, DIM); y += 7; } y += 2; }
-    y += 4; this.text('SIGILS', x, y, 7, GOLD); y += 10;
+    y += 4; this.display('SIGILS', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 10;
     this.text('Rootcall', x, y, 6.5, g.meta.sigils.rootcall ? TEAL : '#4a5464'); y += 9; this.text('Breaker', x, y, 6.5, g.meta.sigils.breaker ? TEAL : '#4a5464'); y += 13;
-    this.text('LEGEND', x, y, 7, GOLD); y += 10;
+    this.display('LEGEND', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 10;
     for (const [col, name] of [[TEAL, 'Waystone'], [GOLD, 'Way out'], ['#f0a83a', 'Chest'], ['#fff0b8', 'Scroll'], ['#ff9a4a', 'For sale']]) { this.rect(x, y - 4.5, 4, 4, col); this.text(name, x + 8, y, 6, DIM); y += 8; }
   }
 
@@ -401,8 +529,8 @@ export class Hud {
     const hint = `${promptFor(g.input, 'confirm')} choose${m.cancellable ? '  ·  ' + promptFor(g.input, 'cancel') + ' back' : ''}`;
     if (m.kind === 'cards') {
       const cw = 168, ch = 150, gap = 14, total = n * cw + (n - 1) * gap, x0 = (VIEW_W - total) / 2, y0 = 112;
-      this.text(m.title, VIEW_W / 2, 66, 18, '#f4ecd8', 'center', 'title');
-      if (m.sub) this.text(m.sub, VIEW_W / 2, 84, 7.5, DIM, 'center');
+      this.display(m.title, VIEW_W / 2, 70, 1.5, ['#fff6dc', '#d8a850'], 'center', 1, { spacing: 2 });
+      if (m.sub) this.text(m.sub, VIEW_W / 2, 88, 7.5, DIM, 'center');
       m.options.forEach((o, i) => {
         const sel = i === m.sel, x = x0 + i * (cw + gap), y = y0 - (sel ? 6 : 0);
         const ornate = !!art('ui/panel');
@@ -417,7 +545,7 @@ export class Hud {
         const pic = o.icon && art(o.icon);
         if (pic) { const k = 26 / Math.max(pic.width, pic.height); this.img(pic, x + cw / 2 - pic.width * k / 2, y + 12, pic.width * k, pic.height * k, sel ? 1 : 0.75); }
         const ly = pic ? 52 : 26;
-        this.text(o.label, x + cw / 2, y + ly, 10, o.color || INK, 'center', 'title');
+        this.display(o.label, x + cw / 2, y + ly, 1, o.color || INK, 'center', sel ? 1 : 0.85);
         let ty = y + ly + 20;
         for (const dl of o.desc || []) { for (const l of this.wrap(dl, cw - 22, 6.5)) { this.text(l, x + cw / 2, ty, 6.5, sel ? INK : DIM, 'center'); ty += 9.5; } ty += 4; }
       });
@@ -433,7 +561,7 @@ export class Hud {
     const h = headH + rows.reduce((a, r) => a + r.h + 3, 0) + 20, y = Math.max(8, (VIEW_H - h) / 2);
     if (m.kind === 'pause' && art('ui/logo')) { const lw = 210, lh = lw * art('ui/logo').height / art('ui/logo').width; this.img('ui/logo', (VIEW_W - lw) / 2, Math.max(2, y - lh - 4), lw, lh, clamp(m.t * 6, 0, 1)); }
     this.framedPanel(x, y, w, h, '#3a4a60', PANEL, 24);
-    this.text(m.title, x + w / 2, y + 20, 14, '#f4ecd8', 'center', 'title');
+    this.display(m.title, x + w / 2, y + 21, 1, ['#fff6dc', '#d8a850'], 'center', 1, { spacing: 2 });
     let ty = y + 30;
     if (m.sub) { this.text(m.sub, x + w / 2, ty + 3, 6.5, DIM, 'center'); ty += 12; }
     if (m.newItem) {
@@ -477,18 +605,7 @@ export class Hud {
     } else this.titleText();
     this.titleBody(g, t);
   }
-  titleText() {
-    const c = this.ctx, S = this.s;
-    this.font(54, 'title'); c.textAlign = 'center';
-    const sp = 10 * S, str = GAME_TITLE; let tw = 0; for (const ch of str) tw += c.measureText(ch).width + sp; tw -= sp;
-    let x = VIEW_W / 2 * S - tw / 2;
-    for (const ch of str) {
-      const cw = c.measureText(ch).width;
-      c.textAlign = 'left'; c.fillStyle = 'rgba(0,0,0,0.8)'; c.fillText(ch, x + 2 * S, 118 * S + 2 * S);
-      const g2 = c.createLinearGradient(0, 78 * S, 0, 120 * S); g2.addColorStop(0, '#fff6dc'); g2.addColorStop(0.55, '#e0b860'); g2.addColorStop(1, '#8a5a2a');
-      c.fillStyle = g2; c.fillText(ch, x, 118 * S); x += cw + sp;
-    }
-  }
+  titleText() { this.display(GAME_TITLE, VIEW_W / 2, 116, 4.5, ['#fff6dc', '#b07a38'], 'center', 1, { spacing: 2 }); }
   titleBody(g, t) {
     this.rect(VIEW_W / 2 - 110, 128, 220, 0.8, GOLD, 0.7);
     this.text('A drowned citadel. A bell that will not stop. Die, and it all moves.', VIEW_W / 2, 143, 7.5, '#c8d2e0', 'center');
@@ -521,15 +638,22 @@ export class Hud {
     if (s.win && art('ui/keyart')) { const key = art('ui/keyart'), kh = VIEW_W * key.height / key.width; this.img(key, 0, (VIEW_H - kh) / 2, VIEW_W, kh, a * 0.35); }
     const ph = 128 + s.lines.length * 15 + 16 + this.wrap(s.tip, 420, 7).length * 10 + 52 - 58;
     this.ornate(VIEW_W / 2 - 230, 58, 460, ph, 24, a * 0.94);
-    this.text(s.title, VIEW_W / 2, 92, 26, s.win ? '#ffe9a8' : '#e0503a', 'center', 'title', a);
-    this.rect(VIEW_W / 2 - 90, 102, 180, 0.8, s.win ? GOLD : '#e0503a', a * 0.8);
+    this.display(s.title, VIEW_W / 2, 96, 2, s.win ? ['#fff8d8', '#e0b050'] : ['#ffb8a0', '#c8301e'], 'center', a, { spacing: 2 });
+    this.rect(VIEW_W / 2 - 90, 104, 180, 0.8, s.win ? GOLD : '#e0503a', a * 0.8); this.rect(VIEW_W / 2 - 2, 103, 4, 2.8, s.win ? GOLD : '#e0503a', a);
     s.lines.forEach(([k, v], i) => {
       const y = 128 + i * 15; this.text(k, VIEW_W / 2 - 8, y, 7.5, DIM, 'right', 'ui', a);
       const lines = this.wrap(v, 250, 7.5); this.text(lines[0], VIEW_W / 2 + 8, y, 7.5, INK, 'left', 'ui', a);
     });
     const y = 128 + s.lines.length * 15 + 16;
     this.wrap(s.tip, 420, 7).forEach((l, i) => this.text(l, VIEW_W / 2, y + i * 10, 7, s.win ? '#c8d2e0' : '#c8a8a0', 'center', 'ui', a));
-    if (g.endT > 0.8) this.text(`${g.input.lastDevice === 'touch' ? 'Tap to' : promptFor(g.input, 'confirm') + ' '} ${s.win ? 'begin again' : 'rise again'}`, VIEW_W / 2, y + 44, 9, '#ffffff', 'center', 'ui', 0.55 + Math.sin(g.realTime * 3) * 0.45);
+    if (g.endT > 0.8) {
+      const pa = 0.55 + Math.sin(g.realTime * 3) * 0.45, label = s.win ? 'begin again' : 'rise again';
+      if (g.input.lastDevice === 'touch') this.text(`Tap to ${label}`, VIEW_W / 2, y + 44, 9, '#ffffff', 'center', 'ui', pa);
+      else {
+        const k = promptFor(g.input, 'confirm'), kw = Math.max(10, this.dwidth(k, 0.5) + 6), lw = this.width(label, 9), x0 = VIEW_W / 2 - (kw + 6 + lw) / 2;
+        this.key(k, x0 + kw / 2, y + 43, 6, pa); this.text(label, x0 + kw + 6, y + 44, 9, '#ffffff', 'left', 'ui', pa);
+      }
+    }
   }
 }
 

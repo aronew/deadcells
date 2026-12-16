@@ -128,7 +128,8 @@ export class Game {
     this.props.push(new Prop(this, { type: 'item', x: s.x + side * 52, y: s.y, item: makeItem('bow', 1, 0) }));
     this.props.push(new Prop(this, { type: 'item', x: s.x + side * 92, y: s.y, item: makeItem('buckler', 1, 0) }));
     p.facing = side;
-    if (this.meta.stats.runs <= 2) this.toast(`${promptFor(this.input, 'left')}/${promptFor(this.input, 'right')} move · ${promptFor(this.input, 'jump')} jump · ${promptFor(this.input, 'roll')} roll · ${promptFor(this.input, 'attack')} strike · ${promptFor(this.input, 'interact')} take`, 9);
+    // the control hint: the HUD drops each action from it once done, and lets it go when all are (or after 12 s)
+    if (this.meta.stats.runs <= 2) { this.toast(`${promptFor(this.input, 'left')}/${promptFor(this.input, 'right')} move · ${promptFor(this.input, 'jump')} jump · ${promptFor(this.input, 'roll')} roll · ${promptFor(this.input, 'attack')} strike · ${promptFor(this.input, 'interact')} take`, 12); this.toasts[this.toasts.length - 1].controls = true; }
   }
   loadBiome(id, title = false) {
     const biome = BIOMES[id], run = this.run, p = this.player;

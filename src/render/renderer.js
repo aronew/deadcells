@@ -267,13 +267,29 @@ export class Renderer {
     this.fg.draw(ctx, ox, oy, RW, RH, g.hidePlayer ? null : p);
 
     ctx.save(); ctx.translate(-ox, -oy);
-    // health bars for anything wounded
+    // health bars, once a mob is hurt (elites always): a dark frame round a deep red well, the red
+    // fill with a lit top row, and a pale trail of the damage just taken that holds for a moment and
+    // then drains down to the fill over 0.4 s
+    const trails = this.hpTrails || (this.hpTrails = new WeakMap());
     for (const e of g.enemies) {
       if (e.dead || e.def.boss || !vis(e) || (e.hp >= e.maxHp && !e.elite)) continue;
-      const w = Math.round(clamp(e.w * 1.5, 16, 34)), bx = Math.round(e.x - w / 2), by = Math.round((e.def.brain === 'ceiling' ? e.y + 6 : e.y - e.h - 7));
-      ctx.fillStyle = '#07090d'; ctx.fillRect(bx - 1, by - 1, w + 2, 4);
-      ctx.fillStyle = e.elite ? '#ff5a8a' : '#e0503a'; ctx.fillRect(bx, by, Math.max(0, Math.round(w * e.hp / e.maxHp)), 2);
-      if (e.def.guard && e.guard > 0) { ctx.fillStyle = '#dfe8f4'; ctx.fillRect(bx, by + 2, Math.round(w * (1 - e.guard / e.def.guard)), 1); }
+      const frac = clamp(e.hp / e.maxHp, 0, 1);
+      let tr = trails.get(e);
+      if (!tr) { tr = { v: 1, from: 1, last: 1, t: time }; trails.set(e, tr); }
+      if (frac < tr.last - 1e-6) { tr.from = Math.max(tr.v, frac); tr.t = time; } else if (frac > tr.last) tr.v = tr.from = frac;
+      tr.last = frac;
+      const q = clamp((time - tr.t - 0.12) / 0.4, 0, 1); tr.v = Math.max(frac, lerp(tr.from, frac, q * q));
+      const w = Math.round(clamp(e.w * 1.4, 18, 34)) + (e.elite ? 6 : 0), bx = Math.round(e.x - w / 2), by = Math.round((e.def.brain === 'ceiling' ? e.y + 6 : e.y - e.h - 8));
+      const fw = e.hp > 0 ? Math.max(1, Math.round(w * frac)) : 0, tw = Math.round(w * tr.v);
+      ctx.fillStyle = '#07090d'; ctx.fillRect(bx - 1, by - 1, w + 2, 5);
+      ctx.fillStyle = '#3a0f14'; ctx.fillRect(bx, by, w, 3);
+      ctx.fillStyle = '#4e161c'; ctx.fillRect(bx, by, w, 1);
+      if (tw > fw) { ctx.fillStyle = '#f4e4c4'; ctx.fillRect(bx + fw, by, tw - fw, 3); }
+      ctx.fillStyle = e.elite ? '#e0407a' : '#d2382a'; ctx.fillRect(bx, by, fw, 3);
+      ctx.fillStyle = e.elite ? '#ff9ac4' : '#ff8a6a'; ctx.fillRect(bx, by, fw, 1);
+      ctx.fillStyle = e.elite ? '#8a1a48' : '#8e1c16'; ctx.fillRect(bx, by + 2, fw, 1);
+      if (e.elite) { ctx.fillStyle = '#ffd76a'; ctx.fillRect(bx - 2, by - 1, 1, 5); ctx.fillRect(bx + w + 1, by - 1, 1, 5); ctx.fillRect(bx - 1, by - 2, 2, 1); ctx.fillRect(bx + w - 1, by - 2, 2, 1); }
+      if (e.def.guard && e.guard > 0) { ctx.fillStyle = '#07090d'; ctx.fillRect(bx - 1, by + 4, w + 2, 2); ctx.fillStyle = '#dfe8f4'; ctx.fillRect(bx, by + 4, Math.round(w * (1 - e.guard / e.def.guard)), 1); }
       let ix = bx;
       for (const [on, col] of [[e.st.burn > 0, '#ff8a3a'], [e.st.bleed > 0, '#e0405a'], [e.st.poison > 0, '#9dff6a'], [e.st.frost > 0 || e.st.frozen > 0, '#9adfff'], [e.st.root > 0, '#dfe8f4']]) if (on) { ctx.fillStyle = '#07090d'; ctx.fillRect(ix - 1, by - 6, 5, 5); ctx.fillStyle = col; ctx.fillRect(ix, by - 5, 3, 3); ix += 6; }
     }

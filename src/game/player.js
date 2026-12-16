@@ -462,7 +462,7 @@ export class Player {
       const n = Math.round(this.maxHp * FLASK.heal);
       this.heal(n); this.rally = 0; this.st.poison = 0; this.st.bleed = 0;
       g.fx.burst(this.x, this.y - 22, 14, { color: '#58d6c9', speed: 70, life: 0.7, gravity: -120, glow: true });
-      g.fx.text(this.x, this.y - 46, '+' + n, { color: '#58d6c9', size: 10 });
+      g.fx.text(this.x, this.y - 46, '+' + n, { color: '#58d6c9', size: 10, target: this, channel: 'heal' });
       g.audio.play('heal');
     }
     if (this.stateT >= FLASK.cast) this.setState('normal');
@@ -486,7 +486,7 @@ export class Player {
     }
     // slam shortcut: down + attack in the air
     if (!this.onGround && inp.held.down && this.coyote <= 0 && item.def.kind === 'melee' && this.canSlam()) { inp.take(action); this.startSlam(); return; }
-    if (item.def.kind === 'ranged' && item.ammo <= 0) { inp.take(action); g.audio.play('deny'); g.fx.text(this.x, this.y - 42, 'empty', { color: '#9aa6b8', size: 7, vy: -30 }); return; }
+    if (item.def.kind === 'ranged' && item.ammo <= 0) { inp.take(action); g.audio.play('deny'); g.fx.text(this.x, this.y - 42, 'EMPTY', { color: '#c8d2e0', size: 7, target: this }); return; }
     inp.take(action);
     const moves = item.def.moves;
     let idx = 0;
@@ -692,8 +692,8 @@ export class Player {
     if (item && hasAffix(item, 'recharge') && src === 'melee') for (const w of this.weapons) if (w && w.ammoMax) w.ammo = Math.min(w.ammoMax, w.ammo + 2);
     if (this.curse > 0) {
       this.curse--;
-      if (this.curse <= 0) { g.fx.text(this.x, this.y - 52, 'THE CURSE LIFTS', { color: '#58d6c9', size: 10, life: 1.6 }); g.audio.play('scroll'); g.fx.ring(this.x, this.y - 18, { r: 80, color: '#58d6c9', life: 0.5 }); }
-      else g.fx.text(this.x, this.y - 52, this.curse + ' to go', { color: '#ff5a8a', size: 7, life: 0.9 });
+      if (this.curse <= 0) { g.fx.text(this.x, this.y - 52, 'THE CURSE LIFTS', { color: '#58d6c9', size: 10, life: 1.6, target: this }); g.audio.play('scroll'); g.fx.ring(this.x, this.y - 18, { r: 80, color: '#58d6c9', life: 0.5 }); }
+      else g.fx.text(this.x, this.y - 52, this.curse + ' TO GO', { color: '#ff5a8a', size: 7, life: 0.9, target: this });
     }
   }
   die(h) {
