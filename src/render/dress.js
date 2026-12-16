@@ -17,6 +17,7 @@ export const RAMP = {
   stone: ['#24262d', '#3a3d46', '#575a65', '#7f828e'],
   clay: ['#38200f', '#5a3622', '#7e5236', '#a8774f'],
   bronze: ['#3a240e', '#6a4818', '#a07a30', '#e4bf66'],
+  gold: ['#4a2a06', '#9a6612', '#e2a82c', '#ffe48c'],
   straw: ['#4a3814', '#77602a', '#a6893e', '#d6bc62'],
   cloth: ['#2a282e', '#47444c', '#6a666f', '#99949e'],
   wax: ['#5c5240', '#8e8268', '#c6ba96', '#f2e8c8'],
@@ -28,6 +29,16 @@ export const RAMP = {
   rope: ['#3a2a16', '#5e4626', '#86683c', '#b0925a'],
   paper: ['#6a6250', '#9a907a', '#c4b99c', '#e6dcc0'],
   velvet: ['#2a0a14', '#4a1424', '#6e2236', '#963650'],
+  // the wall features' builds and the banners' cloths
+  brick: ['#2e120c', '#542216', '#7c3622', '#a65236'],
+  marble: ['#3e3e48', '#6c6a74', '#a09ca0', '#d6d0c8'],
+  granite: ['#1c2128', '#343b45', '#525b66', '#7c8691'],
+  navy: ['#0c1226', '#182644', '#283e6a', '#44629a'],
+  ochre: ['#3a2608', '#664414', '#946a26', '#c49a46'],
+  violet: ['#1e0c2a', '#38184a', '#56286c', '#7a4294'],
+  teal: ['#08222a', '#0e3c46', '#1c5c66', '#348a8e'],
+  // a cast bell: dark old bronze, its lights warm
+  bell: ['#22140a', '#4a3216', '#7a5826', '#b88c46'],
 };
 
 // ---------------------------------------------------------------- a pixel painter
@@ -98,6 +109,21 @@ function flipped(c) {
   return f;
 }
 const lerp = (a, b, t) => a + (b - a) * t;
+// A bell bw px across with its crown at (cx, top): the canons, the waist flaring to the lip, the bands
+// round it, the lit side, and the lip glowing if it is still hot from the casting.
+function bellShape(P, cx, top, bw, hot) {
+  const bh = Math.round(bw * 0.95);
+  P.rect(cx - Math.round(bw * 0.16), top - 1, Math.round(bw * 0.32), 4, 'bell');
+  const prof = (y) => { const u = (y - top - 3) / bh, hw = bw * (0.24 + 0.27 * u * u * u + 0.04 * u) + (u > 0.88 ? 1.5 : 0); return [cx - hw, cx + hw]; };
+  // shaded across its round: a lit band a third of the way in, the far side falling into shadow
+  for (let y = top + 3; y < top + 3 + bh; y++) {
+    const [l, r] = prof(y), a = Math.round(l), b = Math.round(r);
+    for (let x = a; x < b; x++) { const u = (x - a + 0.5) / (b - a); P.put(x, y, 'bell.' + (u < 0.08 ? 1 : u < 0.2 ? 2 : u < 0.32 ? 3 : u < 0.44 ? 2 : u < 0.8 ? 1 : 0)); }
+  }
+  for (const f of [0.18, 0.72, 0.8]) { const y = Math.round(top + 3 + bh * f), [a, b] = prof(y); for (let x = Math.round(a) + 1; x < Math.round(b) - 1; x++) P.put(x, y, 'bell.0'); }
+  { const y = Math.round(top + 3 + bh * 0.72) - 1, [a, b] = prof(y); for (let x = Math.round(a) + 2; x < Math.round(b) - 2; x++) if ((x - a) / (b - a) < 0.5) P.put(x, y, 'bell.3'); }
+  if (hot) { const y = top + 2 + bh, [a, b] = prof(y - 1); for (let x = Math.round(a) + 1; x < Math.round(b) - 1; x++) { P.put(x, y - 1, (x & 3) ? '#b8481c' : '#f0802e'); P.put(x, y - 2, (x & 7) ? 'bell.0' : '#a8401a'); } }
+}
 
 // ---------------------------------------------------------------- the pieces
 // w, h: the picture in px; at: where (x, y) is on it: 'ground' its bottom centre (on the floor), 'wall'
@@ -363,26 +389,189 @@ const PIECES = {
   bench: { w: 48, h: 16, at: 'ground', draw(P) {
     P.rect(0, 5, 48, 3, 'wood'); P.rect(3, 8, 3, 8, 'wood'); P.rect(42, 8, 3, 8, 'wood'); P.rect(3, 11, 42, 1, 'wood.0');
   } },
+
+  // ---- what breaks up a bare stretch of back wall (decor pass, FEATURES). Sized by the piece (o.sz) and
+  // built of the biome's own material (o.mat).
+  // A pilaster from the floor up to the ceiling: a plinth, a shaft in the biome's build, a capital; a
+  // timber post with its braces; an iron girder.
+  pilaster: { dither: 0.05, at: 'ground', dims: (o) => o.sz, draw(P, r, o) {
+    const w = P.w, h = P.h, m = o.mat || 'stone';
+    if (m === 'wood') {
+      const tw = Math.min(w - 10, 18), tx = Math.round((w - tw) / 2);
+      P.rect(tx, 0, tw, h - 5, 'wood'); P.rect(0, 0, w, 6, 'wood');
+      for (let k = 0; k < 9; k++) { P.rect(tx - 2 - k * 0.9, 6 + k, 3, 1, 'wood'); P.rect(tx + tw - 1 + k * 0.9, 6 + k, 3, 1, 'wood'); }
+      for (let y = 20; y < h - 8; y += 7) if (r(y) < 0.7) P.rect(tx + 2 + Math.round(r(y + 1) * (tw - 6)), y, 1, 3 + Math.round(r(y + 2) * 6), 'wood.0');
+      for (let y = 26; y < h - 10; y += 38) { P.rect(tx - 1, y, tw + 2, 2, 'iron'); P.put(tx + 2, y, 'iron.3'); P.put(tx + tw - 3, y, 'iron.3'); }
+      P.rect(tx - 3, h - 5, tw + 6, 5, 'stone');
+      return;
+    }
+    if (m === 'iron') {
+      P.rect(0, h - 6, w, 6, 'iron'); P.rect(0, 0, w, 5, 'iron');
+      P.rect(3, 5, 4, h - 11, 'iron'); P.rect(w - 7, 5, 4, h - 11, 'iron');
+      P.rect(7, 5, w - 14, h - 11, 'iron.1');
+      for (let y = 9; y < h - 8; y += 8) { P.put(4, y, 'iron.3'); P.put(w - 6, y, 'iron.3'); }
+      for (let y = 8; y + 14 < h - 6; y += 16) { P.line(7, y, w - 8, y + 14, 'iron.2'); P.line(w - 8, y, 7, y + 14, 'iron.2'); }
+      for (const x of [2, w - 3]) { P.put(x, 2, 'iron.3'); P.put(x, h - 3, 'iron.3'); }
+      return;
+    }
+    const M = m === 'rampart' || m === 'flint' ? 'stone' : m;
+    const sx = 4, sw = w - 8, cap = 10, base = 11;
+    P.rect(0, h - 7, w, 7, M); P.rect(1, h - 9, w - 2, 2, M); P.rect(2, h - base, w - 4, 2, M);
+    P.rect(0, 0, w, 4, M); P.rect(1, 4, w - 2, 3, M); P.rect(3, 7, w - 6, 3, M);
+    P.rect(sx, cap, sw, h - cap - base, M);
+    const y0 = cap, y1 = h - base;
+    if (M === 'brick') {
+      for (let y = y0 + 5, row = 0; y < y1; y += 5, row++) {
+        for (let x = sx; x < sx + sw; x++) P.put(x, y, 'brick.0');
+        for (let x = sx + (row & 1 ? 4 : 8); x < sx + sw - 1; x += 9) for (let k = 1; k < 5 && y + k < y1; k++) P.put(x, y + k, 'brick.0');
+      }
+    } else if (M === 'marble') {
+      for (let x = sx + 2; x < sx + sw - 1; x += 4) for (let y = y0 + 2; y < y1 - 1; y++) P.put(x, y, 'marble.0');
+      for (let x = sx + 3; x < sx + sw - 1; x += 4) for (let y = y0 + 2; y < y1 - 1; y++) P.put(x, y, 'marble.3');
+      if (o.gilt) { P.rect(1, 5, w - 2, 1, '#d8b45a'); P.rect(1, h - 8, w - 2, 1, '#d8b45a'); }
+    } else {
+      // dressed blocks, a joint every 16-24 px, the vertical joint swapping sides course by course
+      const bh = M === 'granite' ? 22 : 17;
+      for (let y = y0 + bh, row = 0; y < y1 - 3; y += bh + Math.round(r(y) * 4) - 2, row++) {
+        for (let x = sx; x < sx + sw; x++) P.put(x, y, M + '.0');
+        const jx = sx + Math.round(sw * (row & 1 ? 0.3 : 0.68));
+        for (let k = 1; k < bh - 2 && y + k < y1; k++) P.put(jx, y + k, M + '.0');
+        if (r(y + 3) < 0.4) { P.clear(sx, y + 1); P.put(sx, y + 2, M + '.0'); }
+        if (r(y + 4) < 0.4) P.clear(sx + sw - 1, y - 1);
+      }
+      if (M === 'granite') for (let k = 0; k < (h >> 2); k++) P.put(sx + 1 + Math.round(r(200 + k) * (sw - 3)), y0 + 2 + Math.round(r(300 + k) * (y1 - y0 - 4)), r(400 + k) < 0.5 ? 'granite.0' : 'granite.3');
+      if (m === 'rampart') for (let k = 0; k < 4; k++) { const y = y0 + 4 + Math.round(r(500 + k) * (y1 - y0 - 8)); P.rect(sx - (k & 1), y, 3, 2, 'moss'); }
+    }
+  } },
+  // A banner hung from an iron rod: the biome's cloth with folds, a gilt border and the bell device; a
+  // swallowtail or a ragged foot.
+  banner: { dither: 0.05, at: 'ceil', dims: (o) => [o.sz[0] + 8, o.sz[1]], draw(P, r, o) {
+    const W = P.w, h = P.h, cw = W - 8, x0 = 4, cl = o.mat || 'velvet', tail = r(1) < 0.55;
+    P.rect(0, 1, W, 2, 'iron'); P.put(0, 0, 'iron.3'); P.put(W - 1, 0, 'iron.3'); P.rect((W >> 1) - 1, 0, 2, 1, 'iron');
+    const foot = [];
+    for (let x = 0; x < cw; x++) {
+      const u = (x + 0.5) / cw;
+      const b = tail ? h - 1 - Math.round((1 - Math.abs(u - 0.5) * 2) * Math.min(12, h * 0.16)) : h - 1 - Math.floor(r(10 + x) * 6) - (x % 4 === 1 ? 3 : 0);
+      foot.push(b);
+      for (let y = 3; y <= b; y++) P.put(x0 + x, y, cl);
+    }
+    for (let x = 3; x < cw - 3; x += 6) for (let y = 5; y <= foot[x]; y++) { P.put(x0 + x, y, cl + '.2'); if (x + 1 < cw && y <= foot[x + 1]) P.put(x0 + x + 1, y, cl + '.0'); }
+    for (let y = 5; y < h - 6; y++) { if (y <= foot[2]) P.put(x0 + 2, y, '#b8943e'); if (y <= foot[cw - 3]) P.put(x0 + cw - 3, y, '#b8943e'); }
+    P.rect(x0 + 2, 5, cw - 4, 1, '#b8943e');
+    // the device: a bell
+    const bx = x0 + cw / 2, by = Math.round(3 + (h - 3) * 0.3);
+    P.rect(Math.round(bx - 1), by, 2, 2, 'bronze');
+    P.rows(by + 2, by + 10, (y) => { const u = (y - by - 2) / 8, hw = 2 + u * u * 3 + (y === by + 9 ? 1 : 0); return [bx - hw, bx + hw]; }, 'bronze');
+    P.put(Math.round(bx - 1), by + 11, 'bronze.2');
+  } },
+  // A cooling bell hung on a chain from the ceiling, its lip still dull red from the casting (o.mat 'hot').
+  coolbell: { dither: 0, at: 'ceil', dims: (o) => [o.sz[0] + 4, o.sz[1] + Math.round(o.sz[0] * 0.95) + 9], draw(P, r, o) {
+    const W = P.w, ch = o.sz[1], cx = Math.round(W / 2);
+    for (let y = 0; y < ch; y++) { if ((y >> 1) & 1) P.put(cx, y, 'iron'); else { P.put(cx - 1, y, 'iron'); P.put(cx + 1, y, 'iron'); } }
+    P.ring(cx, ch + 2, 2.5, 2.5, 'iron', 1);
+    bellShape(P, cx, ch + 6, o.sz[0], o.mat === 'hot');
+  } },
+  // and one cast, standing on two chocks on the floor to cool
+  castbell: { dither: 0, at: 'ground', dims: (o) => [o.sz[0] + 4, Math.round(o.sz[0] * 0.95) + 12], draw(P, r, o) {
+    const W = P.w, H = P.h, cx = Math.round(W / 2), bw = o.sz[0];
+    bellShape(P, cx, 1, bw, o.mat === 'hot');
+    P.rect(cx - Math.round(bw * 0.46), H - 5, 9, 5, 'wood'); P.rect(cx + Math.round(bw * 0.46) - 9, H - 5, 9, 5, 'wood');
+    P.rect(cx - Math.round(bw * 0.46) + 9, H - 3, Math.round(bw * 0.92) - 18, 3, 'slag');
+  } },
+  // The Bellframe's bell: hung from its headstock by two iron hangers, a wheel to one side with the
+  // rope running down off its rim, the clapper showing under the lip.
+  hungbell: { dither: 0.05, at: 'ceil', dims: (o) => [o.sz[0], o.sz[2] || o.sz[1] + Math.round(o.sz[0] * 0.55) + 44], draw(P, r, o) {
+    const W = P.w, H = P.h, ch = Math.max(12, o.sz[1]), bw = Math.round(W * 0.58), cx = Math.round(bw * 0.5 + 4), bh = Math.round(bw * 0.92), top = ch + 8;
+    const wr = Math.min(15, Math.round(W * 0.2)), wx = W - wr - 2, wy = ch + 2;
+    P.rect(cx - Math.round(bw * 0.4), 0, 2, ch, 'iron'); P.rect(cx + Math.round(bw * 0.4) - 2, 0, 2, ch, 'iron');
+    P.rect(cx - Math.round(bw * 0.55), ch, wx - (cx - Math.round(bw * 0.55)) + 2, 7, 'wood');
+    P.rect(cx - Math.round(bw * 0.55), ch + 6, wx - (cx - Math.round(bw * 0.55)) + 2, 1, 'wood.0');
+    P.ring(wx, wy, wr, wr, 'wood', 2);
+    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2 + 0.3; P.line(wx, wy, wx + Math.cos(a) * (wr - 1), wy + Math.sin(a) * (wr - 1), 'wood.2'); }
+    P.ell(wx, wy, 2, 2, 'iron');
+    P.rect(cx - Math.round(bw * 0.16), top - 1, Math.round(bw * 0.32), 4, 'bronze');
+    const prof = (y) => { const u = (y - top - 3) / bh, hw = bw * (0.25 + 0.25 * u * u * u + 0.03 * u) + (u > 0.9 ? 1.5 : 0); return [cx - hw, cx + hw]; };
+    P.rows(top + 3, top + 3 + bh, prof, 'bronze');
+    for (const f of [0.2, 0.74, 0.82]) { const y = Math.round(top + 3 + bh * f), [a, b] = prof(y); for (let x = Math.round(a) + 1; x < Math.round(b) - 1; x++) P.put(x, y, 'bronze.0'); }
+    for (let y = top + 5; y < top + bh; y++) { const [a] = prof(y); P.put(Math.round(a + (cx - a) * 0.35), y, 'bronze.3'); }
+    P.rect(cx - 1, top + bh, 2, 4, 'iron'); P.ell(cx, top + bh + 6, 3, 3, 'iron');
+    // the rope, off the wheel's rim to the bottom of the picture, a little slack
+    for (let y = wy; y < H; y++) P.rect(wx + wr - 1 + Math.round(Math.sin(y * 0.11) * 0.6), y, 2, 1, (y >> 2) & 1 ? 'rope' : 'rope.2');
+  } },
+  // A horizontal beam across the wall on corbels: timber with iron straps, or an iron joist.
+  beam: { dither: 0.05, at: 'wall', dims: (o) => [o.sz[0], 18], draw(P, r, o) {
+    const W = P.w, m = o.mat === 'iron' ? 'iron' : 'wood';
+    P.rect(0, 2, W, 8, m);
+    if (m === 'wood') { for (let x = 6; x < W - 6; x += 9) if (r(x) < 0.6) P.rect(x, 5 + Math.round(r(x + 1) * 2), 4 + Math.round(r(x + 2) * 6), 1, 'wood.0'); for (const x of [12, W - 15]) { P.rect(x, 2, 3, 8, 'iron'); P.put(x + 1, 4, 'iron.3'); } }
+    else for (let x = 3; x < W - 2; x += 7) { P.put(x, 3, 'iron.3'); P.put(x, 8, 'iron.3'); }
+    P.rows(10, 18, (y) => [2, 12 - (y - 10)], m); P.rows(10, 18, (y) => [W - 12 + (y - 10), W - 2], m);
+  } },
+  // The Bellfounder's furnace mouth (a set piece at either end of the arena, propsJs 'furnaceMouth'): a
+  // brick housing under a hood, the arched mouth full of fire, its iron door swung open.
+  furnace: { w: 72, h: 48, at: 'ground', draw(P, r) {
+    P.rows(0, 8, (y) => [22 - y * 1.4, 50 + y * 1.4], 'brick');
+    P.rect(2, 8, 68, 40, 'brick');
+    for (let y = 4; y < 46; y += 5) for (let x = 0; x < 72; x++) if (P.matAt(x, y) === 'brick') P.put(x, y, 'brick.0');
+    for (let y = 4, row = 0; y < 46; y += 5, row++) for (let x = (row & 1) ? 6 : 1; x < 71; x += 10) for (let k = 1; k < 5; k++) if (P.matAt(x, y + k) === 'brick') P.put(x, y + k, 'brick.0');
+    // the mouth, ringed with stone, black inside, a bed of coals and the fire over it
+    const mx = 38, mw = 16, my = 16;
+    P.rows(my - 3, 45, (y) => { const d = y - (my + mw - 3); const hw = d >= 0 ? mw + 3 : Math.sqrt(Math.max(0, (mw + 3) ** 2 - d * d)); return [mx - hw, mx + hw]; }, 'stone');
+    P.rows(my, 45, (y) => { const d = y - (my + mw); const hw = d >= 0 ? mw : Math.sqrt(Math.max(0, mw * mw - d * d)); return [mx - hw, mx + hw]; }, '#140604');
+    for (let y = 34; y < 45; y++) for (let x = mx - mw + 1; x < mx + mw - 1; x++) { const u = hash2(x, y, 77); P.put(x, y, y > 41 ? (u < 0.5 ? '#a02808' : '#5a1404') : u < 0.3 ? '#ffd27a' : u < 0.7 ? '#ff9a2a' : '#e25810'); }
+    for (let k = 0; k < 7; k++) { const x = mx - mw + 4 + Math.round(r(k) * (mw * 2 - 8)), top = 22 + Math.round(r(k + 9) * 7); for (let y = top; y < 34; y++) P.put(x + Math.round(Math.sin(y * 0.7 + k) * 0.8), y, y < top + 3 ? '#fff0b0' : '#ffb84a'); }
+    P.rect(4, 45, 64, 3, 'stone');
+    // the door, swung back against the housing
+    P.rect(4, 20, 10, 23, 'iron'); for (const y of [23, 39]) P.rect(13, y, 4, 2, 'iron'); P.put(6, 24, 'iron.3'); P.put(6, 38, 'iron.3'); P.put(11, 24, 'iron.3'); P.put(11, 38, 'iron.3');
+  } },
+  // The casting pit sunk in the arena floor: a kerb of stones, the mould's iron mouth full of metal.
+  mouldpit: { w: 120, h: 12, at: 'ground', dither: 0, draw(P, r) {
+    P.rect(0, 2, 12, 10, 'stone'); P.rect(108, 2, 12, 10, 'stone'); P.rect(2, 0, 8, 2, 'stone'); P.rect(110, 0, 8, 2, 'stone');
+    P.rect(12, 5, 96, 7, 'iron');
+    P.rect(13, 5, 94, 3, 'molten'); P.rect(15, 5, 90, 1, 'molten.3'); P.rect(13, 7, 94, 1, 'molten.1');
+    for (let k = 0; k < 14; k++) P.put(16 + Math.round(r(k) * 88), 4, r(k + 20) < 0.5 ? '#ffe28a' : '#ff9a2a');
+    for (let k = 0; k < 8; k++) P.rect(16 + Math.round(r(k + 40) * 84), 6, 2 + Math.round(r(k + 50) * 4), 1, '#7a2006');
+    for (const x of [30, 60, 90]) P.rect(x, 9, 2, 3, 'iron.0');
+  } },
+  // A few coins and a gem on the treasure room's floor.
+  hoard: { w: 34, h: 11, at: 'ground', dither: 0, glint: [[17, 3], [8, 7], [25, 8]], draw(P, r) {
+    P.rows(3, 11, (y) => [13 - (y - 3) * 1.6, 21 + (y - 3) * 1.6], 'gold');
+    for (let k = 0; k < 7; k++) { const x = 1 + Math.round(r(k) * 28), y = 7 + Math.round(r(10 + k) * 2); P.rect(x, y, 4, 2, 'gold.2'); P.put(x + 1, y, 'gold.3'); P.put(x + 3, y + 1, 'gold.0'); }
+    for (let k = 0; k < 5; k++) P.put(11 + Math.round(r(20 + k) * 12), 4 + Math.round(r(30 + k) * 3), 'gold.3');
+    const gx = r(30) < 0.5 ? 4 : 26;
+    P.put(gx + 1, 4, '#ffb0c0'); P.rect(gx, 5, 3, 3, '#c8203a'); P.put(gx, 5, '#ff8a9a'); P.put(gx + 2, 7, '#801028'); P.put(gx + 1, 8, '#801028');
+  } },
 };
 
 export const DRESS_KINDS = Object.keys(PIECES);
 const arts = new Map();
-// A piece's picture (and its flipped twin), built the first time it is drawn: { cv, w, h, dx, dy, spec }
-// where (dx, dy) is the picture's top left from the piece's anchor.
-export function dressArt(kind, seed = 0, flip = false) {
+// A piece's picture (and its flipped twin, and the dark silhouette its shadow is drawn with), built the
+// first time it is drawn: { cv, w, h, dx, dy, spec, sil } where (dx, dy) is the picture's top left from the
+// piece's anchor. o: the piece's size (sz) and material (mat), for the pieces sized to their place.
+export function dressArt(kind, seed = 0, flip = false, o = null) {
   const spec = PIECES[kind]; if (!spec) return null;
-  const v = ((seed | 0) % 6 + 6) % 6, key = kind + v;
+  const v = ((seed | 0) % 6 + 6) % 6, key = kind + v + (o ? '|' + (o.sz ? o.sz.join('x') : '') + '|' + (o.mat || '') + (o.gilt ? 'g' : '') : '');
   let a = arts.get(key);
   if (!a) {
-    const P = new Pix(spec.w, spec.h), r = (k) => hash2(v * 131 + 7, k, 5113);
-    spec.draw(P, r);
-    const cv = P.canvas(v * 17 + 3);
-    a = { cv, fl: null, w: spec.w, h: spec.h, spec };
+    const [w, h] = spec.dims ? spec.dims(o || {}) : [spec.w, spec.h];
+    const P = new Pix(Math.max(1, Math.round(w)), Math.max(1, Math.round(h))), r = (k) => hash2(v * 131 + 7, k, 5113);
+    spec.draw(P, r, o || {});
+    const cv = P.canvas(v * 17 + 3, spec.dither != null ? { dither: spec.dither } : undefined);
+    a = { cv, fl: null, sil: null, silF: null, w: P.w, h: P.h, spec };
     arts.set(key, a);
   }
   if (flip && !a.fl) a.fl = flipped(a.cv);
-  const dx = -1 - Math.floor(spec.w / 2), dy = spec.at === 'ground' ? -spec.h - 1 : spec.at === 'wall' ? -1 - Math.floor(spec.h / 2) : -1;
-  return { cv: flip ? a.fl : a.cv, w: spec.w, h: spec.h, dx, dy, spec };
+  const dx = -1 - Math.floor(a.w / 2), dy = spec.at === 'ground' ? -a.h - 1 : spec.at === 'wall' ? -1 - Math.floor(a.h / 2) : -1;
+  return { cv: flip ? a.fl : a.cv, w: a.w, h: a.h, dx, dy, spec, sil: () => silhouette(a, flip) };
+}
+// the picture's shape in black, for the shadow a piece on the wall throws on it
+function silhouette(a, flip) {
+  const k = flip ? 'silF' : 'sil';
+  if (!a[k]) {
+    const src = flip ? a.fl : a.cv, c = makeCanvas(src.width, src.height), x = c.getContext('2d');
+    x.drawImage(src, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#000000'; x.fillRect(0, 0, c.width, c.height);
+    a[k] = c;
+  }
+  return a[k];
 }
 export const dressSpec = (kind) => PIECES[kind] || null;
 
@@ -471,5 +660,145 @@ export function fungusArt(color, seed, up) {
   }
   a = { cv: P.canvas(v, { outline: line }), w: W, h: H, tips, tip };
   clusters.set(key, a);
+  return a;
+}
+
+// ---------------------------------------------------------------- wall decals
+// The marks on a biome's back wall (decor pass, DECALS): spalled stone, cracks, damp stains, soot, salt
+// bloom, moss and lichen, a prisoner's tally, the last of a fresco, a strap plate or a split on timber. In
+// the wall's own colours (pal), exact pixels, no outline; w x h cells, the mark inside them.
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const bayer = (x, y) => (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16;
+const decals = new Map();
+export const DECAL_KINDS = ['spall', 'crack', 'stain', 'soot', 'efflor', 'moss', 'lichen', 'tally', 'fresco', 'plate', 'split'];
+export function decalArt(kind, seed, wc, hc, pal) {
+  const v = ((seed | 0) % 3 + 3) % 3, key = kind + v + '|' + wc + 'x' + hc + '|' + (pal.wall || '');
+  let a = decals.get(key);
+  if (a) return a;
+  const S = 24, w = Math.max(8, Math.round(wc * S)), h = Math.max(8, Math.round(hc * S)), P = new Pix(w, h), r = (k) => hash2(v * 977 + 13, k, 7121);
+  const wall = pal.wall || '#3a3d46', lo = pal.wallLo || wall, hi = pal.wallHi || wall, deep = pal.deep || '#101014';
+  const D0 = mixHex(deep, '#000000', 0.35), D1 = mixHex(lo, deep, 0.45), L1 = mixHex(hi, '#ffffff', 0.06);
+  const blob = (cx, cy, rx, ry, k, fn) => {
+    for (let y = Math.floor(cy - ry - 2); y <= cy + ry + 2; y++) for (let x = Math.floor(cx - rx - 2); x <= cx + rx + 2; x++) {
+      const a2 = Math.atan2(y - cy, x - cx), wob = 1 + (hash2(Math.round(a2 * 3), k, 17) - 0.5) * 0.5 + (hash2(x, y, k) - 0.5) * 0.18;
+      const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+      if (d <= wob) fn(x, y, d / wob);
+    }
+  };
+  switch (kind) {
+    case 'spall': {
+      const n = 1 + Math.floor(r(1) * 2.6);
+      for (let k = 0; k < n; k++) {
+        const cx = w * (0.25 + r(10 + k) * 0.5), cy = h * (0.28 + r(20 + k) * 0.44), rx = Math.min(w * 0.3, 6 + r(30 + k) * 10), ry = Math.min(h * 0.26, 4 + r(40 + k) * 6);
+        blob(cx, cy, rx, ry, k + v * 7, (x, y) => P.put(x, y, D1));
+        // the lip's shadow along the top inside, the light on the floor of the hollow
+        for (let x = 0; x < w; x++) { let top = -1, bot = -1; for (let y = 0; y < h; y++) if (P.c[y * w + x] === D1) { if (top < 0) top = y; bot = y; } if (top >= 0) { P.put(x, top, D0); if (bot - top > 2) P.put(x, top + 1, D0); if (bot - top > 3) P.put(x, bot, L1); } }
+        for (let j = 0; j < 6; j++) { const x = Math.round(cx + (r(50 + j + k * 9) - 0.5) * rx * 3), y = Math.round(cy + (r(60 + j + k * 9) - 0.5) * ry * 3); P.put(x, y, D0); if (r(70 + j) < 0.5) P.put(x + 1, y, D1); P.put(x, y + 1, L1); }
+      }
+      break;
+    }
+    case 'crack': {
+      const walk = (x, y, dx, len, k) => {
+        for (let i = 0; i < len; i++) {
+          P.put(x, y, D0); if (hash2(x, y, k) < 0.45) P.put(x + 1, y + 1, L1);
+          y += 1; x += hash2(i, k, 3) < 0.35 ? dx : hash2(i, k, 4) < 0.15 ? -dx : 0;
+          if (k < 3 && hash2(i, k, 5) < 0.04) walk(x, y, -dx, Math.round(len * 0.4), k + 3);
+          if (x < 1 || x > w - 2 || y > h - 2) break;
+        }
+      };
+      walk(Math.round(w * (0.3 + r(1) * 0.4)), Math.round(h * 0.1), r(2) < 0.5 ? 1 : -1, Math.round(h * (0.55 + r(3) * 0.35)), 0);
+      break;
+    }
+    case 'stain': {
+      // a tide line along the top, and the damp run down from it in streaks that narrow as they go
+      const C = mixHex(lo, deep, 0.6), y0 = Math.round(h * 0.1), n = 3 + Math.floor(r(1) * 3);
+      for (let x = 2; x < w - 2; x++) { const t = y0 + Math.round(Math.sin(x * 0.3 + v) * 1.5 + r(100 + x) * 1.5); for (let y = t; y < t + 3 + (x % 5 === 0 ? 1 : 0); y++) P.put(x, y, C); }
+      for (let k = 0; k < n; k++) {
+        const sx = Math.round(3 + r(10 + k) * (w - 9)), sw = 2 + Math.floor(r(20 + k) * 3), len = Math.round(h * (0.35 + r(30 + k) * 0.5));
+        for (let y = y0 + 2; y < y0 + len && y < h; y++) { const ww = Math.max(1, Math.round(sw * (1 - (y - y0) / len))); for (let x = 0; x < ww; x++) P.put(sx + x + Math.round(Math.sin(y * 0.15 + k) * 0.6), y, C); }
+      }
+      a = { alpha: 0.5 };
+      break;
+    }
+    case 'soot': {
+      // a smudge where the heat came out: overlapping blots, wider and fainter as they rise, two tones
+      const C = mixHex(deep, '#050403', 0.5), C2 = mixHex(deep, '#000000', 0.7), n = 4 + Math.floor(r(1) * 3);
+      for (let k = 0; k < n; k++) {
+        const u = k / (n - 1), cx = w * (0.5 + (r(10 + k) - 0.5) * 0.3 * (0.4 + u)), cy = h * (0.85 - u * 0.6), rx = w * (0.1 + 0.2 * u) * (0.8 + r(20 + k) * 0.4), ry = h * (0.1 + 0.08 * u);
+        blob(cx, cy, rx, ry, k + 101, (x, y, d) => { if (!P.has(x, y) || d < 0.5) P.put(x, y, d < 0.5 && u < 0.5 ? C2 : C); });
+      }
+      a = { alpha: 0.4 };
+      break;
+    }
+    case 'efflor': {
+      // salt bloom: a pale band along a course of the wall, ragged at both edges, thicker here and there
+      const C = mixHex(hi, '#dcdccb', 0.5), y0 = Math.round(h * (0.3 + r(1) * 0.3)), x0 = Math.round(w * (0.08 + r(2) * 0.15)), x1 = Math.round(w * (0.75 + r(3) * 0.17));
+      for (let x = x0; x < x1; x++) {
+        const e = Math.min(x - x0, x1 - x), th = Math.min(e, 2 + Math.round((Math.sin(x * 0.21 + v * 3) + 1) * 2 + r(200 + x) * 2));
+        const t = y0 + Math.round(Math.sin(x * 0.09 + v) * 2);
+        for (let y = t - (th >> 1); y < t + th - (th >> 1); y++) P.put(x, y, C);
+        if (r(300 + x) < 0.06 && th > 2) for (let y = t + th; y < t + th + 2 + r(400 + x) * 4; y++) P.put(x, y, C);
+      }
+      a = { alpha: 0.42 };
+      break;
+    }
+    case 'moss': {
+      const M = RAMP.moss, n = 2 + Math.floor(r(1) * 3);
+      for (let k = 0; k < n; k++) {
+        const cx = w * (0.2 + r(10 + k) * 0.6), cy = h * (0.55 + r(20 + k) * 0.35), rx = 5 + r(30 + k) * 9, ry = 3 + r(40 + k) * 4;
+        blob(cx, cy, rx, ry, k + 31, (x, y, d) => { if (d > 0.75 && bayer(x, y) > 0.5) return; P.put(x, y, d < 0.35 && y < cy ? M[2] : d < 0.7 ? M[1] : M[0]); });
+      }
+      break;
+    }
+    case 'lichen': {
+      const cols = [['#5a6a3a', '#8a9a52'], ['#6a6a58', '#9a9880'], ['#7a6a30', '#b09a48']], n = 3 + Math.floor(r(1) * 4);
+      for (let k = 0; k < n; k++) {
+        const [c0, c1] = cols[Math.floor(r(5 + k) * 3)], cx = w * (0.15 + r(10 + k) * 0.7), cy = h * (0.15 + r(20 + k) * 0.7), rr = 2 + r(30 + k) * 4;
+        blob(cx, cy, rr, rr * 0.8, k + 61, (x, y, d) => P.put(x, y, d > 0.7 ? c1 : bayer(x, y) < 0.5 ? c0 : c1));
+      }
+      break;
+    }
+    case 'tally': {
+      const groups = 2 + Math.floor(r(1) * 4), x0 = Math.round(w * 0.15), y0 = Math.round(h * (0.25 + r(2) * 0.3));
+      for (let g = 0; g < groups; g++) {
+        const gx = x0 + (g % 3) * 15, gy = y0 + Math.floor(g / 3) * 13, n = g === groups - 1 ? 1 + Math.floor(r(3) * 4) : 4;
+        for (let k = 0; k < n; k++) for (let y = 0; y < 8; y++) { P.put(gx + k * 3 + (y > 5 ? 1 : 0), gy + y, L1); P.put(gx + k * 3 + 1 + (y > 5 ? 1 : 0), gy + y, D1); }
+        if (n === 4) for (let k = 0; k < 13; k++) { P.put(gx - 1 + k, gy + 7 - Math.round(k * 0.55), L1); P.put(gx - 1 + k, gy + 8 - Math.round(k * 0.55), D1); }
+      }
+      break;
+    }
+    case 'fresco': {
+      // what is left of a painted saint: a field, a robe and a halo in faded earth colours, its edges flaked
+      const fx = Math.round(w * 0.15), fy = Math.round(h * 0.1), fw = Math.round(w * 0.7), fh = Math.round(h * 0.78);
+      const fade = (c) => mixHex(c, wall, 0.5), sky = fade('#3a4a6a'), robe = fade('#8a3a2a'), gold = fade('#c89a40'), skin = fade('#b08a6a'), edge = fade('#6a2a1a');
+      for (let y = fy; y < fy + fh; y++) for (let x = fx; x < fx + fw; x++) {
+        const e = Math.min(x - fx, fx + fw - 1 - x, y - fy, fy + fh - 1 - y) + hash2(x >> 2, y >> 2, 91) * 6 - 3;
+        if (e < 0) continue;
+        const u = (x - fx) / fw, t = (y - fy) / fh, dx = u - 0.5;
+        let c = e < 2 ? edge : sky;
+        if (e >= 2) { if (Math.hypot(dx * 1.4, t - 0.2) < 0.13) c = Math.hypot(dx * 1.4, t - 0.2) > 0.09 ? gold : skin; else if (t > 0.32 && Math.abs(dx) < 0.1 + (t - 0.32) * 0.45) c = robe; }
+        if (hash2(x, y, 92) < 0.025) c = D1;
+        P.put(x, y, c);
+      }
+      break;
+    }
+    case 'plate': {
+      const I = RAMP.iron, pw = Math.round(w * (0.55 + r(1) * 0.3)), ph = 9, px = Math.round((w - pw) / 2), py = Math.round(h * (0.3 + r(2) * 0.4));
+      for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) P.put(px + x, py + y, y === 0 ? I[3] : y === ph - 1 ? I[0] : I[1]);
+      for (const x of [3, pw - 4, Math.round(pw / 2)]) { P.put(px + x, py + 3, I[3]); P.put(px + x, py + 5, I[0]); }
+      P.rect(px, py + ph, pw, 1, D0);
+      break;
+    }
+    case 'split': {
+      let x = Math.round(w * (0.3 + r(1) * 0.4));
+      for (let y = Math.round(h * 0.1); y < h * 0.9; y++) { P.put(x, y, D0); P.put(x - 1, y, D1); if (hash2(y, v, 8) < 0.5) P.put(x + 1, y, L1); if (hash2(y, v, 9) < 0.12) x += hash2(y, v, 10) < 0.5 ? 1 : -1; }
+      const kx = Math.round(w * (0.2 + r(3) * 0.6)), ky = Math.round(h * (0.3 + r(4) * 0.4));
+      P.ring(kx, ky, 4, 3, D0, 1); P.ell(kx, ky, 2, 1.5, D1);
+      break;
+    }
+  }
+  const cv = P.canvas(0, { outline: null });
+  a = { cv, w: cv.width, h: cv.height, alpha: (a && a.alpha) || 1 };
+  decals.set(key, a);
   return a;
 }
