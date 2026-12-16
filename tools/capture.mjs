@@ -18,6 +18,9 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, dev
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+// one seed for every run, so two captures of the same build show the same frames (CAPTURE_SEED to vary it)
+const SEED = Number(process.env.CAPTURE_SEED || 20261216);
+await page.addInitScript((seed) => { let s = seed % 2147483647 || 1; Math.random = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }, SEED);
 await page.goto(`http://localhost:${PORT}/index.html?manual`);
 await page.waitForFunction(() => window.__tb, null, { timeout: 30000 });
 
@@ -126,6 +129,44 @@ await page.evaluate(() => {
 await step(60); await shot('30_boss_approach');
 await hold('right', true); await step(40); await hold('right', false); await step(30); await shot('31_boss_fight');
 await tap('attack'); await step(8); await shot('32_boss_hit'); await step(60); await shot('33_boss_fight2');
+
+// ---------------------------------------------------------------- elites, a treasure room, water, a storm
+await loadBiome('undercroft'); await step(10);
+if (await flatSpot()) {
+  await step(4);
+  await spawnEnemy('husk', 70, { elite: true }); await spawnEnemy('warden', 130, { elite: true }); await spawnEnemy('lunger', 190, { elite: true, guardian: 'rootcall' });
+  await step(40); await shot('34_elites');
+  await tap('attack'); await step(8); await shot('35_elite_hit');
+  await clearEnemiesNear();
+}
+// a treasure room: the hero stands in its middle
+const inRoom = (kind) => page.evaluate((kind) => {
+  const { game, renderer } = window.__tb; const L = game.level, T = 24;
+  const r = L.rooms.find((q) => q.role === kind || q.kind === kind);
+  if (!r) return false;
+  const cx = r.x + Math.floor(r.w / 2);
+  for (let cy = r.y + 1; cy < r.y + r.h; cy++) if (L.solidAtPx(cx * T + 12, cy * T + 12) && !L.solidAtPx(cx * T + 12, cy * T - 12)) {
+    const p = game.player; p.x = cx * T + 12; p.y = cy * T; p.vx = 0; p.vy = 0; renderer.snap(game); L.reveal(p.x, p.y - 16, 16);
+    game.enemies = game.enemies.filter((e) => Math.abs(e.x - p.x) > 500 || Math.abs(e.y - p.y) > 300);
+    return true;
+  }
+  return false;
+}, kind);
+if (await inRoom('treasure')) { await step(30); await shot('36_treasure_room'); }
+// standing water in the sump
+await loadBiome('sump'); await step(10);
+const nearWater = await page.evaluate(() => {
+  const { game, renderer } = window.__tb; const L = game.level, D = L.decor, T = 24;
+  const w = (D && D.puddles && D.puddles[0]) || null;
+  if (!w) return false;
+  const p = game.player; p.x = (w.x0 - 2) * T + 12; p.y = w.y * T; p.vx = 0; p.vy = 0; renderer.snap(game); L.reveal(p.x, p.y - 16, 16);
+  game.enemies = game.enemies.filter((e) => Math.abs(e.x - p.x) > 500 || Math.abs(e.y - p.y) > 300);
+  return true;
+});
+if (nearWater) { await step(30); await shot('37_sump_water'); }
+// the storm over the gallows: a few frames apart, so a lightning burst is likely among them
+await loadBiome('gallows'); await step(10);
+for (const k of ['a', 'b', 'c', 'd']) { await step(75); await shot('38_gallows_storm_' + k); }
 
 // ---------------------------------------------------------------- menus
 await page.evaluate(() => { const { game } = window.__tb; game.loadBiome('lull'); game.banner = null; game.state = 'play'; });
