@@ -140,20 +140,21 @@ export function wallCandles(ctx, wx, y, side, t, seed, color) {
   candle(ctx, x - 3, yy, 4, t, seed + 1, color);
   return candle(ctx, x + 2, yy, 6, t, seed, color);
 }
-// A chandelier: an iron ring on a chain from (x, top), five candles on it, at y.
+// A chandelier: an iron ring on a chain from (x, top), five candles on it 8 px apart (+-16), at y.
 export function chandelier(ctx, x, top, y, t, seed, color, swing = 0) {
   x = Math.round(x); y = Math.round(y);
   ctx.save(); ctx.translate(x, top); ctx.rotate(swing); ctx.translate(-x, -top);
   chain(ctx, x, top, y - 7);
   ctx.fillStyle = IRON;
   ctx.fillRect(x - 1, y - 8, 3, 2);
-  for (const d of [-1, 1]) for (let i = 1; i <= 9; i++) ctx.fillRect(x + d * i, y - 7 + Math.round(i * 0.7), 1, 1);   // the stays
-  ctx.fillRect(x - 11, y, 23, 1); ctx.fillRect(x - 10, y + 1, 21, 1); ctx.fillRect(x - 1, y - 6, 3, 7);
-  ctx.fillStyle = mixHex(IRON_HI, color, 0.45); ctx.fillRect(x - 11, y, 23, 1);
+  for (const d of [-1, 1]) for (let i = 1; i <= 15; i++) ctx.fillRect(x + d * i, y - 7 + Math.round(i * 0.45), 1, 1);   // the stays
+  ctx.fillRect(x - 17, y, 35, 1); ctx.fillRect(x - 16, y + 1, 33, 1); ctx.fillRect(x - 1, y - 6, 3, 7);
+  ctx.fillStyle = mixHex(IRON_HI, color, 0.45); ctx.fillRect(x - 17, y, 35, 1);
   ctx.fillRect(x - 2, y + 2, 5, 1);
-  halo(ctx, x, y - 6, 14, flameTones(color).mid, 0.1);
+  halo(ctx, x, y - 6, 20, flameTones(color).mid, 0.1);
   let f = null;
-  for (const [dx, h] of [[-10, 4], [-5, 5], [0, 6], [5, 5], [10, 4]]) { const q = candle(ctx, x + dx, y, h, t, seed + dx, color); if (!dx) f = q; }
+  // (five candles 8 px apart: each is a light of its own, CANDLES in props.js)
+  for (const [dx, h] of [[-16, 4], [-8, 5], [0, 6], [8, 5], [16, 4]]) { const q = candle(ctx, x + dx, y, h, t, seed + dx, color); if (!dx) f = q; }
   ctx.restore();
   return f;
 }

@@ -3,6 +3,7 @@
 // silhouette and effects. Standing lights glow behind the actors; moving ones over everything.
 import { clamp, lerp, damp, mixHex, easeOut } from '../core/util.js';
 import { T, F_LIQUID, F_SECRET, isDrawnSolid } from '../world/tiles.js';
+import { CHUNK } from '../world/level.js';
 import { Terrain } from './terrain.js';
 import { makeCanvas } from './art.js';
 import { Background, makeRamp } from './background.js';
@@ -83,6 +84,38 @@ function rockTable(L) {
     }
   }
   return { w: L.w, h: L.h, sum };
+}
+
+// A colour with its rose taken out: a hue in LIGHT.hue.rose (pink, mauve) mixed most of the way to a pale grey.
+function roseFree(c) {
+  const [r, g, b] = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)), mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx - mn < 8) return c;
+  const d = mx - mn, h = (((mx === r ? (g - b) / d : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60) + 360) % 360, R = LIGHT.hue.rose;
+  return h >= R[0] && h <= R[1] ? mixHex(c, '#d8d4dc', 0.7) : c;
+}
+
+// The cells of a chunk with slag in them, from its glow masks (canvases a chunk wide, the core at full alpha), and a
+// light's place in every other one along a seam: [{ x, y }] in world px.
+const TAU_ = Math.PI * 2;
+function slagCells(masks, wx, wy) {
+  const n = CHUNK, cnt = new Uint16Array(n * n), sx = new Float32Array(n * n), sy = new Float32Array(n * n);
+  for (const m of masks) {
+    if (!m) continue;
+    const w = m.width, h = m.height, d = m.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (d[(y * w + x) * 4 + 3] < 250) continue;
+      const c = Math.min(n - 1, (y / T) | 0) * n + Math.min(n - 1, (x / T) | 0); cnt[c]++; sx[c] += x; sy[c] += y;
+    }
+  }
+  const out = [], taken = new Uint8Array(n * n);
+  for (let cy = 0; cy < n; cy++) for (let cx = 0; cx < n; cx++) {
+    const c = cy * n + cx; if (cnt[c] < LIGHT.slag.minPx) continue;
+    let near = false;
+    for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) { const x = cx + dx, y = cy + dy; if (x >= 0 && y >= 0 && x < n && y < n && taken[y * n + x]) { near = true; break; } }
+    if (near) continue;
+    taken[c] = 1; out.push({ x: wx + sx[c] / cnt[c], y: wy + sy[c] / cnt[c] });
+  }
+  return out;
 }
 
 export class Renderer {
@@ -523,14 +556,17 @@ export class Renderer {
     const AC = LIGHT.accent;
     for (const pr of g.props) {
       if (pr.dead || pr.x < x0 - 300 || pr.x > x1 + 300 || pr.y < y0 - 300 || pr.y > y1 + 300 || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
-      const li = pr.light(g); if (!li) continue;
-      // a biome's accent (fungus, coolant, crystals, a spirit flame) is a small local glow, not a lamp: the
-      // accent preset, its intensity keeping the flicker the prop gives it
-      if (pr.type === 'glim' && pr.sort !== 'brazier') { li.i = AC.i * (li.i ?? 1) / ((pr.preset && pr.preset.i) || li.i || 1); li.r = AC.r; li.decay = AC.decay; }
-      else if (pr.type === 'bossFire') { li.i *= LIGHT.altar.i; li.decay = LIGHT.altar.decay; }
-      else if (pr.type === 'torch' && pr.dim < 1) li.i *= LIGHT.altar.lamp;
-      else if (!li.decay && li.r >= LIGHT.pool.r) li.decay = LIGHT.pool.decay;
-      push({ x: li.x, y: li.y, r: li.r, i: li.i ?? 1, color: li.color, cast: !!li.cast, key: li.cast ? pr : undefined, depth: li.depth, flame: !!li.flame, decay: li.decay });
+      const got = pr.light(g); if (!got) continue;
+      // (a prop can give several: a chandelier's candles and its fill)
+      for (const li of Array.isArray(got) ? got : [got]) {
+        // a biome's accent (fungus, coolant, crystals, a spirit flame) is a small local glow, not a lamp: the
+        // accent preset, its intensity keeping the flicker the prop gives it
+        if (pr.type === 'glim' && pr.sort !== 'brazier') { li.i = AC.i * (li.i ?? 1) / ((pr.preset && pr.preset.i) || li.i || 1); li.r = AC.r; li.decay = AC.decay; }
+        else if (pr.type === 'bossFire') { li.i *= LIGHT.altar.i; li.decay = LIGHT.altar.decay; }
+        else if (pr.type === 'torch' && pr.dim < 1) li.i *= LIGHT.altar.lamp;
+        else if (!li.decay && li.r >= LIGHT.pool.r) li.decay = LIGHT.pool.decay;
+        push({ x: li.x, y: li.y, r: li.r, i: li.i ?? 1, color: li.color, cast: !!li.cast, key: li.cast ? (li.key || pr) : undefined, depth: li.depth, flame: !!li.flame, decay: li.decay, bloom: li.bloom, rim: li.rim });
+      }
     }
     for (const z of g.zones) if (z.type === 'fire') push({ x: z.x, y: z.y - 6, r: z.w * 1.3, i: 1.4, color: '#ff9a4a', flame: true });
     // the decor lights; a quarter of them flicker by the kit's formula, phases one radian apart
@@ -541,10 +577,17 @@ export class Renderer {
         if (l.x < x0 - l.r || l.x > x1 + l.r || l.y < y0 - l.r || l.y > y1 + l.r || L.hiddenAtPx(l.x, l.y)) continue;
         if (l.elite && !g.enemies.some((e) => e.elite && !e.dead && e.room === l.room)) continue;
         const base = l.i ?? 1, glint = l.why === 'cliff edge' || l.why === 'overhang';
+        // (a glint takes the biome's rim colour; a rose one is greyed, so it does not lay pink on every ledge)
+        if (glint && l.glintColor === undefined) l.glintColor = roseFree(l.color);
         // the edge highlights are glints for the eye, not lamps: no bloom, no rim on the actors
         // (and on the walls a glint is a touch, not a pool: a run of ledges lit at full made a flat gold sheet)
-        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: l.color, depth: l.depth, decay: l.decay, cast: true, key: l, ...(glint ? { bloom: false, rim: false, wall: LIGHT.glintWall } : {}) });
+        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: glint ? l.glintColor : l.color, depth: l.depth, decay: l.decay, cast: true, key: l, ...(glint ? { bloom: false, rim: false, wall: LIGHT.glintWall } : {}) });
       }
+    }
+    // the slag in a foundry's seams: a small warm light every two cells of it, breathing with the glow
+    if (this.terrain.wallStyle && this.terrain.wallStyle.slag) {
+      const S = LIGHT.slag, got = this.slagLights(x0, y0, x1, y1);
+      for (const l of got) push({ x: l.x, y: l.y, r: S.r, i: S.i * (S.pulse[0] + (S.pulse[1] - S.pulse[0]) * (0.5 + 0.5 * Math.sin(time * TAU_ / S.period + l.x * 0.05))), color: S.color, depth: S.depth, decay: S.decay });
     }
     // pickups glow: currency 100 px / 6, gold 11 cells
     for (const c of g.pickups) {
@@ -581,12 +624,28 @@ export class Renderer {
       if (st.seen !== this.frameNo) { st.a *= LIGHT.deathFade; if (st.a < 0.02) { this.entLights.delete(e); continue; } }
       push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, wall: st.wall, depth: st.depth, rim: st.rim, owner: e });
       if (e === p) { const l = LS[LS.length - 1]; l.fill = true; l.map = this.heroFill; }
-      if (st.pool) push({ x: st.x, y: st.y + st.pool.dy, r: st.pool.r, i: st.pool.i * st.a, color: st.color, bloom: false, rim: false, owner: e });
+      // (the pool goes on the lamps' map, so it carries its red into the hue pass: off it, it only lightened the wall)
+      if (st.pool) push({ x: st.x, y: st.y + st.pool.dy, r: st.pool.r, i: st.pool.i * st.a, color: st.color, rim: false, owner: e, decay: st.pool.decay });
     }
     // shots: 5 cells, 1.2
     for (const s of g.projectiles) if (s.glow && vis(s)) push({ x: s.x, y: s.y, r: LIGHT.projectile.r, i: LIGHT.projectile.i, color: s.color });
     for (const l of g.fx.lights) push({ x: l.x, y: l.y, r: l.r * 1.5, i: 2 * l.a * (l.life / l.max), color: l.color });
     return LS;
+  }
+
+  // The slag lights in view (LIGHT.slag.max of them at most, nearest the middle first): read off each chunk's glow
+  // masks (the terrain's, glowB in the back wall's seams and glowF in the rock) when it is baked: the cells with
+  // slag in them, a light at the slag's middle in every other one along a seam.
+  slagLights(x0, y0, x1, y1) {
+    const out = this.slagOut || (this.slagOut = []), TR = this.terrain, CP = CHUNK * T, S = LIGHT.slag;
+    out.length = 0;
+    for (let cy = Math.floor((y0 - S.r) / CP); cy <= Math.floor((y1 + S.r) / CP); cy++) for (let cx = Math.floor((x0 - S.r) / CP); cx <= Math.floor((x1 + S.r) / CP); cx++) {
+      const ch = TR.chunks && TR.chunks.get(cx + ',' + cy); if (!ch) continue;
+      if (ch.slagB !== ch.glowB || ch.slagF !== ch.glowF) { ch.slagB = ch.glowB; ch.slagF = ch.glowF; ch.slagAt = slagCells([ch.glowB, ch.glowF], cx * CP, cy * CP); }
+      for (const l of ch.slagAt) if (l.x > x0 - S.r && l.x < x1 + S.r && l.y > y0 - S.r && l.y < y1 + S.r) out.push(l);
+    }
+    if (out.length > S.max) { const mx = (x0 + x1) / 2, my = (y0 + y1) / 2; out.sort((a, b) => Math.hypot(a.x - mx, a.y - my) - Math.hypot(b.x - mx, b.y - my)); out.length = S.max; }
+    return out;
   }
 
   // Two-band cel shading: an actor in the open light stays as painted, with the dark band (33% of
@@ -600,9 +659,10 @@ export class Renderer {
       const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = lightAt(lg.S, LS, e.x, cy, amb, LIGHT.shadow.actor), dh = e.drawH || e.h;
       const pad = 14, bx = e.x - e.w / 2 - pad, by = e.y - dh - pad, bw = e.w + pad * 2, bh = dh + pad + 4;
       if (amb >= 0.95 && q.key < 0.25) continue;            // out in the open: daylight, no band
-      if (q.key < 0.25) { ac.globalAlpha = LIGHT.celDark; ac.fillStyle = toon; ac.fillRect(bx, by, bw, bh); continue; }
-      const dir = q.dir || 1, gr = ac.createLinearGradient(e.x + dir * bw / 2, 0, e.x - dir * bw / 2, 0);
-      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0)'); gr.addColorStop(0.58, toon); gr.addColorStop(1, toon);
+      // the band on the side away from the key light (with none, the side it faces away from): at most 40% of
+      // its width, never the whole of it
+      const dir = (q.key >= 0.25 && q.dir) || e.facing || 1, gr = ac.createLinearGradient(e.x + dir * bw / 2, 0, e.x - dir * bw / 2, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.52, 'rgba(0,0,0,0)'); gr.addColorStop(0.6, toon); gr.addColorStop(1, toon);
       ac.globalAlpha = LIGHT.celDark; ac.fillStyle = gr; ac.fillRect(bx, by, bw, bh);
     }
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
@@ -686,16 +746,20 @@ export class Renderer {
         const v = l.i * falloff(d, l.r); if (v > bv) { bv = v; best = l; }
       }
       const spr = e.spr, I = spr && spr.info;
-      if (best && I && I.w > 0) {
-        const dx = cx - best.x, d = Math.hypot(dx, cy - best.y) || 1, lean = clamp(dx / d, -1, 1);
+      // (a light from overhead casts no silhouette: the contact pool is his whole shadow; else it lies low, away
+      // from the light, squashed onto the floor line and the foot of the wall, never thrown up the wall)
+      const side = best ? clamp((cx - best.x) / (Math.hypot(cx - best.x, cy - best.y) || 1), -1, 1) : 0;
+      if (best && I && I.w > 0 && Math.abs(side) >= B.side) {
+        const lean = side;
         let sc = this.shCv, sx = this.shCx;
         if (!sc || sc.width < I.w || sc.height < I.h) { sc = this.shCv = makeCanvas(Math.max(I.w, 128), Math.max(I.h, 128)); sx = this.shCx = sc.getContext('2d'); }
         sx.globalCompositeOperation = 'source-over'; sx.clearRect(0, 0, sc.width, sc.height);
         sx.drawImage(spr.cv, I.x0, I.y0, I.w, I.h, 0, 0, I.w, I.h);
         sx.globalCompositeOperation = 'source-in'; sx.fillStyle = this.lighting.toon; sx.fillRect(0, 0, I.w, I.h);
-        // feet fixed, the head leaning away from the light, the shape a little larger (the wall is behind him)
+        // feet fixed, squashed to B.squash of his height, its top leaning away from the light and the whole
+        // pushed that way (the wall is behind him)
         const ax = Math.round(e.x) - spr.ox + I.x0 - ox, ay = Math.round(e.y) - spr.oy + I.y0 - oy;
-        ctx.translate(fx, fy); ctx.transform(1, 0, -lean * B.lean, 1, lean * B.shift, 0); ctx.scale(B.grow, B.grow); ctx.translate(-fx, -fy);
+        ctx.translate(fx, fy); ctx.transform(1, 0, -lean * B.lean, B.squash, lean * B.shift, 0); ctx.translate(-fx, -fy);
         ctx.globalAlpha = clamp(B.castA * Math.min(1, bv / 1.5), 0, B.castA);
         ctx.drawImage(sc, 0, 0, I.w, I.h, ax, ay, I.w, I.h);
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
@@ -711,7 +775,7 @@ export class Renderer {
   // The clip of a boss's shadow on the wall: the open (back-wall) cells around him, above his feet.
   wallClip(ctx, L, e, fx, fy, ox, oy) {
     const r = Math.ceil(Math.max(e.w, e.drawH || e.h) * 1.6 / T) + 2, c0 = Math.floor(e.x / T) - r, c1 = Math.floor(e.x / T) + r;
-    const r1 = Math.floor((e.y - 1) / T), r0 = r1 - Math.ceil((e.drawH || e.h) * 1.4 / T) - 2;
+    const r1 = Math.floor((e.y - 1) / T), r0 = r1 - Math.ceil((e.drawH || e.h) * LIGHT.bossShadow.squash / T);   // the foot of the wall only
     ctx.beginPath(); let n = 0;
     for (let y = r0; y <= r1; y++) {
       let x = c0;

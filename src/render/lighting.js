@@ -75,9 +75,14 @@ export const LIGHT = {
   // a boss's shadows (renderer): his silhouette on the wall at castA (by the strength of the light on him),
   // leaning `lean` from his feet and shifted `shift` px away from it, `grow` times his size; a contact
   // pool contactW x his width across and contactH px tall at contactA, and a lip of it on the floor's edge
-  bossShadow: { castA: 0.36, lean: 0.35, shift: 12, grow: 1.08, contactW: 0.8, contactH: 9, contactA: 0.6, lip: 4, lipA: 0.45 },
+  // (side: how far to one side the light must be for him to cast a silhouette, the sine; squash: its height, of his)
+  bossShadow: { castA: 0.36, lean: 0.6, shift: 14, squash: 0.42, side: 0.3, contactW: 0.8, contactH: 9, contactA: 0.6, lip: 4, lipA: 0.45 },
   // an elite's red (the kit's 240 / 1.8) lights the characters; on the walls it is this pool at its feet
-  elitePool: { r: 3.5 * T, i: 0.7, dy: 10 },
+  // the slag in a foundry's seams: a light every 2 cells of it (60 px, 1, pulsing 0.7-1 over 1.5 s), close to the
+  // wall it is set in; at most max in view (minPx: the core pixels a cell needs to count)
+  slag: { r: 60, i: 1, color: '#ff8a2a', depth: 0.9, decay: [0.2, 1.4], pulse: [0.7, 1], period: 1.5, max: 24, minPx: 4 },
+  // (at its feet: it lights the floor's lip and the foot of the wall, a red the room's ambient does not take up)
+  elitePool: { r: 4.5 * T, i: 1.3, dy: 16, decay: [0.15, 1.6] },
   // Shadows lean cool and lamps glow warm, the contrast the games this one learns from are lit by: the
   // ambient is pulled this far toward the biome's shadow hue (or a cool blue).
   cool: { color: '#5d6f9e', k: 0.2 }, shadowK: 0.75,
@@ -106,7 +111,7 @@ export const LIGHT = {
   // carry (the overlap, 4w(1 - w)) the summed chroma is capped at saturation `cap`, and a hue in `rose` (deg)
   // that neither end has goes to grey. Outside the Sump the light may not take a hue in `band` (deg): there it
   // goes to grey, fully `soft` deg inside the band's edges.
-  hue: { back: 0.92, props: 0.5, lamp: 2.8, amb: 1.8, share: [0.08, 0.75], cap: 0.25, rose: [280, 350], band: [90, 170], soft: 16 },
+  hue: { back: 0.92, props: 0.5, lamp: 2.8, amb: 1.8, share: [0.08, 0.75], cap: 0.25, rose: [280, 350], band: [90, 170], soft: 16, grey: 0.85 },
   // the back walls take this share of the ambient (round 4: so the walls recede into the dark and the lamps'
   // pools carve them); the props and the characters keep all of it
   wallAmbient: 0.55,
@@ -588,7 +593,7 @@ export class Lighting {
     const mi = this.mc.getImageData(0, 0, lw, lh).data, bi = this.bc.getImageData(0, 0, lw, lh).data, ai = this.adc.getImageData(0, 0, lw, lh).data;
     const od = this.outImg.data, pd = this.propImg.data, gd = this.glowImg.data, td = this.tintImg.data, TL = this.toneLut, G = this.gradeLut, K = this.gradeW, graded = this.gradeK, gs = 255 / LIGHT.grade.top;
     const n = lw * lh * 4, E = this.expo, dd = this.dodgeImg.data, HP = 255 * HALF, HY = 255 * (this.albedo || 0.13) * this.expo, KA = LIGHT.hue.amb, KL = LIGHT.hue.lamp, w0 = LIGHT.hue.share[0], wk = 1 / (LIGHT.hue.share[1] - LIGHT.hue.share[0]), wt = LIGHT.tone.white, ht = 1 - wt, st = LIGHT.tone.store / 255, sa = 2 / 255, sh = LIGHT.tone.shoulder, hide = 1 / LIGHT.tone.hide;
-    const guard = this.guard, h0 = LIGHT.hue.band[0], h1 = LIGHT.hue.band[1], hs = LIGHT.hue.soft, CAP = LIGHT.hue.cap, r0 = LIGHT.hue.rose[0], r1 = LIGHT.hue.rose[1], WC = 1 - LIGHT.wallAmbient;
+    const guard = this.guard, h0 = LIGHT.hue.band[0], h1 = LIGHT.hue.band[1], hs = LIGHT.hue.soft, CAP = LIGHT.hue.cap, r0 = LIGHT.hue.rose[0], r1 = LIGHT.hue.rose[1], WC = 1 - LIGHT.wallAmbient, GREY = LIGHT.hue.grey;
     const LR = this.lampR, LG = this.lampG, LB = this.lampB, RK = this.rockMask();
     const tc = (c) => (c <= 1 ? c : 1 + (c - 1) / (1 + sh * (c - 1)));
     // the hue of a chroma (a colour less its grey), deg, or -1 for none
@@ -622,16 +627,19 @@ export class Lighting {
         let k = h < h0 ? (h - h0 + hs) / hs : h > h1 ? (h1 + hs - h) / hs : 1;
         if (k > 0) { if (k > 1) k = 1; const y = 0.299 * r + 0.587 * g + 0.114 * b; r += (y - r) * k; g += (y - g) * k; b += (y - b) * k; }
       }
+      // the lamps' share of the light (w, eased): the hue below mixes by it, and where both carry (ov) the walls'
+      // light is taken toward grey, so a warm lamp and a cool ambient do not sum to mauve on the map
+      const y = 0.299 * r + 0.587 * g + 0.114 * b, sh2 = lp / (lp + la + lo + 1e-4);
+      let w = (sh2 - w0) * wk; w = w < 0 ? 0 : w > 1 ? 1 : w; w = w * w * (3 - 2 * w);
+      const ov = 4 * w * (1 - w);
       // the walls' light at exposure, their ambient turned down: to 1 on the multiply map, past it on the dodge map
-      { const wa = E * (1 - WC * la / (ll + la + 1e-4)), er = r * wa, eg = g * wa, eb = b * wa;
+      { const wa = E * (1 - WC * la / (ll + la + 1e-4)), gk = ov * GREY, gy = y * wa * gk, er = r * wa * (1 - gk) + gy, eg = g * wa * (1 - gk) + gy, eb = b * wa * (1 - gk) + gy;
         od[p] = er < 1 ? er * 255 : 255; od[p + 1] = eg < 1 ? eg * 255 : 255; od[p + 2] = eb < 1 ? eb * 255 : 255;
         dd[p] = er > 1 ? 255 - 255 / er : 0; dd[p + 1] = eg > 1 ? 255 - 255 / eg : 0; dd[p + 2] = eb > 1 ? 255 - 255 / eb : 0; }
       pd[p] = r * HP; pd[p + 1] = g * HP; pd[p + 2] = b * HP;
       // the hue: the ambient's chroma and the lamps' (each relative to its own luma), mixed by the lamps' share
       // of the light as light mixes (summed, so the edge of a pool goes through grey, never round the wheel);
       // laid at the wall's expected luma
-      const y = 0.299 * r + 0.587 * g + 0.114 * b, sh2 = lp / (lp + la + lo + 1e-4);
-      let w = (sh2 - w0) * wk; w = w < 0 ? 0 : w > 1 ? 1 : w; w = w * w * (3 - 2 * w);
       let cr = 0, cg = 0, cb = 0, ha = -1, hl = -1;
       if (la > 1e-4) {
         // (the ambient's own chroma half, the ramp's at this light's value half: the biome's colour script; in a
@@ -648,7 +656,7 @@ export class Lighting {
       }
       // where both carry: the summed chroma capped, and no rose or mauve that neither end has
       if (w > 0 && w < 1) {
-        const ov = 4 * w * (1 - w), mx = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb), mn = cr < cg ? (cr < cb ? cr : cb) : (cg < cb ? cg : cb);
+        const mx = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb), mn = cr < cg ? (cr < cb ? cr : cb) : (cg < cb ? cg : cb);
         const S = (mx - mn) / (1 + mx), cap = CAP + (1 - ov) * (1 - CAP);
         if (S > cap) { const k = cap / Math.max(1e-4, (mx - mn) - cap * mx); cr *= k; cg *= k; cb *= k; }
         if (!(ha >= 0 && inRose(ha)) && !(hl >= 0 && inRose(hl))) {
@@ -667,7 +675,9 @@ export class Lighting {
       let br = TL[ar], bg = TL[ag], bb = TL[ab];
       br *= br; bg *= bg; bb *= bb;
       const bm = br > bg ? (br > bb ? br : bb) : (bg > bb ? bg : bb);
-      gd[p] = (2 * br - bm) * 63.75; gd[p + 1] = (2 * bg - bm) * 63.75; gd[p + 2] = (2 * bb - bm) * 63.75;
+      // (by the lamps' share: no warm glow over the cool rim of a pool)
+      const gw = 63.75 * w;
+      gd[p] = (2 * br - bm) * gw; gd[p + 1] = (2 * bg - bm) * gw; gd[p + 2] = (2 * bb - bm) * gw;
     }
     this.cc.putImageData(this.outImg, 0, 0); this.pc.putImageData(this.propImg, 0, 0); this.gc.putImageData(this.glowImg, 0, 0); this.tic.putImageData(this.tintImg, 0, 0); this.dgc.putImageData(this.dodgeImg, 0, 0);
     this.frontDue = true;
@@ -837,8 +847,10 @@ export class Lighting {
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
     ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(this.col, 0, 0, W, H);
     ctx.globalCompositeOperation = 'color-dodge'; ctx.drawImage(this.dodge, 0, 0, W, H);
-    ctx.globalCompositeOperation = 'color'; ctx.drawImage(this.tintCv, 0, 0, W, H);
+    // (the fog before the hue: a cool fog left over a warm pool's rim mixed with it to mauve; under the hue pass
+    // it is a haze in the pool's own colour)
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = this.fogScale * LIGHT.layer.back * LIGHT.fogBack; ctx.drawImage(this.fog, 0, 0, W, H);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'color'; ctx.drawImage(this.tintCv, 0, 0, W, H);
     ctx.restore();
   }
 
