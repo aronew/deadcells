@@ -9,6 +9,7 @@ import { LOOKS, poseIdle, drawFigure, drawWeapon, drawShield } from '../render/r
 import { dropBrass } from './entities.js';
 import { art, sprite, itemArtKey } from '../render/art.js';
 import * as LAMP from '../render/lamps.js';
+import { dressArt, grandChestArt, fungusArt } from '../render/dress.js';
 
 // a lamp marker's mounts, tried in order, and the lamp on each (biomes.js `lamps` overrides it)
 const LAMPS = { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' };
@@ -49,6 +50,16 @@ export function drawItemIcon(ctx, item, x, y, s = 1) {
   ctx.restore();
 }
 
+// A cluster of pixel caps (render/dress.js), its tips breathing one after another, spores drifting off.
+function fungusCluster(ctx, p, t) {
+  const A = fungusArt(p.color, p.seed, p.up > 0 ? 1 : -1), x0 = Math.round(p.x - A.w / 2) - 1, y0 = p.up > 0 ? Math.round(p.y - A.h) - 1 : Math.round(p.y) - 1;
+  ctx.drawImage(A.cv, x0, y0);
+  ctx.fillStyle = A.tip;
+  A.tips.forEach(([tx, ty], i) => { const k = 0.5 + 0.5 * Math.sin(t * 1.9 + i * 1.7 + p.seed); if (k > 0.55) { ctx.globalAlpha = (k - 0.55) * 2; ctx.fillRect(x0 + 1 + tx, y0 + 1 + ty - (p.up > 0 ? 1 : -1), 1, 1); } });
+  for (let i = 0; i < 3; i++) { const k = (t * 0.22 + i / 3 + p.seed * 0.1) % 1; ctx.globalAlpha = 0.8 * (1 - k); ctx.fillRect(Math.round(p.x - 8 + i * 7 + Math.sin(t * 0.8 + i) * 3), Math.round(p.y - p.up * (10 + k * 22)), 1, 1); }
+  ctx.globalAlpha = 1;
+  return { x: p.x, y: p.y - p.up * 10 };
+}
 function glowDisc(ctx, x, y, r, color, a) {
   ctx.globalAlpha = a; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
 }
@@ -269,7 +280,7 @@ const PROP_TYPES = {
       // an accent, not a lamp: small enough that the lamps keep the room (a biome may ask for bigger pools)
       p.preset = s.r ? { r: s.r, i: s.i ?? KIT.light.glow.i } : KIT.light.glow;
       p.fx = p.x; p.fy = p.y - p.up * 8;
-      p.box = [p.x - 30, p.y - 50, 60, 70];
+      p.box = p.sort === 'fungus' && p.up < 0 ? [p.x - 30, p.y - 40, 60, 80] : [p.x - 30, p.y - 50, 60, 70];
     },
     update: (p, g) => {
       if (p.sort === 'brazier' && Math.random() < 0.3) g.fx.part({ x: p.fx + rnd(-3, 3), y: p.fy - 4, vx: rnd(-6, 6), vy: -rnd(14, 34), life: 0.7, max: 0.7, size: 1.3, color: p.color, gravity: -30, drag: 1, glow: true, shrink: true });
@@ -278,7 +289,7 @@ const PROP_TYPES = {
     draw: (p, ctx) => {
       const t = p.t; let f;
       switch (p.sort) {
-        case 'fungus': f = LAMP.fungus(ctx, p.x, p.y, p.up, t, p.seed, p.color); break;
+        case 'fungus': f = fungusCluster(ctx, p, t); break;
         case 'coolant': f = LAMP.coolant(ctx, p.x, p.y - 3, t, p.seed, p.color); break;
         case 'crystal': f = LAMP.crystal(ctx, p.x, p.y, t, p.seed, p.color); break;
         case 'ghost': f = LAMP.ghostFlame(ctx, p.wx, p.y, p.side, t, p.seed, p.color); break;
@@ -606,7 +617,12 @@ const PROP_TYPES = {
   },
   chest: {
     // what it holds comes from world/loot.js: item kind and level, resonance, mimic, curse upgrade and gem
-    init: (p, s) => { p.w = 24; p.h = 18; p.opened = false; p.level = s.level; p.item = s.item; p.currency = s.currency || 0; p.mimic = !!s.mimic; p.quality = s.quality || 0; p.gem = s.gem; p.icon = 'chest'; p.lid = 0; p.cursed = s.type === 'cursedChest'; p.bite = 0; },
+    init: (p, s) => {
+      p.w = 24; p.h = 18; p.opened = false; p.level = s.level; p.item = s.item; p.currency = s.currency || 0; p.mimic = !!s.mimic; p.quality = s.quality || 0; p.gem = s.gem; p.icon = 'chest'; p.lid = 0; p.cursed = s.type === 'cursedChest'; p.bite = 0;
+      // the treasure room's own chest (decor pass): twice the size, on a plinth
+      p.grand = !!s.grand && !p.cursed;
+      if (p.grand) { p.w = 50; p.h = 46; p.box = [p.x - 50, p.y - 90, 100, 100]; }
+    },
     update: (p, g, dt) => {
       if (p.opened && p.lid < 1) p.lid = Math.min(1, p.lid + dt * 6);
       if (p.bite > 0) p.bite = Math.max(0, p.bite - dt);
@@ -616,6 +632,21 @@ const PROP_TYPES = {
       // a mimic snaps its lid a few times when opened
       const snap = p.bite > 0 ? Math.round(Math.abs(Math.sin(p.bite * 26)) * 3) : 0;
       const x = Math.round(p.x + (p.bite > 0 ? Math.sin(p.bite * 60) * 1.5 : 0)), y = Math.round(p.y - snap), c = p.cursed ? ['#3a1a2e', '#5a2444', '#ff5a8a'] : ['#4a3220', '#6a4a30', '#e0a83a'];
+      if (p.grand) {
+        const A = grandChestArt(), px = Math.round(p.x), py = Math.round(p.y), top = py - A.plinthH;
+        ctx.drawImage(A.plinth, px - (A.plinthW >> 1) - 1, top - 1);
+        const open = p.lid > 0.25, pic = open ? A.open : A.closed, h = open ? A.openH : A.closedH;
+        ctx.drawImage(pic, x - (A.w >> 1) - 1, top - h - 1 - snap);
+        if (p.opened && p.lid < 1) glowDisc(ctx, x, top - 20, 30 * (1 - p.lid), c[2], 0.7);
+        else if (!p.opened) {
+          glowDisc(ctx, x, top - 16, 22, c[2], 0.06 + Math.sin(p.t * 2.5) * 0.03);
+          // a gold glint along the lid's seam, pulsing over 1.5 s
+          ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.22 + 0.22 * Math.sin(p.t * TAU / 1.5);
+          ctx.fillStyle = '#ffd870'; ctx.fillRect(x - 21, top - A.closedH + 11, 42, 2);
+          ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+        }
+        return;
+      }
       if (sprite(ctx, 'prop/' + (p.cursed ? 'cursed' : 'chest') + (p.lid > 0.25 ? '_open' : ''), x, y + 1)) {
         if (p.opened && p.lid < 1) glowDisc(ctx, x, y - 14, 18 * (1 - p.lid), c[2], 0.7);
         else if (!p.opened) glowDisc(ctx, x, y - 10, 13, c[2], 0.07 + Math.sin(p.t * 2.5) * 0.03);
@@ -633,7 +664,38 @@ const PROP_TYPES = {
     },
     prompt: (p) => (p.opened ? null : p.cursed ? 'Open the cursed chest' : 'Open'),
     interact: (p, g) => g.openChest(p),
-    light: (p) => (p.opened ? null : { x: p.x, y: p.y - 8, r: 64, color: p.cursed ? '#ff5a8a' : '#e0a83a', i: 1.4 }),
+    light: (p) => (p.opened ? null : { x: p.x, y: p.y - (p.grand ? 30 : 8), r: p.grand ? 84 : 64, color: p.cursed ? '#ff5a8a' : '#e0a83a', i: 1.4 }),
+  },
+  // A biome's own fixture (decor pass, world/decor.js DRESS): a picture from render/dress.js on the props
+  // layer, lit by the scene, under the actors. Some drip; a crucible glows.
+  dress: {
+    init: (p, s) => {
+      p.dk = s.kind; p.seed = s.seed || 0; p.flip = !!s.flip; p.drips = [];
+      const a = dressArt(p.dk, p.seed, p.flip);
+      if (a) { p.w = a.w; p.h = a.h; p.box = [p.x + a.dx - 4, p.y + a.dy - 4, a.w + 10, a.h + 40]; p.spec = a.spec; }
+    },
+    update: (p, g, dt) => {
+      const D = p.spec && p.spec.drip; if (!D) return;
+      // a drop gathers, falls to the floor below and is gone
+      if (Math.random() < dt * 0.9) {
+        const dx = D.x[Math.floor(Math.random() * D.x.length)] * (p.flip ? -1 : 1), x = p.x + dx, y = p.y + D.y;
+        let floor = y + 4; while (floor < y + 400 && !g.level.solidAtPx(x, floor)) floor += 4;
+        p.drips.push({ x: Math.round(x), y, vy: 0, end: Math.floor(floor / 4) * 4, hang: 0.5 + Math.random() * 0.6 });
+      }
+      for (const d of p.drips) { if (d.hang > 0) { d.hang -= dt; continue; } d.vy += 700 * dt; d.y += d.vy * dt; }
+      p.drips = p.drips.filter((d) => d.y < d.end);
+    },
+    draw: (p, ctx) => {
+      const a = dressArt(p.dk, p.seed, p.flip); if (!a) return;
+      ctx.drawImage(a.cv, Math.round(p.x) + a.dx, Math.round(p.y) + a.dy);
+      const G = a.spec.glow;
+      if (G) {
+        const k = 0.75 + Math.sin(p.t * 3.1) * 0.15 + Math.sin(p.t * 7.3) * 0.08;
+        glowDisc(ctx, p.x, p.y + G.y, 9, '#ffb050', 0.16 * k);
+      }
+      for (const d of p.drips) { ctx.fillStyle = '#b8e0ee'; ctx.globalAlpha = 0.85; ctx.fillRect(d.x, Math.round(d.y), 1, d.hang > 0 ? 1 : 2); ctx.globalAlpha = 1; }
+    },
+    light: (p) => { const G = p.spec && p.spec.glow; return G ? { x: p.x, y: p.y + G.y, r: G.r, color: G.color, i: flicker(G.i, p.t, p.seed), flame: true } : null; },
   },
   scroll: {
     init: (p) => { p.w = 18; p.h = 30; p.used = false; p.icon = 'scroll'; },

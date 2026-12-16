@@ -244,9 +244,10 @@ export const BIOMES = {
 
   gallows: {
     id: 'gallows', name: 'The Gallows Walk', blurb: 'The city hangs its debts out to dry.', depth: 2, outdoor: true,
-    // a long wall-walk under the moon; every reward hangs below it
+    // a long wall-walk under the moon; every reward hangs below it, down shafts (the fights stay up on
+    // the walls, out in the weather)
     script: {
-      combat: [7, 8], branchKinds: { hall: 2, shaft: 3 },
+      combat: [7, 8], branchKinds: { shaft: 3 },
       mainConstraint: 'HorizontalLevelDirOnly',
       rewards: [
         { type: 'treasure', op: 'branchBetween' }, { type: 'vault', count: 2, op: 'branchBetween' },

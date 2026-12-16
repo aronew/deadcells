@@ -27,7 +27,7 @@ const RW = VIEW_W + 1, RH = VIEW_H + 1;
 const GRADE = { playfield: 0.4, props: 0.2, frontWalls: 0.4, characters: 0 };
 // framing (see target): where his feet sit down the view, the vertical deadzone (px), the look-ahead (px),
 // the wall (cells) shown round a room's open part and the floor below it, the door distances (cells) over
-// which the view eases open into the next room; the lean toward open space (frame): how far it may move
+// which the view eases open into the next room; the lean toward open space (leanOpen): how far it may move
 // the view (px), the share of rock it tolerates, and where the hero must stay ([x0, x1, y0, y1] of the view)
 const CAM = {
   feet: 0.76, deadzone: 40, look: 48, edge: 1, floor: 2.5, doorNear: 3, doorFar: 13,
@@ -125,7 +125,7 @@ export class Renderer {
     this.fg = new Foreground(g.level, pal);
     this.gallows = new Gallows(g.level, pal);
     this.lighting.setLevel(g.level, g.level.biomeDef);
-    this.rock = rockTable(g.level);
+    this.rockSum = rockTable(g.level);
     this.bg.flashToLight = true;
     this.entLights.clear();
     this.snap(g);
@@ -136,7 +136,7 @@ export class Renderer {
   // follows him up once he climbs out of it and at once when he drops below where he last stood. The view
   // is held on the open part of the room he is in (one cell of wall at the sides and top, CAM.floor cells
   // of floor), eased open toward the next room as he nears one of its doors. Inside that, it leans away
-  // from big masses of rock toward open space (frame): the hero's room fills the view, not the rock.
+  // from big masses of rock toward open space (leanOpen): the hero's room fills the view, not the rock.
   target(g) {
     const p = g.player, L = g.level, c = this.cam;
     if (c.anchorY === undefined) c.anchorY = p.y;
@@ -153,7 +153,7 @@ export class Renderer {
       return L.pxH <= VIEW_H ? (L.pxH - VIEW_H) / 2 : clamp(y, 0, L.pxH - VIEW_H);
     };
     tx = clampX(tx); ty = clampY(ty);
-    const [dx, dy] = this.frame(g, tx, ty, clampX, clampY);
+    const [dx, dy] = this.leanOpen(g, tx, ty, clampX, clampY);
     c.wantX = dx; c.wantY = dy;
     return [tx, ty, clampX, clampY];
   }
@@ -161,7 +161,7 @@ export class Renderer {
   // within CAM.reach, each kept inside the bounds, scored by the share of the view that is solid rock
   // (from the level's summed-area table) against how far it moves the view and how far it is from the
   // offset already held, so the view settles rather than hunts. The hero stays inside CAM.zone.
-  frame(g, tx, ty, clampX, clampY) {
+  leanOpen(g, tx, ty, clampX, clampY) {
     const p = g.player, c = this.cam, Z = CAM.zone;
     const out = (h, lo, hi) => Math.max(0, lo - h, h - hi);
     const hx0 = out((p.x - tx) / VIEW_W, Z[0], Z[1]), hy0 = out((c.anchorY - ty) / VIEW_H, Z[2], Z[3]);
@@ -188,7 +188,7 @@ export class Renderer {
   // The share of a view-sized rectangle at (x, y) that is drawn rock (or a hidden pocket), exact to the
   // pixel: corner sums of the summed-area table, interpolated (the sum is bilinear within a cell).
   rockShare(x, y) {
-    const R = this.rock; if (!R) return 0;
+    const R = this.rockSum; if (!R) return 0;
     const at = (px, py) => {
       const u = clamp(px / T, 0, R.w), v = clamp(py / T, 0, R.h);
       const i = Math.min(Math.floor(u), R.w - 1), j = Math.min(Math.floor(v), R.h - 1), fu = u - i, fv = v - j, W = R.w + 1, S = R.sum;

@@ -698,6 +698,9 @@ function populate(biome, level, rng, ctx) {
       eliteWander: level.rooms.some((r) => r.role === 'elite') ? 0 : (sc.eliteWander ?? 0), extraElites: diffStep('extraElites', difficulty),
       minTotal: biome.boss || biome.rest ? 0 : sc.minEnemies || 0, combatBefore,
     });
+    // no fight within 12 cells of a shop's wares or its keeper: the buy prompt never comes up mid-fight
+    const shops = spawns.filter((q) => q.type === 'merchant' || q.type === 'shopItem');
+    placed.mobs = placed.mobs.filter((m) => !shops.some((q) => Math.hypot(q.x - m.x, q.y - m.y) < 12 * T));
     for (const m of placed.mobs) {
       spawns.push({ type: 'enemy', x: m.x, y: m.y, room: m.room, enemy: m.enemy, elite: m.elite, tier: m.tier, air: !!m.air, ceiling: !!m.ceiling });
       enemyCount++;
