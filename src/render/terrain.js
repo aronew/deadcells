@@ -1774,7 +1774,8 @@ export class Terrain {
   // - a ceiling strip under every overhang: an edge catching a little bounce light, darker stones above;
   // - a worn edge along every other face, and the material's face behind it: hewn stones, courses of
   //   blocks (rough granite, brick in Flemish bond, ashlar, wet with drips), strata, flint cobbles, iron
-  //   plates (with slag running in some seams), rubble or stacked timber, each piece in two values with a
+  //   plates (with slag running in some seams), rubble, stacked timber, brick in basket weave, a marble
+  //   chequer, a lozenge diaper or dry-stone slabs, each piece in two values with a
   //   lit top, quietening the deeper it lies (measured on the tile grid, so chunks agree);
   // - past DEEP into the rock (pushed about by a slow noise) the rock stops: a dark line and a lighter rim
   //   on the back of the band, then nothing, so the depth beyond shows through (Terrain.drawDeep). The
@@ -2008,6 +2009,61 @@ export class Terrain {
           if (H(j, r, seed + 95) < 0.4) { const d = Math.hypot((lx - kx) * 0.7, ly - ky); if (d < 2.5) v -= 0.22; else if (d < 3.5) v += 0.1; }
           // an iron dog over some joints
           if (lx < 4 && ly > 4 && ly < 9 && H(j, r, seed + 96) < 0.5) return ly === 5 ? -3 : 0.1;
+          return clamp01(v);
+        };
+      }
+      case 'basket': {
+        // brick in basket weave: squares of two bricks, laid flat and on end by turns
+        const S2 = 16;
+        return (wx, wy) => {
+          const cx = Math.floor(wx / S2), cy = Math.floor(wy / S2), lx = wx - cx * S2, ly = wy - cy * S2, flat = ((cx + cy) & 1) === 0;
+          const a = flat ? ly : lx, b = flat ? lx : ly, half = a >= 8 ? 1 : 0, la = a - half * 8;
+          if (la < 1 || b < 1) return 0;
+          const id = cx * 7919 + cy * 31 + half;
+          let v = 0.36 + (H(id, 1, seed) - 0.5) * 0.36 + two(wx, wy) * 0.6;
+          if (flat ? la === 1 : ly === 1) v += 0.32; else if (flat ? la === 7 : ly === 15) v -= 0.18;
+          if (flat ? lx === 1 : la === 1) v += 0.1;
+          return clamp01(v);
+        };
+      }
+      case 'chequer': {
+        // a chequer of pale marble and dark serpentine squares, the pale ones veined, each lit on its top
+        const S2 = 18;
+        return (wx, wy) => {
+          const cx = Math.floor(wx / S2), cy = Math.floor(wy / S2), lx = wx - cx * S2, ly = wy - cy * S2, pale = ((cx + cy) & 1) === 0;
+          if (lx < 1 || ly < 1) return 0.04;
+          let v = pale ? 0.47 + (H(cx, cy, seed + 30) - 0.5) * 0.1 : 0.2 + (H(cx, cy, seed + 31) - 0.5) * 0.08;
+          if (ly === 1) v += 0.24; else if (ly >= S2 - 1) v -= 0.12;
+          if (pale) { const vein = (lx + ly * (H(cx, cy, seed + 32) < 0.5 ? 1 : -1) + ((H(cx, cy, seed + 33) * 40) | 0) + 400) % 13; if (vein === 0 && H(wx >> 1, wy >> 1, seed + 34) < 0.7) v -= 0.16; }
+          else if (H(wx, wy, seed + 35) < 0.04) v += 0.14;
+          return clamp01(v);
+        };
+      }
+      case 'lozenge': {
+        // stones cut in lozenges, a diaper set on the diagonal: lit on their upper edges, a gilt boss on some
+        const S2 = 22;
+        return (wx, wy) => {
+          const u = wx + wy, w = wx - wy + 4400, iu = Math.floor(u / S2), iv = Math.floor(w / S2), lu = u - iu * S2, lv = w - iv * S2;
+          if (lu < 1.5 || lv < 1.5) return 0;
+          const id = iu * 7919 + iv;
+          let v = 0.34 + (H(id, 1, seed + 40) - 0.5) * 0.3 + two(wx, wy) * 0.5;
+          if (lu < 3.5 || lv > S2 - 3) v += 0.26; else if (lu > S2 - 3 || lv < 3.5) v -= 0.16;
+          if (H(id, 2, seed + 40) < 0.22 && Math.abs(lu - S2 / 2) < 1.5 && Math.abs(lv - S2 / 2) < 1.5) return -3;
+          return clamp01(v);
+        };
+      }
+      case 'drystone': {
+        // dry-stone walling: thin slabs of all lengths laid without mortar, packed with small pinning stones
+        return (wx, wy) => {
+          let r = Math.floor(wy / 6), ry = r * 6;
+          const hgt = 4 + ((H(r, 1, seed + 50) * 4) | 0); if (wy - ry >= hgt) { r += 7919; ry += hgt; }
+          const ly = wy - ry, rh = r >= 7919 ? 6 - hgt : hgt;
+          if (rh <= 0) return 0;
+          const len = 12 + ((H(r, 2, seed + 50) * 26) | 0), off = (H(r, 3, seed + 50) * len) | 0, j = Math.floor((wx + off) / len), lx = wx + off - j * len;
+          if (ly < 1 || lx < 1) return 0;
+          if (lx < 3 && ly > 1 && H(j, r, seed + 51) < 0.35) return 0.06;
+          let v = 0.3 + (H(j, r, seed + 52) - 0.5) * 0.42;
+          if (ly === 1) v += 0.32; else if (ly >= rh - 1) v -= 0.16;
           return clamp01(v);
         };
       }
