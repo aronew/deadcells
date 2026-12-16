@@ -15,7 +15,7 @@ import { hasAffix } from './items.js';
 import { SCALE, BREACH } from './scaling.js';
 import { diffStep } from '../world/world.js';
 import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, figureBox, renderFigure, renderCreature, biomeLook, CREATURES, DARKEN_AT } from '../render/rig.js';
-import { makeSprite, blitSprite, blitAccents, silhouette, sideFill, packHex } from '../render/pixel.js';
+import { makeSprite, blitSprite, blitAccents, blitOutline, silhouette, sideFill, packHex } from '../render/pixel.js';
 import { dropBrass, dropResonance, dropFood, dropBlueprint } from './entities.js';
 // a hit tints the sprite at most 60% (the rest of its own shading shows through) and keeps its dark outline,
 // so the pose still reads in the white frames
@@ -23,6 +23,12 @@ const FLASH_TINT = 0.6;
 // the white of a blow, frame by frame: small mobs, large sprites (1.5x the hero's height and up), bosses
 const HIT_CURVE = { mob: [0.85, 0.5, 0.25], large: [0.5, 0.5, 0.25], boss: [0.7, 0.5, 0.25] };
 const HIT_OUTLINE = packHex('#0a0a12', 235);
+// an elite's one line round it (drawEliteLine pulses it 70-100% at 1 Hz)
+const ELITE_LINE = packHex('#ff3a3a');
+// how far each hat stands over the head's top (figure units): the health bar and the cel bands go by drawH
+const HAT_UP = { mitre: 10.5, candle: 9, cowl: 4.5, bellhelm: 7, spike: 2.5, helm: 1.5, hood: 0.5 };
+// elites keep at least this far apart (centre to centre, px): a soft push, so two never stand in one another
+const ELITE_GAP = 24, ELITE_PUSH = 70;
 
 // enemy life and damage follow the kit's tier curves (scaling.js)
 export const hpScale = SCALE.mobLife, dmgScale = SCALE.mobDamage;
@@ -617,7 +623,7 @@ export class Enemy {
     const A = this.atk;
     const dashing = A && A.released && (A.hold || (A.a.dash && A.t < A.a.windup + (A.a.active ?? 0.12)));
     if (!dashing) {
-      const want = (frozen || st.root > 0) ? 0 : this.want;
+      const want = (frozen || st.root > 0) ? 0 : this.want + this.eliteSep();
       this.vx = approach(this.vx, want, (this.onGround ? (want ? 700 : 900) : 150) * dt);
     }
     // never slide off a ledge from knockback unless thrown hard
@@ -630,6 +636,21 @@ export class Enemy {
     if (this.y > L.pxH + 80) { this.dead = true; this.deadT = 1; }
   }
   think(dt) { BRAINS[this.def.brain](this, this.g, dt); }
+  // A soft push (px/s, added to the speed it wants) away from any other elite nearer than ELITE_GAP on its floor.
+  eliteSep() {
+    if (!this.elite || !this.onGround || this.dead) return 0;
+    const E = this.g.enemies;
+    let v = 0;
+    for (let i = 0; i < E.length; i++) {
+      const o = E[i];
+      if (o === this || !o.elite || o.dead || o.def.flying || Math.abs(this.y - o.y) > 30) continue;
+      const dx = this.x - o.x, gap = Math.max(ELITE_GAP, (this.w + o.w) / 2 + 4);
+      if (Math.abs(dx) >= gap) continue;
+      v += (Math.sign(dx) || (E.indexOf(this) < i ? -1 : 1)) * ELITE_PUSH * (1 - Math.abs(dx) / gap);
+    }
+    if (v && !groundBelow(this.g.level, this.x + Math.sign(v) * (this.w / 2 + 1), this.y + 1)) return 0;   // never off a ledge
+    return clamp(v, -ELITE_PUSH, ELITE_PUSH);
+  }
   // Touching a mob does no damage: it shoves the hero (at most every 0.3 s) and raises threat.
   touch(dt) {
     const p = this.g.player;
@@ -743,13 +764,9 @@ export class Enemy {
     flashAmt = hitK > 0 ? hitK : Math.min(FLASH_TINT, flashAmt ?? (flash > 0 ? Math.min(1, ((flash * 4) | 0) / 4 + 0.25) : 0));
     if (flash > 0.5 && !outline) outline = HIT_OUTLINE;
     const big = def.boss ? 1.6 : 1;
-    // an elite: a 1-px red outline (pulsing), a dark ring outside it so it reads in the elite's own red light, and
-    // a red rim light on its inner edge
-    const pulse = 0.5 + 0.5 * Math.sin(this.t * 6), pq = Math.round(pulse * 3) / 3;
-    const elite = this.elite && !this.dead;
-    const rim = elite ? packHex(this.guardian ? '#04120f' : '#14040a', 225) : 0;
-    const rimIn = elite ? (this.guardian ? [120, 236, 222, 0.32 + 0.2 * pq] : [255, 96, 80, 0.32 + 0.2 * pq]) : null;
-    if (elite && !flash && !outline) outline = this.guardian ? packHex(pq > 0.5 ? '#9afff0' : '#3ad6c4') : packHex(pq > 0.66 ? '#ff6a4a' : pq > 0.33 ? '#ff3a2a' : '#d41e1a');
+    // an elite: one 1-px red line round it (its outline, again, on a layer of its own: drawEliteLine puts it down
+    // after the rim light, so no light tints it), unless a tell or a blow has the outline
+    const eliteLine = this.elite && !this.dead && !flash && !outline ? ELITE_LINE : 0;
     // the light it stands in (the renderer's measure, this frame): the dark band goes on the side away from the key
     // light, or over most of each part when no key light reaches it (not out in the open daylight)
     const lq = this.lq, lit = lq && lq.key >= 0.25 ? lq.dir : 0, unlit = !!lq && lq.key < 0.25 && !lq.open;
@@ -757,14 +774,19 @@ export class Enemy {
     const spr = this.spr || (this.spr = (() => { const b = this.spriteBox(); return makeSprite(b.W, b.H, b.ox, b.oy); })());
     const key = ((this.t * 30) | 0) + '|' + this.facing + '|' + ((flash * 8) | 0) + flashColor + (outline || '') + '|' + (A ? A.a.id + (A.released ? 'r' : 'w') : '') + '|'
       + (this.dead ? 'd' : '') + (this.stun > 0 ? 's' : '') + (this.staggerT > 0 ? 'g' : '') + (frozen ? 'f' : '') + (this.onGround ? 'o' : '') + (this.shieldGone ? 'x' : '') + (this.guardFlash > 0 ? 'b' : '')
-      + '|' + lit + (unlit ? 'u' : '') + Wq + (dk ? 'k' : '') + (rimIn ? pq : '');
+      + '|' + lit + (unlit ? 'u' : '') + Wq + (dk ? 'k' : '') + (eliteLine ? 'E' : '');
     const wall = this.wallHex(g);
-    const fo = { rim, rimIn, outline, windK, windColor: windRGB, flashAmt, light: lit, dark: unlit };
+    const fo = { outline, windK, windColor: windRGB, flashAmt, light: lit, dark: unlit, olLayer: eliteLine };
     this.celBaked = !!lq;
     let ax = this.x, ay = this.y;
     if (def.brain === 'flyer') ay = this.y - 6; else if (def.brain === 'ceiling') ay = this.anchorY;
     if (spr.key !== key) {
       spr.key = key;
+      // how tall it is drawn, from its feet to the top of its head or hat (a heavy stands well over its hitbox):
+      // the health bar, the rim and the cel bands go by this
+      if (def.brain === 'flyer') this.drawH = Math.round(6 + 8 * this.scale);
+      else if (def.brain === 'ceiling') this.drawH = this.h;
+      else if (!def.look) this.drawH = Math.round(Math.max(this.h, 10 * this.scale));
       if (def.brain === 'flyer') {
         renderCreature(spr, { kind: 'gloomwing', facing: this.facing, t: this.t, look: biomeLook(CREATURES.gloomwing, wall, Wq, dk), scale: this.scale, flash, flashColor, fast: !!A, eye: windK > 0 ? '#ff5a4a' : undefined }, fo);
       } else if (def.brain === 'ceiling') {
@@ -781,8 +803,9 @@ export class Enemy {
         if (def.offhand === 'bow' && A && A.a.anim === 'shoot') { pz.off = A.aim ? clamp(Math.atan2(Math.sin(A.aim), Math.abs(Math.cos(A.aim))), -1, 1) : 0; pz.handB = [9, -1 + pz.off * 5]; pz.handF = [9 - (pz.draw || 0) * 8, -1 + pz.off * 2]; }
         const r = renderFigure(spr, f, fo);
         spr.head = [r.headX, r.headY];
-        // how tall it is drawn (a heavy stands well over its hitbox): the health bar and the cel bands go by this
-        this.drawH = Math.max(this.h, Math.round(-r.headY + L.body.headR * (L.scale || 1) * this.scale + 3));
+        // a rig with a top of its own (the Gaoler's cage, the Hierophant's mitre) has its marks over that
+        spr.markY = r.top != null ? Math.round(r.headY - r.top) - 3 : null;
+        this.drawH = Math.max(this.h, Math.round(-r.headY + (r.top ?? (L.body.headR + (HAT_UP[L.hat] || 0)) * (L.scale || 1) * this.scale) + 1));
       }
       // where its accent burns, for the small light it carries
       let gb = null; for (const gl of spr.info.glows) if (!gb || gl.n > gb.n) gb = gl;
@@ -806,14 +829,30 @@ export class Enemy {
       blitAccents(ctx, spr, ax, ay, alpha, glow, wind, 0.8 + 0.2 * Math.sin(this.t * TAU / 1.2));
     } else blitSprite(ctx, spr, ax, ay, alpha, glow, wind);
     const head = def.look && spr.head ? { headX: Math.round(ax) + spr.head[0], headY: Math.round(ay) + spr.head[1] } : null;
+    this.drawAt = [ax, ay];
+    this.markAt = [head ? head.headX : this.x, head && spr.markY != null ? Math.round(ay) + spr.markY : (head ? head.headY : (def.brain === 'ceiling' ? this.y + 4 : this.y - this.h)) - 9];
+    if (frozen && !this.dead) {
+      ctx.globalAlpha = 0.35; ctx.fillStyle = '#bfefff';
+      ctx.fillRect(Math.round(this.x - this.w / 2 - 3), Math.round(this.y - this.h - 3), Math.round(this.w + 6), Math.round(this.h + 3)); ctx.globalAlpha = 1;
+    }
+  }
+  // An elite's red line, after the rim light: pulsing 70-100% at 1 Hz.
+  drawEliteLine(ctx) {
+    const s = this.spr;
+    if (!this.elite || this.dead || !s || !s.info || !s.info.ol || !this.drawAt) return;
+    blitOutline(ctx, s, this.drawAt[0], this.drawAt[1], 0.7 + 0.15 * (1 + Math.sin(this.t * TAU)));
+  }
+  // The marks over a mob (the aim line, the gold or red tell, the aggro "!", stun stars): after every actor,
+  // the hero included, so nothing ever hides a telegraph.
+  drawMarks(ctx, g) {
+    const def = this.def, A = this.atk;
+    if (this.dead || !this.markAt || this.snap) return;
     if (def.look && A && A.a.aimLine && A.t < A.a.windup && A.aim !== undefined) {
       const k = A.t / A.a.windup, sx = this.x + this.facing * 10, sy = this.y - this.h * 0.62;
       ctx.globalAlpha = 0.25 + 0.6 * k; ctx.strokeStyle = k > 0.72 ? '#ffffff' : '#ffe066'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(A.aim) * 260, sy + Math.sin(A.aim) * 260); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
     }
-    if (this.dead) return;
-    const topY = (head ? head.headY : (def.brain === 'ceiling' ? this.y + 4 : this.y - this.h)) - 9;
-    const topX = head ? head.headX : this.x;
+    const topX = this.markAt[0], topY = this.markAt[1];
     // wind-up glint: the instant to read
     if (A && this.telegraphing()) {
       const k = clamp((AI.telegraph - (A.a.windup - A.t)) / 0.3, 0, 1), col = A.a.tele === 'r' ? '#ff4a4a' : '#ffe066';
@@ -836,10 +875,6 @@ export class Enemy {
     }
     if (this.stun > 0) {
       for (let i = 0; i < 3; i++) { const a = this.t * 5 + i * TAU / 3; ctx.fillStyle = '#ffe066'; ctx.fillRect(Math.round(topX + Math.cos(a) * 8) - 1, Math.round(topY + 4 + Math.sin(a) * 2.5) - 1, 2, 2); }
-    }
-    if (frozen) {
-      ctx.globalAlpha = 0.35; ctx.fillStyle = '#bfefff';
-      ctx.fillRect(Math.round(this.x - this.w / 2 - 3), Math.round(this.y - this.h - 3), Math.round(this.w + 6), Math.round(this.h + 3)); ctx.globalAlpha = 1;
     }
   }
 }

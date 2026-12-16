@@ -282,20 +282,31 @@ export class Renderer {
       else e.draw(ac, g);
       if (!e.dead) cast.push(e);
     }
-    // the mobs' cel bands; the hero is drawn after them, last of the actors, and lit in his own layer (hero.js)
+    // the mobs' cel bands and rims, then the elites' red lines (after the rim, so no light tints them); the hero is
+    // drawn after all of it, last of the actors, and lit in his own layer (hero.js), so nothing of theirs is on him
     this.toonBands(ac, cast, LS);
+    this.rimLight(ac, cast, LS, ox, oy);
+    for (const e of cast) {
+      if (!e.elite) continue;
+      const j = jolt && time - e.lastHit < 0.05 ? jolt : 0;
+      ac.translate(j, 0); e.drawEliteLine(ac); ac.translate(-j, 0);
+    }
+    const heroCast = this.heroCast || (this.heroCast = []); heroCast.length = 0;
     if (!g.hidePlayer) {
       const f = p.figure(), cy = p.y - p.h / 2, amb = lg.ambientAt(p.x, cy), own = this.heroLights || (this.heroLights = []);
       own.length = 0; for (const l of LS) if (l.owner !== p) own.push(l);
       const q = lightAt(lg.S, own, p.x, cy, amb);
       const over = g.enemies.some((e) => !e.dead && vis(e) && Math.abs(e.x - p.x) < (e.w * (e.def.boss ? 1.6 : 1) + p.w) / 2 + 6 && e.y - (e.drawH || e.h) * (e.def.boss ? 1.3 : 1) - 8 < p.y && p.y - p.h < e.y);
-      this.heroLayer.draw(ac, p, f, { amb, key: q.key, dir: q.dir, toon: lg.toon }, over, drawFigure);
-      if (!p.dead) cast.push(p);
+      const bg = wp.rgbAt(p.x - 32, p.y - p.h - 32, p.x + 32, p.y + 4);
+      this.heroLayer.draw(ac, p, f, { amb, key: q.key, dir: q.dir, toon: lg.toon, bg }, over, drawFigure);
+      if (!p.dead) heroCast.push(p);
       if (p.critNext > 0 || p.riposte > 0) { ac.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ac.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ac.globalAlpha = 1; }
       if (p.barrier > 0) { ac.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ac.fillStyle = '#c8d2e0'; VFX.pixRing(ac, Math.round(p.x), Math.round(p.y - 18), 13, 22, 1); ac.globalAlpha = 1; }
       if (p.curse > 0 && Math.random() < 0.3) fx.part({ x: p.x + (Math.random() - 0.5) * 12, y: p.y - Math.random() * 34, vx: 0, vy: -24, life: 0.6, max: 0.6, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
     }
-    this.rimLight(ac, cast, LS, ox, oy);
+    this.rimLight(ac, heroCast, LS, ox, oy);
+    // the tells and marks over the mobs go over everyone, the hero too
+    for (const e of g.enemies) if (vis(e)) e.drawMarks(ac, g);
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.bossShadows(ctx, g, LS, ox, oy, vis, false);

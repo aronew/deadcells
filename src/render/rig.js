@@ -8,6 +8,7 @@ import { TAU, clamp, lerp, easeOut, easeOut3, easeIn, smooth, mixHex, shade, hex
 import { HERO_LOOK } from '../gen/hero.js';
 import { pixCtx, makeSprite, finishSprite, blitSprite, setRamp, packHex, lumaRGB, G_WEAPON, G_EMIT } from './pixel.js';
 import { makeCanvas } from './art.js';
+import { BOSS_RIGS } from './bossrig.js';
 
 // ---------------------------------------------------------------- helpers
 function ik(rx, ry, tx, ty, a, b, bend) {
@@ -61,8 +62,9 @@ export const LOOKS = {
   chanter: { body: { ...BASE_BODY, torso: 12, limbW: 2.4 }, cloth: '#3d2a5e', dark: '#241838', skin: '#a89ac0', trim: '#c08aff', hat: 'cowl', hatColor: '#4a3470', eye: '#6a5a86', hands: '#c070ff', accent: '#c070ff', outline: '#08050e', robe: true },
   thrall: { body: { thigh: 9, shin: 9, torso: 15, upper: 9, fore: 9, headR: 4.2, limbW: 5.5, torsoW: 14, neck: 0 }, cloth: '#8a6a3a', dark: '#5a4424', skin: '#8a6a3a', trim: '#ff8a3a', hat: 'dome', hatColor: '#a8844a', eye: '#ffb060', accent: '#ff8a2a', outline: '#0c0804', scale: 1.6, furnace: true },
   founder: { body: { thigh: 10, shin: 10, torso: 17, upper: 10, fore: 10, headR: 5, limbW: 6.5, torsoW: 17, neck: 0 }, cloth: '#5a3428', dark: '#3a3432', skin: '#c08a68', arms: '#b87c58', bracer: '#3e2a1e', trim: '#ff8a3a', hat: 'bellhelm', hatColor: '#c08a3a', eye: '#ffd080', seam: '#ff9a3a', patina: '#5e9a84', outline: '#0c0704', scale: 1.9, boss: true, apron: '#6a4630', apronBig: true, furnace: true },
-  gaoler: { body: { thigh: 9, shin: 9, torso: 15, upper: 8, fore: 8, headR: 4.8, limbW: 5, torsoW: 13, neck: 0 }, cloth: '#3e4c5a', dark: '#26303a', skin: '#5a6874', trim: '#d8b45a', hat: 'helm', hatColor: '#7a8794', eye: '#ffd27a', visor: '#ffd27a', keys: '#d8b45a', plate: '#8a96a2', outline: '#06080b', scale: 1.85, boss: true },
-  hierophant: { body: { thigh: 10, shin: 10, torso: 15, upper: 8, fore: 9, headR: 4.4, limbW: 3, torsoW: 9, neck: 2 }, cloth: '#1f2a52', dark: '#121a36', skin: '#d8d0c0', trim: '#ffd76a', hat: 'mitre', hatColor: '#e8e0d0', eye: '#9ec0ff', sigil: '#9ec0ff', stole: '#c8a24a', outline: '#05070e', scale: 1.7, boss: true, robe: true },
+  // the two with rigs of their own (bossrig.js): rig names the shapes, box the sprite they need (half width, up, down)
+  gaoler: { body: { thigh: 8, shin: 7.5, torso: 13.5, upper: 9, fore: 9, headR: 4.4, limbW: 5.2, torsoW: 14, neck: 0 }, cloth: '#4e3a34', dark: '#2e2a2c', skin: '#a07c62', plate: '#8a96a2', trim: '#d8b45a', leather: '#4a3a2e', hood: '#34282a', wood: '#5c4634', haft: '#5a4030', cageIn: '#14171e', lamp: '#ffb84a', lampCore: '#fff0b8', eye: '#ffcf4a', outline: '#06080b', scale: 2.2, boss: true, hunch: 0.42, rig: 'gaoler', box: [52, 64, 6] },
+  hierophant: { body: { thigh: 8.5, shin: 8.5, torso: 13.5, upper: 7, fore: 7.5, headR: 3.4, limbW: 2.4, torsoW: 6, neck: 1.4 }, cloth: '#24306a', dark: '#121a3c', coat: '#ddd4c0', skin: '#d8d0c0', stole: '#d0a84a', trim: '#ffd76a', hatColor: '#e8e0d0', mask: '#d8b058', face: '#0e1020', eye: '#9ec0ff', sigil: '#9ec0ff', halo: '#ffd76a', staff: '#c8b88a', bell: '#c08a3a', censer: '#a87a3a', ember: '#ffb45a', smoke: '#a8a6c0', outline: '#05070e', scale: 1.95, boss: true, robe: true, rig: 'hierophant', box: [46, 70, 6] },
   tuner: { body: BASE_BODY, cloth: '#4a5a66', dark: '#2c3840', skin: '#c9b8a0', trim: '#58d6c9', hat: 'cowl', hatColor: '#34444e', eye: '#bff5ee', outline: '#07090d', robe: true },
   merchant: { body: { ...BASE_BODY, torsoW: 10, limbW: 3.4 }, cloth: '#6a4a3a', dark: '#442e22', skin: '#d0b090', trim: '#ffd76a', hat: 'hood', hatColor: '#7a2a2a', eye: '#ffe8b0', outline: '#0c0806', belly: 2 },
 };
@@ -382,6 +384,7 @@ export function drawGearPix(ctx, key, draw, X, Y, facing, sx = 1, sy = 1, alpha 
 // How big a sprite a figure needs: its reach with the longest weapon it holds, at its scale.
 const REACH = { hammer: 36, pike: 30, staff: 30, maul: 23, needle: 23, sabre: 20, cleaver: 16, mace: 19, hook: 14, censer: 13, fangs: 12, bow: 12, knives: 9, pot: 8, cannon: 15, lash: 30 };
 export function figureBox(L, scale = 1, weapon = null) {
+  if (L.box) { const s = (L.scale || 1) * scale, [hw, up, dn] = L.box; return { W: Math.ceil(hw * s * 2), H: Math.ceil((up + dn) * s), ox: Math.ceil(hw * s), oy: Math.ceil(up * s) }; }
   const b = L.body, sc = (L.scale || 1) * scale, reach = (REACH[weapon] ?? 10) + 4;
   const arm = b.upper + b.fore, up = (b.thigh + b.shin + b.torso + arm + reach + 10) * sc + 4, hw = (arm + reach + 14) * sc + 4;
   return { W: Math.ceil(hw * 2), H: Math.ceil(up + 16 * sc + 6), ox: Math.ceil(hw), oy: Math.ceil(up) };
@@ -416,19 +419,20 @@ function skipSet(L) {
 }
 const flashAmount = (fl) => (fl > 0 ? Math.min(1, ((fl * 4) | 0) / 4 + 0.25) : 0);
 
-// Rasterise a figure into a sprite (feet at the sprite's origin). o: { rim, rimIn, outline, windK, windColor, light, dark }
+// Rasterise a figure into a sprite (feet at the sprite's origin). o: { rim, rimIn, outline, windK, windColor, light, dark,
+// olLayer, flashBands }
 // for the finishing pass. Returns the head and hand points relative to the feet.
 export function renderFigure(spr, f, o = {}) {
   const L = f.look, P = pixCtx();
   P.begin(skipSet(L), emitSet(L));
-  const h = figureShapes(P, { ...f, x: spr.ox, y: spr.oy, alpha: 1 });
+  const h = ((L.rig && BOSS_RIGS[L.rig]) || figureShapes)(P, { ...f, x: spr.ox, y: spr.oy, alpha: 1 });
   const fl = f.flash || 0;
   finishSprite(spr, P, {
     facing: f.facing, flash: o.flashAmt ?? flashAmount(fl), flashColor: f.flashColor || '#ffffff', big: (L.scale || 1) * (f.scale || 1) >= 1.6,
     outline: o.outline ?? (fl > 0.5 ? packHex(f.flashColor || '#ffffff') : undefined), rim: o.rim, rimIn: o.rimIn, windK: o.windK, windColor: o.windColor,
-    light: o.light, dark: o.dark,
+    light: o.light, dark: o.dark, olLayer: o.olLayer, flashBands: o.flashBands,
   });
-  return { headX: h.headX - spr.ox, headY: h.headY - spr.oy, handX: h.handX - spr.ox, handY: h.handY - spr.oy };
+  return { headX: h.headX - spr.ox, headY: h.headY - spr.oy, handX: h.handX - spr.ox, handY: h.handY - spr.oy, top: h.top };
 }
 
 function figureShapes(ctx, f) {
@@ -818,7 +822,7 @@ export function renderCreature(spr, f, o = {}) {
   else if (f.kind === 'skitter') drawSkitter(P, spr.ox, spr.oy, f.facing, f.t, f);
   else drawSpitter(P, spr.ox, spr.oy, f.t, f);
   const fl = f.flash || 0;
-  finishSprite(spr, P, { facing: f.kind === 'spitter' ? 1 : f.facing, flash: o.flashAmt ?? flashAmount(fl), flashColor: f.flashColor || '#ffffff', outline: o.outline ?? (fl > 0.5 ? packHex(f.flashColor || '#ffffff') : undefined), rim: o.rim, rimIn: o.rimIn, windK: o.windK, windColor: o.windColor, light: o.light, dark: o.dark });
+  finishSprite(spr, P, { facing: f.kind === 'spitter' ? 1 : f.facing, flash: o.flashAmt ?? flashAmount(fl), flashColor: f.flashColor || '#ffffff', outline: o.outline ?? (fl > 0.5 ? packHex(f.flashColor || '#ffffff') : undefined), rim: o.rim, rimIn: o.rimIn, windK: o.windK, windColor: o.windColor, light: o.light, dark: o.dark, olLayer: o.olLayer, flashBands: o.flashBands });
 }
 
 // ---------------------------------------------------------------- readability
@@ -895,7 +899,7 @@ export class WallProbe {
     this.cell = cell; this.w = Math.ceil(W / cell); this.h = Math.ceil(H / cell);
     this.small = makeCanvas(this.w, this.h); this.sx = this.small.getContext('2d');
     this.cv = makeCanvas(this.w, this.h); this.cx = this.cv.getContext('2d', { willReadFrequently: true });
-    this.L = new Float32Array(this.w * this.h); this.n = 0; this.ok = false; this.ox = 0; this.oy = 0; this.v = [];
+    this.L = new Float32Array(this.w * this.h); this.rgb = new Uint8Array(this.w * this.h * 3); this.n = 0; this.ok = false; this.ox = 0; this.oy = 0; this.v = [];
   }
   sample(src, ox, oy, every = 3) {
     if (this.ok && (++this.n % every)) return;
@@ -904,7 +908,8 @@ export class WallProbe {
     s.drawImage(src, 0, 0, src.width, src.height, 0, 0, this.w, this.h);
     c.globalCompositeOperation = 'copy'; c.drawImage(this.small, 0, 0);
     const d = c.getImageData(0, 0, this.w, this.h).data, Lm = this.L;
-    for (let i = 0, j = 0; i < Lm.length; i++, j += 4) Lm[i] = (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255;
+    const C = this.rgb;
+    for (let i = 0, j = 0; i < Lm.length; i++, j += 4) { Lm[i] = (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255; C[i * 3] = d[j]; C[i * 3 + 1] = d[j + 1]; C[i * 3 + 2] = d[j + 2]; }
     this.ox = ox; this.oy = oy; this.ok = true;
   }
   at(x0, y0, x1, y1) {
@@ -916,6 +921,16 @@ export class WallProbe {
     if (!v.length) return null;
     v.sort((a, b) => a - b);
     return v[v.length >> 1];
+  }
+  // the mean colour ([r, g, b] 0..255) of the cells behind a box in world px, or null
+  rgbAt(x0, y0, x1, y1) {
+    if (!this.ok) return null;
+    const c = this.cell, C = this.rgb;
+    const cx0 = Math.max(0, Math.floor((x0 - this.ox) / c)), cx1 = Math.min(this.w - 1, Math.floor((x1 - this.ox) / c));
+    const cy0 = Math.max(0, Math.floor((y0 - this.oy) / c)), cy1 = Math.min(this.h - 1, Math.floor((y1 - this.oy) / c));
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) { const i = (y * this.w + x) * 3; r += C[i]; g += C[i + 1]; b += C[i + 2]; n++; }
+    return n ? [r / n, g / n, b / n] : null;
   }
 }
 
