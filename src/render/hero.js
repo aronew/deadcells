@@ -4,7 +4,7 @@
 // out: the scarf's tails, the weapon at the grip marker, the hit flash.
 import { HERO } from '../gen/hero.js';
 import { art, makeCanvas } from './art.js';
-import { drawWeapon, drawShield, drawScarfTails } from './rig.js';
+import { drawWeapon, drawShield, drawScarfTails, drawGearPix } from './rig.js';
 import { MOVE } from '../game/tuning.js';
 import { clamp } from '../core/util.js';
 
@@ -98,44 +98,84 @@ function whiteOf(name, img) {
   return c;
 }
 
+// A 1-px saffron ring round each strip's silhouette, shown while a mob stands over him so he is never lost.
+const RING = '#ffc23a';
+const rings = new Map();
+function ringOf(name, img) {
+  let c = rings.get(name);
+  if (!c) {
+    c = makeCanvas(img.width, img.height); const x = c.getContext('2d');
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) x.drawImage(img, dx, dy);
+    x.globalCompositeOperation = 'source-in'; x.fillStyle = RING; x.fillRect(0, 0, img.width, img.height);
+    x.globalCompositeOperation = 'destination-out'; x.drawImage(img, 0, 0);
+    rings.set(name, c);
+  }
+  return c;
+}
+
+// Weight on top of the drawn frames, anchored at his feet: a stretch for the first ticks of a jump, a squash
+// for the first ticks after he lands (harder for a long fall), both easing back over as many ticks again.
+function stretch(p, name) {
+  const ease = (t, hold, back) => (t < hold ? 1 : t < hold + back ? 1 - (t - hold) / back : 0);
+  if (name === 'jump') { const k = ease(p.jumpT, 3 / 60, 4 / 60); if (k > 0) return [1 - 0.1 * k, 1 + 0.15 * k]; }
+  if (p.onGround && p.landK > 0 && p.landT > 0) {
+    const hard = p.landK >= 0.15, k = ease(p.landK - p.landT, 3 / 60, 4 / 60) * (hard ? 1 : 0.55);
+    if (k > 0) return [1 + 0.15 * k, 1 - 0.15 * k];
+  }
+  return null;
+}
+
 // Draw the player from his sheets. Returns false when the stand-in figure should be drawn instead.
+// f.ring (0..1): the saffron ring's strength.
 export function drawHero(ctx, p, f) {
   const A = heroAnim(p);
   if (!A) return false;
   const d = HERO[A.name], img = art('hero/' + A.name), sx = A.i * SIZE;
   const L = f.look, out = L.outline;
+  const X = Math.round(f.x), Y = Math.round(f.y), st = stretch(p, A.name);
+  const kx = st ? st[0] : 1, ky = st ? st[1] : 1, alpha = f.alpha !== undefined && f.alpha < 1 ? f.alpha : 1;
   ctx.save();
-  ctx.translate(Math.round(f.x), Math.round(f.y));
-  if (f.alpha !== undefined && f.alpha < 1) ctx.globalAlpha *= f.alpha;
-  ctx.scale(f.facing, 1);
+  ctx.translate(X, Y);
+  ctx.globalAlpha *= alpha;
+  ctx.scale(f.facing * kx, ky);
   const nk = d.neck && d.neck[A.i];
   if (nk && L.scarf) {
     const drift = clamp(-(f.vx || 0) * f.facing / 200, -1, 1), rise = clamp((f.vy || 0) / 500, -1, 1);
     drawScarfTails(ctx, nk[0], nk[1] - 1, f.t || 0, drift, rise, L.scarf, out);
   }
-  ctx.drawImage(img, sx, 0, SIZE, SIZE, -d.ax, -d.ay, SIZE, SIZE);
+  // breathing: on the in-breath of the idle loop his shoulders and head rise a pixel over the waist
+  const cut = d.ay - 20, breathe = A.name === 'idle' && A.i >= 1 && A.i <= 3;
+  const body = (src) => {
+    if (!breathe) { ctx.drawImage(src, sx, 0, SIZE, SIZE, -d.ax, -d.ay, SIZE, SIZE); return; }
+    ctx.drawImage(src, sx, cut - 1, SIZE, SIZE - cut + 1, -d.ax, -d.ay + cut - 1, SIZE, SIZE - cut + 1);
+    ctx.drawImage(src, sx, 0, SIZE, cut, -d.ax, -d.ay - 1, SIZE, cut);
+  };
+  body(img);
+  if (f.ring > 0) { const a = ctx.globalAlpha; ctx.globalAlpha = a * f.ring; body(ringOf(A.name, img)); ctx.globalAlpha = a; }
   if (f.flash > 0) {
     const a = ctx.globalAlpha; ctx.globalAlpha = a * Math.min(1, f.flash);
-    ctx.drawImage(whiteOf(A.name, img), sx, 0, SIZE, SIZE, -d.ax, -d.ay, SIZE, SIZE);
+    body(whiteOf(A.name, img));
     ctx.globalAlpha = a;
   }
-  // the weapon goes where the marker was
+  ctx.restore();
+  // the weapon goes where the marker was, through the same pixel pass as the mobs
   const g = d.grip && d.grip[A.i];
   if (g) {
-    const [gx, gy, ang] = g;
-    if (A.name === 'guard') drawShield(ctx, gx, gy, { outline: out, color: f.shieldColor, trim: L.trim, flash: f.shieldFlash });
-    else {
+    const [gx, gy, ang] = g, lift = breathe && gy < cut - d.ay ? -1 : 0;
+    if (A.name === 'guard') {
+      const fl = f.shieldFlash || 0;
+      drawGearPix(ctx, 'shield|' + gx + ',' + gy + '|' + (f.shieldColor || '') + (fl > 0 ? (fl * 4) | 0 : ''), (P) => drawShield(P, gx, gy, { color: f.shieldColor, trim: L.trim, flash: f.shieldFlash }), X, Y, f.facing, kx, ky, alpha);
+    } else {
       const a = p.atk;
       let kind = a ? a.item.def.hold : f.weapon;
       if (!a && p.castT > 0) kind = p.castKind === 'firepot' ? 'pot' : p.castKind === 'rimeflask' ? 'flask' : null;
       if (kind === 'bow') {
         // the bar is the stave: whichever way it was found, aim across it, forward
-        const up = Math.sin(ang) > 0 ? ang - Math.PI : ang;
-        drawWeapon(ctx, 'bow', gx, gy, up + Math.PI / 2, { outline: out, draw: A.i === 1 ? 1 : 0 });
+        const up = Math.sin(ang) > 0 ? ang - Math.PI : ang, drawn = A.i === 1 ? 1 : 0;
+        drawGearPix(ctx, 'bow|' + gx + ',' + (gy + lift) + '|' + up.toFixed(3) + drawn, (P) => drawWeapon(P, 'bow', gx, gy + lift, up + Math.PI / 2, { draw: drawn }), X, Y, f.facing, kx, ky, alpha);
       }
-      else if (kind) drawWeapon(ctx, kind, gx, gy, ang, { outline: out, hot: f.hot });
+      else if (kind) drawGearPix(ctx, kind + '|' + gx + ',' + (gy + lift) + '|' + ang.toFixed(3) + (f.hot ? 'h' : ''), (P) => drawWeapon(P, kind, gx, gy + lift, ang, { hot: f.hot }), X, Y, f.facing, kx, ky, alpha);
     }
   }
-  ctx.restore();
   return true;
 }

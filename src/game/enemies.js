@@ -14,7 +14,8 @@ import { hurtPlayer, newStatus, tickStatus, hitEnemy, blast, applyStatus } from 
 import { hasAffix } from './items.js';
 import { SCALE, BREACH } from './scaling.js';
 import { diffStep } from '../world/world.js';
-import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, drawFigure, drawGloomwing, drawSkitter, drawSpitter } from '../render/rig.js';
+import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, figureBox, renderFigure, renderCreature, biomeLook, CREATURES } from '../render/rig.js';
+import { makeSprite, blitSprite, packHex } from '../render/pixel.js';
 import { dropBrass, dropResonance, dropFood, dropBlueprint } from './entities.js';
 
 // enemy life and damage follow the kit's tier curves (scaling.js)
@@ -670,46 +671,79 @@ export class Enemy {
     if (Math.abs(this.vx) > 10) return poseRun(L, this.runPhase, clamp(Math.abs(this.vx) / 90, 0.45, 1));
     return poseIdle(L, this.t, this.aggro ? 0.6 : 0);
   }
+  // Pixel art (render/pixel.js): the pose is rasterised into this mob's own sprite only when it changes (at most
+  // 30 times a second), then put down at its feet. On top: the accent's glow, the wind-up glow that ramps from
+  // nothing to full over the weapon (or the eyes), and the marks. The sprite needs nothing but this mob and g,
+  // so draw() can be pointed at any canvas.
+  spriteBox() {
+    const def = this.def, s = this.scale;
+    if (def.brain === 'flyer') return { W: 44 * s, H: 36 * s, ox: 22 * s, oy: 20 * s };
+    if (def.brain === 'ceiling') return { W: 40 * s, H: 50 * s, ox: 20 * s, oy: 6 };
+    if (!def.look) return { W: 40 * s, H: 30 * s, ox: 20 * s, oy: 22 * s };
+    return figureBox(LOOKS[def.look], s, def.weapon || def.offhand);
+  }
+  // the colours this mob wears here: lifted clear of a dark back wall (the kit's readability floor)
+  wallHex(g) {
+    const pal = g && g.palette, bd = g && g.level && g.level.biomeDef;
+    return pal && pal.wall && !(bd && bd.outdoor) ? pal.wall : null;
+  }
   draw(ctx, g) {
     const def = this.def;
     const alpha = this.dead ? clamp(1 - this.deadT / 0.4, 0, 1) : 1;
     if (alpha <= 0) return;
     const frozen = this.st.frozen > 0;
-    const A = this.atk;
-    let flash = frozen ? 0.8 : this.flash > 0.05 ? this.flash : 0, flashColor = frozen ? '#9adfff' : '#ffffff';
-    if (!flash && A && A.t < A.a.windup && A.a.tele !== 'none') {
-      const left = A.a.windup - A.t;
-      if (left < 0.16 && A.a.tele !== 'none') { flash = 0.7; flashColor = A.a.tele === 'r' ? '#ff5a4a' : '#ffe066'; }
-    }
+    const A = this.atk, tele = A && A.a.tele !== 'none';
+    let flash = frozen ? 0.8 : this.flash > 0.05 ? this.flash : 0, flashColor = frozen ? '#9adfff' : '#ffffff', flashAmt;
+    let outline;
+    // the wind-up: a glow over the weapon from nothing to full; the last 0.16 s rims the mob in the tell's colour
+    // (yellow: parry it, red: dodge it), and the instant of release flashes a white outline
+    const windK = A && !A.released && tele ? clamp(A.t / A.a.windup, 0, 1) : 0;
+    const late = windK > 0 && A.a.windup - A.t < 0.16, released = !!(A && A.released && A.t - A.a.windup < 0.034 && A.a.tele !== 'none');
+    const windRGB = A && A.a.tele === 'r' ? [255, 60, 32] : [255, 118, 40];
+    if (!flash && late) { outline = packHex(A.a.tele === 'r' ? '#ff4a3a' : '#ffe066'); flash = 0.3; flashAmt = 0.22; flashColor = A.a.tele === 'r' ? '#ff5a4a' : '#ffe066'; }
+    if (!flash && released) outline = packHex('#ffffff');
     if (!flash && this.guardFlash > 0) { flash = 0.5; flashColor = '#dfe8f4'; }
     if (!flash && this.st.root > 0) { flash = 0.3; flashColor = '#dfe8f4'; }
-    let head = null;
-    if (def.brain === 'flyer') {
-      drawGloomwing(ctx, this.x, this.y - 6, this.facing, this.t, { alpha, flash: flash > 0.4, fast: !!A, eye: A && A.t < A.a.windup ? '#ff5a4a' : undefined });
-    } else if (def.brain === 'ceiling') {
-      drawSpitter(ctx, this.x, this.anchorY, this.t, { alpha, flash: flash > 0.4, aim: this.aim || 0, puff: A && A.t < A.a.windup ? A.t / A.a.windup : 0 });
-    } else if (!def.look) {
-      drawSkitter(ctx, this.x, this.y, this.facing, this.t, { alpha, flash: flash > 0.4, moving: Math.abs(this.vx) > 10, air: !this.onGround, crouch: A && A.t < A.a.windup ? A.t / A.a.windup : 0 });
-    } else {
-      const L = LOOKS[def.look];
-      const pz = this.pose(L);
-      this.lastPose = pz;
-      if (this.dead) { pz.rot = -this.deadT * 5 * Math.sign(this.vx || 1) * this.facing; pz.pivotY = -this.h * 0.4; }
-      const f = { x: this.x, y: this.y, facing: this.facing, look: L, pose: pz, flash, flashColor, alpha, weapon: def.weapon, offhand: def.offhand, shield: this.shieldGone ? null : def.shield, t: this.t, vx: this.vx, vy: this.vy, scale: this.scale, hot: this.enraged,
-        shieldColor: '#6f7986', shieldFlash: this.guardFlash > 0 ? 0.7 : 0 };
-      if (def.shield && !this.dead) { pz.shieldUp = this.blocks(null, -this.facing) ? 1 : 0; if (pz.shieldUp) { pz.handB = [8, 2]; pz.off = 0; } }
-      if (def.offhand === 'bow' && A && A.a.anim === 'shoot') { pz.off = A.aim ? clamp(Math.atan2(Math.sin(A.aim), Math.abs(Math.cos(A.aim))), -1, 1) : 0; pz.handB = [9, -1 + pz.off * 5]; pz.handF = [9 - (pz.draw || 0) * 8, -1 + pz.off * 2]; }
-      if (this.elite && !this.dead) {
-        // a coloured halo marks an elite
-        const col = this.guardian ? '#58d6c9' : '#ff5a8a';
-        for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1]]) drawFigure(ctx, { ...f, x: this.x + ox, y: this.y + oy, flash: 1, flashColor: col, alpha: 0.55 + Math.sin(this.t * 6) * 0.15 });
+    const big = def.boss ? 1.6 : 1;
+    // an elite wears a pulsing rim outside its outline and a tinted inner edge, pale enough to read in its own red light
+    const pulse = 0.5 + 0.5 * Math.sin(this.t * 6);
+    const rim = this.elite && !this.dead ? packHex(this.guardian ? '#a8fff2' : '#ffb49a', 170 + Math.round(80 * pulse)) : 0;
+    const rimIn = rim ? (this.guardian ? [88, 214, 201, 0.4 + 0.2 * pulse] : [255, 74, 74, 0.4 + 0.2 * pulse]) : null;
+    const spr = this.spr || (this.spr = (() => { const b = this.spriteBox(); return makeSprite(b.W, b.H, b.ox, b.oy); })());
+    const key = ((this.t * 30) | 0) + '|' + this.facing + '|' + ((flash * 8) | 0) + flashColor + (outline || '') + '|' + (A ? A.a.id + (A.released ? 'r' : 'w') : '') + '|'
+      + (this.dead ? 'd' : '') + (this.stun > 0 ? 's' : '') + (this.staggerT > 0 ? 'g' : '') + (frozen ? 'f' : '') + (this.onGround ? 'o' : '') + (this.shieldGone ? 'x' : '') + (this.guardFlash > 0 ? 'b' : '');
+    const wall = this.wallHex(g);
+    const fo = { rim, rimIn, outline, windK, windColor: windRGB, flashAmt };
+    let ax = this.x, ay = this.y;
+    if (def.brain === 'flyer') ay = this.y - 6; else if (def.brain === 'ceiling') ay = this.anchorY;
+    if (spr.key !== key) {
+      spr.key = key;
+      if (def.brain === 'flyer') {
+        renderCreature(spr, { kind: 'gloomwing', facing: this.facing, t: this.t, look: biomeLook(CREATURES.gloomwing, wall), scale: this.scale, flash, flashColor, fast: !!A, eye: windK > 0 ? '#ff5a4a' : undefined }, fo);
+      } else if (def.brain === 'ceiling') {
+        renderCreature(spr, { kind: 'spitter', facing: 1, t: this.t, look: biomeLook(CREATURES.spitter, wall), scale: this.scale, flash, flashColor, aim: this.aim || 0, puff: windK }, fo);
+      } else if (!def.look) {
+        renderCreature(spr, { kind: 'skitter', facing: this.facing, t: this.t, look: biomeLook(CREATURES.skitter, wall), scale: this.scale, flash, flashColor, moving: Math.abs(this.vx) > 10, air: !this.onGround, crouch: A && A.t < A.a.windup ? A.t / A.a.windup : 0 }, fo);
+      } else {
+        const L = biomeLook(LOOKS[def.look], wall);
+        const pz = this.pose(L);
+        this.lastPose = pz;
+        if (this.dead) { pz.rot = -this.deadT * 5 * Math.sign(this.vx || 1) * this.facing; pz.pivotY = -this.h * 0.4; }
+        const f = { x: 0, y: 0, facing: this.facing, look: L, pose: pz, flash, flashColor, weapon: def.weapon, offhand: def.offhand, shield: this.shieldGone ? null : def.shield, t: this.t, vx: this.vx, vy: this.vy, scale: this.scale, hot: this.enraged,
+          shieldColor: L.shield || '#6f7986', shieldFlash: this.guardFlash > 0 ? 0.7 : 0 };
+        if (def.shield && !this.dead) { pz.shieldUp = this.blocks(null, -this.facing) ? 1 : 0; if (pz.shieldUp) { pz.handB = [8, 2]; pz.off = 0; } }
+        if (def.offhand === 'bow' && A && A.a.anim === 'shoot') { pz.off = A.aim ? clamp(Math.atan2(Math.sin(A.aim), Math.abs(Math.cos(A.aim))), -1, 1) : 0; pz.handB = [9, -1 + pz.off * 5]; pz.handF = [9 - (pz.draw || 0) * 8, -1 + pz.off * 2]; }
+        const r = renderFigure(spr, f, fo);
+        spr.head = [r.headX, r.headY];
       }
-      head = drawFigure(ctx, f);
-      if (A && A.a.aimLine && A.t < A.a.windup && A.aim !== undefined) {
-        const k = A.t / A.a.windup, sx = this.x + this.facing * 10, sy = this.y - this.h * 0.62;
-        ctx.globalAlpha = 0.25 + 0.6 * k; ctx.strokeStyle = k > 0.72 ? '#ffffff' : '#ffe066'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
-        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(A.aim) * 260, sy + Math.sin(A.aim) * 260); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
-      }
+    }
+    // the accent glows brighter as the wind-up builds
+    blitSprite(ctx, spr, ax, ay, alpha, 0.5 + windK * 0.5, windK > 0 ? { k: windK, rgb: windRGB, r: Math.round(7 * this.scale * big + 2) } : null);
+    const head = def.look && spr.head ? { headX: Math.round(ax) + spr.head[0], headY: Math.round(ay) + spr.head[1] } : null;
+    if (def.look && A && A.a.aimLine && A.t < A.a.windup && A.aim !== undefined) {
+      const k = A.t / A.a.windup, sx = this.x + this.facing * 10, sy = this.y - this.h * 0.62;
+      ctx.globalAlpha = 0.25 + 0.6 * k; ctx.strokeStyle = k > 0.72 ? '#ffffff' : '#ffe066'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.cos(A.aim) * 260, sy + Math.sin(A.aim) * 260); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
     }
     if (this.dead) return;
     const topY = (head ? head.headY : (def.brain === 'ceiling' ? this.y + 4 : this.y - this.h)) - 9;
@@ -724,8 +758,15 @@ export class Enemy {
       ctx.lineTo(gx, gy + r); ctx.lineTo(gx - r * 0.28, gy + r * 0.28); ctx.lineTo(gx - r, gy); ctx.lineTo(gx - r * 0.28, gy - r * 0.28); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#ffffff'; ctx.fillRect(gx - 1, gy - 1, 2, 2);
     } else if (this.alertShow > 0 && !A) {
-      ctx.fillStyle = '#07090d'; ctx.fillRect(Math.round(topX) - 2, Math.round(topY) - 9, 4, 10);
-      ctx.fillStyle = '#ffe066'; ctx.fillRect(Math.round(topX) - 1, Math.round(topY) - 8, 2, 5); ctx.fillRect(Math.round(topX) - 1, Math.round(topY) - 2, 2, 2);
+      // the aggro "!": pops in 0 -> 1.3 -> 1 over six frames
+      const age = 0.7 - this.alertShow, s = age < 0.05 ? 1.3 * age / 0.05 : age < 0.1 ? 1.3 - 0.3 * (age - 0.05) / 0.05 : 1;
+      if (s > 0.25) {
+        const X = Math.round(topX), Y = Math.round(topY) + 1;
+        const w = Math.max(1, Math.round(2 * s)), hb = Math.max(2, Math.round(5 * s)), hd = Math.max(1, Math.round(2 * s)), gap = Math.max(1, Math.round(s)), H = hb + gap + hd, x0 = X - (w >> 1);
+        ctx.fillStyle = '#07090d'; ctx.fillRect(x0 - 1, Y - H - 1, w + 2, H + 2);
+        ctx.fillStyle = '#ffe066'; ctx.fillRect(x0, Y - H, w, hb); ctx.fillRect(x0, Y - hd, w, hd);
+        ctx.fillStyle = '#fff8d8'; ctx.fillRect(x0, Y - H, w, 1);
+      }
     }
     if (this.stun > 0) {
       for (let i = 0; i < 3; i++) { const a = this.t * 5 + i * TAU / 3; ctx.fillStyle = '#ffe066'; ctx.fillRect(Math.round(topX + Math.cos(a) * 8) - 1, Math.round(topY + 4 + Math.sin(a) * 2.5) - 1, 2, 2); }

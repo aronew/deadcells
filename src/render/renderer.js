@@ -181,7 +181,9 @@ export class Renderer {
       if (!e.dead) cast.push(e);
     }
     if (!g.hidePlayer) {
+      // drawn over the mobs; a saffron ring keeps him readable while one stands over him
       const f = p.figure();
+      f.ring = g.enemies.some((e) => !e.dead && Math.abs(e.x - p.x) < (e.w + p.w) / 2 + 2 && e.y - e.h < p.y && p.y - p.h < e.y) ? 0.7 : 0;
       if (!drawHero(ac, p, f)) drawFigure(ac, f);
       if (!p.dead) cast.push(p);
       if (p.critNext > 0 || p.riposte > 0) { ac.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ac.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ac.globalAlpha = 1; }
