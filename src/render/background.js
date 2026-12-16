@@ -397,6 +397,13 @@ export class Background {
     this.drawFog(ctx, camX, t);
   }
 
+  frontMist(ctx, camX, t) {
+    ctx.globalAlpha = this.p?.frontMist ?? 0.32;
+    let ox = -((camX * 1.1 + t * 14) % 512); if (ox > 0) ox -= 512;
+    for (let x = ox; x < this.vw; x += 512) ctx.drawImage(this.fog, x, this.vh - 110, 512, 110);
+    ctx.globalAlpha = 1;
+  }
+
   drawFog(ctx, camX, t) {
     for (let k = 0; k < 2; k++) {
       let ox = -((camX * (0.3 + k * 0.25) + t * (9 + k * 7)) % 512); if (ox > 0) ox -= 512;
@@ -407,6 +414,14 @@ export class Background {
   // ---- painted layers
   buildArt(p, seed, vw, vh, pick) {
     this.outdoor = p.kit === 'ruins';
+    this.p = p;
+    // one hue over the whole room: the painted layers are pulled toward the biome's haze colour and a
+    // glow of the same colour gathers low, where the mist is thickest
+    this.wash = layerCanvas(4, vh, (x, w, h) => {
+      const g = x.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, rgba(p.haze, 0.0)); g.addColorStop(0.55, rgba(p.haze, 0.1)); g.addColorStop(1, rgba(p.haze, 0.42));
+      x.fillStyle = g; x.fillRect(0, 0, w, h);
+    });
     // coloured mist that hangs between one layer and the next, thickest low down
     this.mist = layerCanvas(4, vh, (x, w, h) => {
       const g = x.createLinearGradient(0, 0, 0, h);
@@ -454,5 +469,12 @@ export class Background {
       }
       if (i < A.length - 1) ctx.drawImage(this.mist, 0, 0, vw, vh);
     }
+    // the colour wash: hue first (keeps the light and shade of the painting), then the low glow
+    const wash = this.p.wash ?? 0.5;
+    ctx.globalCompositeOperation = 'color'; ctx.globalAlpha = wash;
+    ctx.fillStyle = this.p.haze; ctx.fillRect(0, 0, vw, vh);
+    ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = 1;
+    ctx.drawImage(this.wash, 0, 0, vw, vh);
+    ctx.globalCompositeOperation = 'source-over';
   }
 }

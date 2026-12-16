@@ -109,7 +109,7 @@ export class Renderer {
       const li = pr.light(g); if (li) this.light(li.x, li.y, li.r, li.color, li.a);
     }
     for (const z of g.zones) if (z.type === 'fire') this.light(z.x, z.y - 6, z.w * 1.3, '#ff9a4a', 0.7);
-    this.glow(ctx, ox, oy, 0.78);
+    this.glow(ctx, ox, oy, 0.95);
 
     ctx.save(); ctx.translate(-ox, -oy);
     for (const pr of g.props) {
@@ -187,6 +187,8 @@ export class Renderer {
     this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
     this.terrain.prewarm(ox, oy, RW, RH);
     this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
+    // a thin veil of the room's mist in front of the rock too, so its edges melt into the colour
+    if (this.bg.frontMist) this.bg.frontMist(ctx, ox, time);
 
     ctx.save(); ctx.translate(-ox, -oy);
     // health bars for anything wounded

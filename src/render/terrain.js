@@ -94,6 +94,8 @@ export class Terrain {
     const kit = palette.kit in LEDGES ? palette.kit : 'hall';
     this.ledges = LEDGES[kit]; this.floorKit = FLOOR_KIT[kit]; this.ceilKit = CEIL_KIT[kit];
     // dressing behind the play is a shade lighter than the rock
+    // the rock: almost black, but carrying the biome's deepest colour, so the room reads as one hue
+    this.ink = mixHex(palette.deep, INK, 0.45);
     this.backInk = mixHex(palette.deep, INK, 0.3);
     this.tinted = new Map();
   }
@@ -110,6 +112,23 @@ export class Terrain {
         x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = this.backInk; x.fillRect(0, 0, im.width, im.height);
       }
       this.tinted.set(key, c);
+    }
+    return c;
+  }
+
+  // A silhouette kit piece in the rock colour, made once.
+  inked(key) {
+    const k = 'ink:' + key;
+    let c = this.tinted.get(k);
+    if (c === undefined) {
+      const im = art('ink/' + key);
+      c = null;
+      if (im) {
+        c = makeCanvas(im.width, im.height);
+        const x = c.getContext('2d');
+        x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = this.ink; x.fillRect(0, 0, im.width, im.height);
+      }
+      this.tinted.set(k, c);
     }
     return c;
   }
@@ -156,7 +175,7 @@ export class Terrain {
     const r0 = Math.max(0, Math.floor(camY / CPX)), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((camY + vh) / CPX));
     if (layer === 'front') {
       // beyond the level's edge the rock goes on
-      ctx.fillStyle = INK;
+      ctx.fillStyle = this.ink;
       if (camX < 0) ctx.fillRect(0, 0, Math.ceil(-camX), vh);
       if (camY < 0) ctx.fillRect(0, 0, vw, Math.ceil(-camY));
       if (camX + vw > L.pxW) ctx.fillRect(Math.floor(L.pxW - camX), 0, vw, vh);
@@ -213,7 +232,7 @@ export class Terrain {
       b.imageSmoothingEnabled = false;
     }
     this.backDressing(b, x0, y0, ox, oy);
-    b.fillStyle = INK; b.strokeStyle = INK;
+    b.fillStyle = this.ink; b.strokeStyle = this.ink;
     const done = new Set();
     for (let y = y0 - 1; y < y0 + CHUNK + 1; y++) for (let x = x0 - 1; x < x0 + CHUNK + 1; x++) {
       if (x < 0 || y < 0 || x >= L.w || y >= L.h) continue;
@@ -237,7 +256,7 @@ export class Terrain {
 
   // The painted ladder, stretched to the ladder's width and stacked down its height.
   ladderArt(b, px, py, k, m, xs, ys) {
-    const im = art('ink/ladder');
+    const im = this.inked('ladder');
     if (!im) { for (let j = 0; j < m; j++) for (let i = 0; i < k; i++) this.ladder(b, xs + i, ys + j, px + i * T, py + j * T); return; }
     const w = k * T - 4, h0 = 4, h1 = im.height - 4, seg = h1 - h0, H = m * T;
     b.save(); b.beginPath(); b.rect(px, py - 2, k * T, H + 2); b.clip();
@@ -346,10 +365,10 @@ export class Terrain {
     }
     t.putImageData(img, 0, 0);
     // 4. what grows on the edges, drawn in the same black
-    t.fillStyle = INK; t.strokeStyle = INK;
+    t.fillStyle = this.ink; t.strokeStyle = this.ink;
     const p = this.pal, growth = p.growth ?? 0.62, runs = new Set();
     this.frontDressing(t, x0, y0, ox, oy);
-    t.fillStyle = INK; t.strokeStyle = INK;
+    t.fillStyle = this.ink; t.strokeStyle = this.ink;
     for (let y = y0 - 1; y <= y0 + CHUNK; y++) for (let x = x0 - 1; x <= x0 + CHUNK; x++) {
       if (x < 0 || y < 0 || x >= L.w || y >= L.h) continue;
       const i = y * L.w + x, tile = L.tiles[i];
@@ -368,9 +387,10 @@ export class Terrain {
         else if (this.solid(x + 1, y)) this.wallGrowth(t, x, y, px + T, py, -1);
       }
     }
-    // 5. one hard edge: whatever the paths half-covered becomes black or nothing
+    // 5. one hard edge: whatever the paths half-covered becomes rock or nothing
     const im2 = t.getImageData(0, 0, W, W), q = im2.data;
-    for (let o = 0; o < q.length; o += 4) { const a = q[o + 3] >= 110 ? 255 : 0; q[o] = 0; q[o + 1] = 0; q[o + 2] = 0; q[o + 3] = a; }
+    const ink = hexToRgb(this.ink);
+    for (let o = 0; o < q.length; o += 4) { const a = q[o + 3] >= 110 ? 255 : 0; q[o] = ink[0]; q[o + 1] = ink[1]; q[o + 2] = ink[2]; q[o + 3] = a; }
     t.putImageData(im2, 0, 0);
     // 6. the few things that must read on black: spike points and weak rock
     const glint = mixHex(p.rim, '#ffffff', 0.25), crack = mixHex(p.rim, INK, 0.55);
@@ -399,7 +419,7 @@ export class Terrain {
   // A platform from the kit for a run of n one-way tiles: its two ends, and as much of its middle as
   // the run needs. Which deck it is depends on the biome and the run.
   ledge(t, xs, y, n, ox, oy) {
-    const im = art('ink/ledge_' + this.ledges[(hash2(xs, y, 77) * this.ledges.length) | 0]);
+    const im = this.inked('ledge_' + this.ledges[(hash2(xs, y, 77) * this.ledges.length) | 0]);
     if (!im) { for (let k = 0; k < n; k++) this.deck(t, xs + k, y, (xs + k) * T - ox, y * T - oy); return; }
     const W2 = n * T + 2, x0 = xs * T - ox - 1, top = y * T - oy - 1, iw = im.width, h = im.height;
     if (W2 <= iw) {
@@ -424,7 +444,7 @@ export class Terrain {
       if (hash2(x, y, 151) >= 0.09) continue;
       const key = fk[(hash2(x, y, 152) * fk.length) | 0];
       if (!FRONT.has(key)) continue;
-      const im = art('ink/' + key); if (!im) continue;
+      const im = this.inked(key); if (!im) continue;
       const sc = 0.65 + hash2(x, y, 153) * 0.3, w = Math.round(im.width * sc), h = Math.round(im.height * sc);
       const cx = Math.round(x * T + T / 2 + (hash2(x, y, 154) - 0.5) * 10 - ox), by = (y + 1) * T + 3 - oy;
       this.drawPiece(t, im, cx - w / 2, by - h, w, h, hash2(x, y, 155) < 0.5);
