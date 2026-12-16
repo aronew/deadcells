@@ -796,6 +796,8 @@ export class Enemy {
         if (def.offhand === 'bow' && A && A.a.anim === 'shoot') { pz.off = A.aim ? clamp(Math.atan2(Math.sin(A.aim), Math.abs(Math.cos(A.aim))), -1, 1) : 0; pz.handB = [9, -1 + pz.off * 5]; pz.handF = [9 - (pz.draw || 0) * 8, -1 + pz.off * 2]; }
         const r = renderFigure(spr, f, fo);
         spr.head = [r.headX, r.headY];
+        // a rig with a top of its own (the Gaoler's cage, the Hierophant's mitre) has its marks over that
+        spr.markY = r.top != null ? Math.round(r.headY - r.top) - 3 : null;
         this.drawH = Math.max(this.h, Math.round(-r.headY + (r.top ?? (L.body.headR + (HAT_UP[L.hat] || 0)) * (L.scale || 1) * this.scale) + 1));
       }
       // where its accent burns, for the small light it carries
@@ -821,7 +823,7 @@ export class Enemy {
     } else blitSprite(ctx, spr, ax, ay, alpha, glow, wind);
     const head = def.look && spr.head ? { headX: Math.round(ax) + spr.head[0], headY: Math.round(ay) + spr.head[1] } : null;
     this.drawAt = [ax, ay];
-    this.markAt = [head ? head.headX : this.x, (head ? head.headY : (def.brain === 'ceiling' ? this.y + 4 : this.y - this.h)) - 9];
+    this.markAt = [head ? head.headX : this.x, head && spr.markY != null ? Math.round(ay) + spr.markY : (head ? head.headY : (def.brain === 'ceiling' ? this.y + 4 : this.y - this.h)) - 9];
     if (frozen && !this.dead) {
       ctx.globalAlpha = 0.35; ctx.fillStyle = '#bfefff';
       ctx.fillRect(Math.round(this.x - this.w / 2 - 3), Math.round(this.y - this.h - 3), Math.round(this.w + 6), Math.round(this.h + 3)); ctx.globalAlpha = 1;
