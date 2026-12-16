@@ -77,6 +77,11 @@ SHEETS = {
     'ink_floor': (4, 3, ['grass', 'fern', 'grave', 'bones', 'stump', 'thorns', 'cage_down', 'reeds',
                          'rubble', 'fence', 'statue', 'sapling']),
     'ink_ceiling': (8, 1, ['roots', 'moss', 'stalactites', 'hook', 'cage', 'banner', 'vines', 'beam']),
+    # the second dressing set: belfry clutter hanging from ceilings and standing on floors
+    'ink_ceiling2': (8, 1, ['web', 'bell', 'censer', 'chimes', 'bellrope', 'herbs', 'chains', 'wax']),
+    # their painted twins: what stands on floors behind the play is drawn in colour (assets/art/deco)
+    'deco_floor': (3, 2, ['dummy', 'rack', 'lectern', 'fallenbell', 'barrels', 'railing']),
+    'ink_floor2': (4, 2, ['mushrooms', 'candles', 'dummy', 'rack', 'lectern', 'fallenbell', 'barrels', 'railing']),
 }
 # sheets whose pieces hang from a band along the top edge, which would join them into one shape
 TOP_BAND = {'ink_ceiling'}
@@ -106,6 +111,13 @@ PLACE = {
     **{n: [('ink', 0.12)] for n in SHEETS['ink_ledges'][2] if n},
     **{n: [('ink', 0.09)] for n in SHEETS['ink_floor'][2] + SHEETS['ink_ceiling'][2]},
     'ladder': [('inkw', 20)],
+    # painted on a wider sheet (2720 px), so a smaller factor gives the same size as the first set
+    **{n: [('ink', 0.066)] for n in SHEETS['ink_ceiling2'][2]},
+    **{n: [('ink', 0.06)] for n in SHEETS['ink_floor2'][2] if n not in SHEETS['deco_floor'][2]},
+    # ('deco', h): a painted floor piece h pixels tall
+    'dummy': [('ink', 0.06), ('deco', 36)], 'rack': [('ink', 0.06), ('deco', 32)],
+    'lectern': [('ink', 0.06), ('deco', 30)], 'fallenbell': [('ink', 0.06), ('deco', 24)],
+    'barrels': [('ink', 0.06), ('deco', 30)], 'railing': [('ink', 0.06), ('deco', 21)],
 }
 
 
@@ -173,6 +185,8 @@ def sprites(src):
             continue
         for name, crop in slice_sheet(f, cols, rows, names, CUTS.get(sheet), sheet in TOP_BAND).items():
             for kind, size in PLACE.get(name, []):
+                if (kind == 'deco') != sheet.startswith('deco_'):   # painted and silhouette twins share names
+                    continue
                 if kind in ('ink', 'inkw'):
                     sc = size if kind == 'ink' else size / crop.width
                     w, h = max(1, round(crop.width * sc)), max(1, round(crop.height * sc))

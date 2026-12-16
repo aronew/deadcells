@@ -26,20 +26,20 @@ const INK = '#000000';                 // the silhouette: true black
 // ceilings. Floor pieces listed in FRONT are small enough to sit in the play layer itself.
 const LEDGES = { hall: ['beam', 'stone'], ruins: ['beam', 'stone'], works: ['grate', 'beam'], forge: ['grate', 'beam'], nave: ['stone', 'beam'] };
 const FLOOR_KIT = {
-  hall: ['grave', 'bones', 'stump', 'statue', 'rubble', 'grass', 'fern'],
-  ruins: ['grass', 'reeds', 'fence', 'rubble', 'stump', 'sapling', 'thorns'],
-  works: ['rubble', 'bones', 'cage_down', 'reeds', 'fern'],
-  forge: ['rubble', 'cage_down', 'stump', 'bones'],
-  nave: ['statue', 'grave', 'stump', 'rubble', 'bones'],
+  hall: ['grave', 'bones', 'stump', 'statue', 'rubble', 'grass', 'fern', 'candles', 'mushrooms', 'lectern', 'barrels'],
+  ruins: ['grass', 'reeds', 'fence', 'rubble', 'stump', 'sapling', 'thorns', 'mushrooms', 'railing', 'dummy'],
+  works: ['rubble', 'bones', 'cage_down', 'reeds', 'fern', 'mushrooms', 'barrels', 'rack'],
+  forge: ['rubble', 'cage_down', 'stump', 'bones', 'fallenbell', 'barrels', 'rack', 'dummy'],
+  nave: ['statue', 'grave', 'stump', 'rubble', 'bones', 'candles', 'lectern', 'railing', 'fallenbell'],
 };
 const CEIL_KIT = {
-  hall: ['roots', 'moss', 'vines', 'hook', 'cage', 'stalactites'],
-  ruins: ['banner', 'vines', 'beam', 'moss'],
-  works: ['roots', 'moss', 'hook', 'stalactites', 'vines'],
-  forge: ['hook', 'cage', 'beam', 'banner'],
-  nave: ['banner', 'cage', 'hook', 'moss'],
+  hall: ['roots', 'moss', 'vines', 'hook', 'cage', 'stalactites', 'web', 'chains', 'bell'],
+  ruins: ['banner', 'vines', 'beam', 'moss', 'bellrope', 'chimes', 'herbs'],
+  works: ['roots', 'moss', 'hook', 'stalactites', 'vines', 'chains', 'censer', 'web'],
+  forge: ['hook', 'cage', 'beam', 'banner', 'chains', 'censer', 'bellrope'],
+  nave: ['banner', 'cage', 'hook', 'moss', 'bell', 'censer', 'wax', 'web'],
 };
-const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
+const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns', 'mushrooms', 'candles']);
 const PAD = T, CPX = CHUNK * T;        // margin so every chunk sees the rock around it
 const W = CPX + PAD * 2;               // the work canvas, chunk plus margin
 
@@ -110,6 +110,25 @@ export class Terrain {
         x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = this.backInk; x.fillRect(0, 0, im.width, im.height);
       }
       this.tinted.set(key, c);
+    }
+    return c;
+  }
+
+  // A painted floor piece (assets/art/deco), dimmed a little toward the rock colour so it sits behind
+  // the play. Null when the piece has no painted version and is drawn as a silhouette instead.
+  paint(key) {
+    const k = 'deco:' + key;
+    let c = this.tinted.get(k);
+    if (c === undefined) {
+      const im = art('deco/' + key);
+      c = null;
+      if (im) {
+        c = makeCanvas(im.width, im.height);
+        const x = c.getContext('2d');
+        x.drawImage(im, 0, 0); x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.28;
+        x.fillStyle = this.pal.deep; x.fillRect(0, 0, im.width, im.height);
+      }
+      this.tinted.set(k, c);
     }
     return c;
   }
@@ -240,8 +259,9 @@ export class Terrain {
         && !isOneWayTile(L.tile(x, y + 1)) && hash2(x, y, 151) < 0.09) {
         const key = fk[(hash2(x, y, 152) * fk.length) | 0];
         if (FRONT.has(key)) continue;
-        const c = this.tint(key); if (!c) continue;
-        const sc = 0.8 + hash2(x, y, 153) * 0.35, w = Math.round(c.width * sc), h = Math.round(c.height * sc);
+        // hanging things and the front layer stay black; what stands behind the play is painted
+        const painted = this.paint(key), c = painted || this.tint(key); if (!c) continue;
+        const sc = (painted ? 0.9 : 0.8) + hash2(x, y, 153) * (painted ? 0.15 : 0.35), w = Math.round(c.width * sc), h = Math.round(c.height * sc);
         const cx = x * T + T / 2 + (hash2(x, y, 154) - 0.5) * 10 - ox, by = (y + 1) * T + 2 - oy;
         this.drawPiece(b, c, cx - w / 2, by - h, w, h, hash2(x, y, 155) < 0.5);
       }
