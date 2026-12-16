@@ -15,15 +15,21 @@ const SHAFT = {
   beams: 3,
   motes: 7,
 };
+// where the windows are the room's light (visuals.windows: the belfry, the bellframe, the scriptorium):
+// god rays, longer, brighter and broader
+const GOD = { ...SHAFT, length: [230, 360], alpha: 0.2, beams: 4, motes: 11 };
 
 export class WindowLight {
-  constructor(level, pal, terrain) {
+  constructor(level, pal, terrain, bg) {
     const D = level.decor;
-    this.level = level; this.terrain = terrain;
+    this.level = level; this.terrain = terrain; this.bg = bg;
+    // the holes in the back wall show the backdrop as it was drawn, before the light map
+    if (bg && terrain.hasHoles) bg.wantSnap = true;
     this.items = D ? D.wallJunk.filter((w) => w.kind === 'window' || w.kind === 'bars') : [];
     this.col = pal.shaft || pal.haze || '#c8dcff';
     this.slant = (level.seed & 1) ? 1 : -1;
     this.glows = new Map();
+    this.S = ((level.biomeDef && level.biomeDef.visuals) || {}).windows ? GOD : SHAFT;
   }
 
   // the window's light: where it is painted as pale glass or as a dark opening onto the day (not its stone
@@ -63,8 +69,9 @@ export class WindowLight {
     return out;
   }
 
-  // the glass and the halo on the wall, after the back wall is lit
+  // the vista through the holes in the back wall, then the glass and the halo on the wall, after the back wall is lit
   drawGlass(ctx, ox, oy, vw, vh, t) {
+    this.terrain.drawHoles(ctx, ox, oy, vw, vh, this.bg);
     const list = this.visible(ox, oy, vw, vh, 80);
     if (!list.length) return;
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
@@ -81,12 +88,13 @@ export class WindowLight {
 
   // the shafts and the dust in them, over the actors
   drawShafts(ctx, ox, oy, vw, vh, t) {
+    const SHAFT = this.S;
     const list = this.visible(ox, oy, vw, vh, SHAFT.length[1] + 40);
     if (!list.length) return;
     const dx = Math.sin(SHAFT.angle) * this.slant, dy = Math.cos(SHAFT.angle);
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
     for (const w of list) {
-      const S = w.size * T, ww = S * 0.5, sx = w.x - ox, top = w.y - oy - S * 0.2;
+      const S = w.size * T, ww = S * (SHAFT === GOD ? 0.75 : 0.5), sx = w.x - ox, top = w.y - oy - S * 0.2;
       for (let k = 0; k < SHAFT.beams; k++) {
         const h = (j) => hash2(w.seed, k, 301 + j);
         const off = (h(0) - 0.5) * ww * 0.7, bw = ww * (0.25 + h(1) * 0.3), L = SHAFT.length[0] + h(2) * (SHAFT.length[1] - SHAFT.length[0]);

@@ -114,7 +114,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   const room = (x, y) => (inside(x, y) ? level.rooms[level.roomAt[id(x, y)]] : null);
   const out = {
     flags: F, furniture: [], floorJunk: [], wallJunk: [], arches: [], stamps: [], ceil: [], veg: [], ivy: [], leaves: [], beams: [],
-    smoke: [], water: [], lights: [], floorStamp: new Uint8Array(W * H), hole: new Uint8Array(W * H), critters: { rats: [], crows: [], nests: [] }, zones: [], stats: {},
+    smoke: [], water: [], puddles: [], lights: [], floorStamp: new Uint8Array(W * H), hole: new Uint8Array(W * H), critters: { rats: [], crows: [], nests: [] }, zones: [], stats: {},
   };
 
   // ---- 1. cell flags
@@ -436,6 +436,56 @@ export function dressLevel(level, biome, seed = level.seed) {
     if ((f(x, y) & K.Water) && !(f(x, y - 1) & K.Water)) {
       out.water.push({ x, y });
       if ((x & 1) === 0) out.lights.push({ x: (x + 0.5) * T, y: y * T + 6, r: 44, i: 0.5, a: 0.32, depth: 0.9, color: pal.liquid || pal.glow, why: 'water' });
+    }
+  }
+  // shallow standing water in the drains (visuals.puddles): every floor hollow 2-16 cells wide with rock
+  // rising on both sides holds a few px of it, drawn over the floor's lip; only a picture, so the floor,
+  // its collision and everything standing on it stay as they are. Its own rng, so nothing else moves.
+  if (V.puddles) {
+    const pr = new ParkMiller(((seed * 6151) ^ 0x7d1e) >>> 0 || 1);
+    for (let y = 2; y < H; y++) {
+      let x0 = -1;
+      for (let x = 0; x <= W; x++) {
+        const ok = x < W && solid(x, y) && !solid(x, y - 1) && !isOneWayTile(tile(x, y - 1)) && tile(x, y - 1) !== SPIKE && !isLadderTile(tile(x, y - 1))
+          && !(f(x, y - 1) & (K.Door | K.Water | K.Secret | K.NoDeco));
+        if (ok && x0 < 0) x0 = x;
+        if (!ok && x0 >= 0) {
+          const n = x - x0;
+          if (n >= 2 && n <= 16 && solid(x0 - 1, y - 1) && solid(x, y - 1) && pr.chance(0.85)) out.puddles.push({ x0, x1: x - 1, y, depth: 5 + pr.int(0, 4), ph: pr.next() * 6.28 });
+          x0 = -1;
+        }
+      }
+    }
+  }
+  // high windows for the god rays (visuals.windows): in the rooms of the belfry, the bellframe and the
+  // scriptorium, one window a dozen cells of wall up under the ceiling, with the steady window light
+  // the wall-junk windows get; claimed like any wall piece, after the rest of the dressing has its pick.
+  if (V.windows) {
+    const wr = new ParkMiller(((seed * 3571) ^ 0x60d5) >>> 0 || 1), wins = out.wallJunk.filter((w) => w.kind === 'window' || w.kind === 'bars');
+    const freeHigh = (x0, y0, s) => {
+      for (let dy = 0; dy < s; dy++) for (let dx = 0; dx < s; dx++) {
+        const v = f(x0 + dx, y0 + dy);
+        if (!(v & K.BgWall) || (v & (K.Water | K.WallUsed | K.WallStamped | K.Door | K.Ladder | K.LadderTop | K.Collision | K.NoDeco | K.OneWay | K.BgWallHole | K.Secret))) return false;
+      }
+      return true;
+    };
+    for (const r of level.rooms) {
+      if (r.open || r.role === 'treasure' || r.role === 'secret' || r.w < 10 || r.h < 8) continue;
+      const want = r.w >= 28 ? 2 : 1;
+      for (let k = 0, got = 0; k < 24 && got < want; k++) {
+        const cx = r.x + 2 + wr.int(0, Math.max(0, r.w - 7)), cy = r.y + 1 + wr.int(0, 2), s = 3;
+        if (!freeHigh(cx, cy, s)) continue;
+        // the room opens below it, so its light has somewhere to fall
+        let room4 = true;
+        for (let dy = s; dy < s + 4 && room4; dy++) if (f(cx + 1, cy + dy) & K.Collision) room4 = false;
+        if (!room4) continue;
+        const px = (cx + s / 2) * T, py = (cy + s / 2) * T;
+        if (wins.some((w) => Math.abs(w.x - px) < 10 * T && Math.abs(w.y - py) < 6 * T)) continue;
+        claim(cx, cy + s - 1, s, s, K.WallUsed);
+        const w = { kind: 'window', x: px, y: py, size: s, flip: false, seed: wr.int(0, 9999) };
+        out.wallJunk.push(w); wins.push(w); got++;
+        out.lights.push({ x: px, y: py, r: 150, i: 0.9, a: lightAlpha(0.9), depth: 0.9, color: pal.shaft || pal.haze, flicker: false, why: 'window' });
+      }
     }
   }
   // a highlight at every cliff-edge cell, 1.5 cells down, so drop-offs read

@@ -2,7 +2,7 @@
 // between pixels when the buffer is put on screen): backdrop, interior walls, actors, the terrain
 // silhouette and effects. Standing lights glow behind the actors; moving ones over everything.
 import { clamp, lerp, TAU, damp, mixHex, easeOut, easeOut3 } from '../core/util.js';
-import { T, F_LIQUID } from '../world/tiles.js';
+import { T, F_LIQUID, isDrawnSolid } from '../world/tiles.js';
 import { Terrain } from './terrain.js';
 import { makeCanvas } from './art.js';
 import { Background, makeRamp } from './background.js';
@@ -23,6 +23,10 @@ const LIGHT_DIV = 2;
 const RW = VIEW_W + 1, RH = VIEW_H + 1;
 // [m] the kit's gradientScale by layer (backgrounds take the biome's own `grade`, see background.js)
 const GRADE = { playfield: 0.4, props: 0.2, frontWalls: 0.4, characters: 0 };
+// framing (see target): where his feet sit down the view, the vertical deadzone (px), the look-ahead (px),
+// how much of the frame may lie outside the room on each axis, and the door distances (cells) over which
+// the view eases open into the next room
+const CAM = { feet: 0.7, deadzone: 40, look: 48, voidX: 0.15, voidY: 0.15, doorNear: 3, doorFar: 13 };
 
 const lightSprites = new Map();
 function lightSprite(color) {
@@ -37,20 +41,22 @@ function lightSprite(color) {
   return c;
 }
 
-// A long strip of soft smoke, made once; tinted pale so the backdrop's colour shows through it.
+// A long strip of soft smoke, made once; tinted pale so the backdrop's colour shows through it. Billows
+// of several sizes, densest along the floor, thinning into wisps above.
+const SMOKE_H = 34;
 function makeSmoke(tint) {
-  const c = makeCanvas(256, 22), x = c.getContext('2d');
-  for (let k = 0; k < 40; k++) {
-    const cx = (k * 97) % 256, cy = 13 + ((k * 37) % 7), r = 8 + ((k * 53) % 9);
+  const c = makeCanvas(256, SMOKE_H), x = c.getContext('2d');
+  for (let k = 0; k < 64; k++) {
+    const cx = (k * 97 + (k >> 3) * 13) % 256, big = k % 5 === 0, cy = SMOKE_H - 8 - ((k * 37) % (big ? 9 : 6)), r = big ? 13 + ((k * 53) % 7) : 6 + ((k * 53) % 8);
     for (const dx of [-256, 0, 256]) {
       const g = x.createRadialGradient(cx + dx, cy, 1, cx + dx, cy, r);
-      g.addColorStop(0, 'rgba(230,236,255,0.35)'); g.addColorStop(1, 'rgba(230,236,255,0)');
+      g.addColorStop(0, `rgba(230,236,255,${big ? 0.3 : 0.4})`); g.addColorStop(1, 'rgba(230,236,255,0)');
       x.fillStyle = g; x.fillRect(cx + dx - r, cy - r, r * 2, r * 2);
     }
   }
-  const m = x.createLinearGradient(0, 0, 0, 22); m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(0.6, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0.6)');
-  x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, 256, 22);
-  x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.7; x.fillStyle = tint; x.fillRect(0, 0, 256, 22);
+  const m = x.createLinearGradient(0, 0, 0, SMOKE_H); m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(0.55, 'rgba(0,0,0,0.85)'); m.addColorStop(0.85, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0.7)');
+  x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, 256, SMOKE_H);
+  x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.7; x.fillStyle = tint; x.fillRect(0, 0, 256, SMOKE_H);
   return c;
 }
 
@@ -80,40 +86,103 @@ export class Renderer {
     const vis = g.level.biomeDef.visuals || {};
     if (vis.ramp) this.terrain.grade = { ramp: makeRamp(vis.ramp), back: vis.gradePlay ?? GRADE.playfield, front: vis.gradeFront ?? GRADE.frontWalls };
     this.bg = new Background(g.level.biomeDef, RW, RH);
-    this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc');
+    this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc',
+      { level: g.level, glow: pal.glow, rain: g.level.outdoor && this.bg.weather === 'storm' });
     // the decor pass's lights (room lights, cliff-edge highlights, overhangs, water), filed by 256-px cell
     const D = g.level.decor;
     this.decLights = new Map();
     if (D) for (const l of D.lights) { const k = ((l.x / 256) | 0) + ',' + ((l.y / 256) | 0); if (!this.decLights.has(k)) this.decLights.set(k, []); this.decLights.get(k).push(l); }
     this.smoke = D ? D.smoke : [];
     this.water = D ? D.water : [];
+    this.puddles = D && D.puddles ? D.puddles : [];
     this.smokeTex = makeSmoke(mixHex(pal.haze, '#ffffff', 0.35));
     this.critters = new Critters(D);
-    this.windows = new WindowLight(g.level, pal, this.terrain);
+    this.windows = new WindowLight(g.level, pal, this.terrain, this.bg);
     this.fg = new Foreground(g.level, pal);
     this.lighting.setLevel(g.level, g.level.biomeDef);
     this.bg.flashToLight = true;
     this.entLights.clear();
     this.snap(g);
   }
+  // The camera frames the hero low, the way Dead Cells does, so the view shows the level ahead of him and
+  // above him rather than the slab he stands on: his feet sit CAM.feet of the way down when he stands,
+  // with a look-ahead in the way he faces. A vertical deadzone holds the view still through hops; it
+  // follows him up once he climbs out of it and at once when he drops below where he last stood. The view
+  // is held inside the room he is in (plus a margin, so rock outside the room never fills more than about
+  // 15% of the frame), eased open toward the next room as he nears one of its doors.
   target(g) {
     const p = g.player, L = g.level, c = this.cam;
-    let tx = p.x + c.lookX - VIEW_W / 2, ty = p.y - 46 + c.lookY - VIEW_H / 2;
+    if (c.anchorY === undefined) c.anchorY = p.y;
+    let tx = p.x + c.lookX - VIEW_W / 2, ty = c.anchorY - VIEW_H * CAM.feet + c.lookY;
+    const b = this.camBounds(g);
+    if (b) {
+      const fit = (v, lo, hi, view, m) => (hi - lo + 2 * m <= view ? (lo + hi - view) / 2 : clamp(v, lo - m, hi + m - view));
+      tx = fit(tx, b[0], b[2], VIEW_W, VIEW_W * CAM.voidX);
+      // open-air rooms keep their sky: only the floor side is held
+      ty = b[4] ? Math.min(ty, b[3] + VIEW_H * CAM.voidY - VIEW_H) : fit(ty, b[1], b[3], VIEW_H, VIEW_H * CAM.voidY);
+    }
+    // under a low ceiling the open span is centred instead, so the rock above and the floor below share
+    // what the span leaves of the frame (rather than the ceiling's rock filling the top half)
+    const top = this.ceilingOver(L, p.x, c.anchorY);
+    if (top !== null) ty = Math.max(ty, (top + c.anchorY) / 2 - VIEW_H / 2 + c.lookY);
     tx = L.pxW <= VIEW_W ? (L.pxW - VIEW_W) / 2 : clamp(tx, 0, L.pxW - VIEW_W);
     ty = L.pxH <= VIEW_H ? (L.pxH - VIEW_H) / 2 : clamp(ty, 0, L.pxH - VIEW_H);
     return [tx, ty];
   }
-  snap(g) { const c = this.cam; c.lookX = g.player.facing * 26; c.lookY = 0; const [x, y] = this.target(g); c.x = c.px = x; c.y = c.py = y; g.player.px = g.player.x; g.player.py = g.player.y; }
+  // The rectangle the view is held in: the hero's room, grown toward each neighbour whose door he is
+  // near (fully within CAM.doorNear cells, not at all past CAM.doorFar), as [x0, y0, x1, y1, open].
+  camBounds(g) {
+    const p = g.player, L = g.level, c = this.cam;
+    const r = L.roomAtPx(p.x, p.y - 12) || (c.room && L.rooms[c.room.id] === c.room ? c.room : null);
+    if (!r) return null;
+    c.room = r;
+    const b = [r.x * T, r.y * T, (r.x + r.w) * T, (r.y + r.h) * T, r.open ? 1 : 0];
+    for (const d of r.doors || []) {
+      const n = L.rooms[d.to]; if (!n) continue;
+      const dist = Math.hypot((d.x + 0.5) * T - p.x, (d.y + 0.5) * T - (p.y - 20)) / T;
+      const w = clamp((CAM.doorFar - dist) / (CAM.doorFar - CAM.doorNear), 0, 1);
+      if (w <= 0) continue;
+      const e = w * w * (3 - 2 * w);
+      b[0] = lerp(b[0], Math.min(b[0], n.x * T), e); b[1] = lerp(b[1], Math.min(b[1], n.y * T), e);
+      b[2] = lerp(b[2], Math.max(b[2], (n.x + n.w) * T), e); b[3] = lerp(b[3], Math.max(b[3], (n.y + n.h) * T), e);
+      if (n.open && e > 0.5) b[4] = 1;
+    }
+    return b;
+  }
+  // The underside of the ceiling over the hero (px), the highest of the few columns around him, or null
+  // when it is out of sight above.
+  ceilingOver(L, px, footY) {
+    const cx = Math.floor(px / T), cy = Math.floor((footY - 1) / T) - 1, reach = Math.ceil(VIEW_H * (1 - CAM.feet) / T) + 9;
+    let top = Infinity;
+    for (let x = cx - 3; x <= cx + 3; x++) {
+      let y = cy;
+      while (y > cy - reach && !isDrawnSolid(L.tile(x, y))) y--;
+      if (y <= cy - reach) return null;
+      top = Math.min(top, (y + 1) * T);
+    }
+    return top;
+  }
+  snap(g) {
+    const c = this.cam, p = g.player;
+    c.lookX = p.facing * CAM.look; c.lookY = 0; c.anchorY = p.y; c.room = null;
+    const [x, y] = this.target(g); c.x = c.px = x; c.y = c.py = y; p.px = p.x; p.py = p.y;
+  }
   updateCamera(g, dt) {
     const p = g.player, c = this.cam;
-    c.lookX = lerp(c.lookX, p.facing * 30 + clamp(p.vx * 0.12, -24, 24), damp(3, dt));
+    c.lookX = lerp(c.lookX, p.facing * CAM.look + clamp(p.vx * 0.1, -20, 20), damp(3, dt));
     const still = p.onGround && Math.abs(p.vx) < 5 && p.state === 'normal';
     c.downT = still && g.input.held.down ? c.downT + dt : 0;
+    // the vertical deadzone: where he stands is the anchor; in the air it moves only when he leaves the band
+    if (c.anchorY === undefined) c.anchorY = p.y;
+    const footed = p.onGround || p.state === 'climb' || p.state === 'ledge' || p.dead;
+    if (footed) c.anchorY = lerp(c.anchorY, p.y, damp(14, dt));
+    else if (p.y > c.anchorY) c.anchorY = p.y;
+    else if (p.y < c.anchorY - CAM.deadzone) c.anchorY = p.y + CAM.deadzone;
     const fall = !p.onGround && p.vy > 300 ? clamp((p.vy - 300) * 0.16, 0, 60) : 0;
     c.lookY = lerp(c.lookY, (c.downT > 0.35 ? 84 : 0) + fall, damp(4, dt));
     const [tx, ty] = this.target(g);
     c.x = lerp(c.x, tx, damp(9, dt));
-    c.y = lerp(c.y, ty, damp(p.onGround ? 7 : 10, dt));
+    c.y = lerp(c.y, ty, damp(footed ? 7 : 10, dt));
     if (this.motes) this.motes.update(dt, c, VIEW_W, VIEW_H);
     if (this.critters) this.critters.update(dt, p, c, VIEW_W, VIEW_H);
   }
@@ -219,11 +288,7 @@ export class Renderer {
     this.windows.drawShafts(ctx, ox, oy, RW, RH, time);
 
     // ---- drifting motes: in the air, so the rock in front hides them
-    if (this.motes) {
-      ctx.fillStyle = this.motes.color;
-      for (const m of this.motes.p) { ctx.globalAlpha = m.a * 0.7; ctx.fillRect(Math.round(m.x - this.cam.x * m.z), Math.round(m.y - this.cam.y * m.z), Math.ceil(m.size), Math.ceil(m.size)); }
-      ctx.globalAlpha = 1;
-    }
+    if (this.motes) this.motes.draw(ctx, this.cam, RW, RH);
     // ---- effects: the pieces of the killed, dust and sparks, then the smears in front of everyone
     ctx.save(); ctx.translate(-ox, -oy);
     VFX.drawGibs(ctx, fx);
@@ -468,23 +533,53 @@ export class Renderer {
         }
       }
     }
+    // shallow standing water in the floor's hollows (decor puddles): a body over the floor's lip, the same
+    // four drifting surface layers, thinning at the ends where it laps the rock
+    for (const q of this.puddles) {
+      const x0 = q.x0 * T - ox, x1 = (q.x1 + 1) * T - ox, fy = q.y * T - oy, top = fy - q.depth;
+      if (x1 < 0 || x0 > RW || top > RH || fy + 4 < 0) continue;
+      ctx.globalAlpha = 0.42; ctx.fillStyle = color; ctx.fillRect(x0, top + 1, x1 - x0, fy + 3 - top);
+      for (let k = 0; k < 4; k++) {
+        const scroll = -0.15 * tick * (1 + k * 0.35), wob = Math.sin(time * (0.9 + k * 0.4) + k * 1.7 + q.ph) * 4;
+        ctx.fillStyle = k === 0 ? lite : color;
+        for (let i = 0; i < x1 - x0; i += 2) {
+          const end = Math.min(i, x1 - x0 - i), fade = Math.min(1, end / 6);
+          const wx = x0 + ox + i + scroll + wob, h = k * 1.2 + Math.sin(wx * (0.09 + k * 0.03) + k) * 1.1;
+          ctx.globalAlpha = 0.6 / (1 + k * 0.6) * fade;
+          ctx.fillRect(x0 + i, Math.round(top + Math.max(0, h)), 2, k === 0 ? 1 : 2);
+        }
+      }
+    }
     ctx.globalAlpha = 1;
   }
 
-  // One stretched, tinted cloud strip along each floor run of four cells or more.
+  // Ground smoke along each floor run of four cells or more (the kit's 0.25-0.4): two sheets of the cloud
+  // strip drifting at their own speeds, the nearer one lower and slower, so the haze rolls.
   drawSmoke(ctx, ox, oy, time) {
-    const tex = this.smokeTex, tw = tex.width;
-    ctx.globalAlpha = 0.16;
+    const tex = this.smokeTex, tw = tex.width, th = tex.height;
     for (const s of this.smoke) {
       const x = s.x * T - ox, y = (s.y + 1) * T - oy, w = s.w * T;
-      if (x > RW || x + w < 0 || y < -20 || y - 24 > RH) continue;
-      const off = ((time * 7 + s.ph * 40) % tw + tw) % tw;
-      for (let k = 0; k < w; k += tw) {
-        const ww = Math.min(tw, w - k);
-        const a = Math.min(ww, tw - off);
-        ctx.drawImage(tex, off, 0, a, tex.height, x + k, y - tex.height + 4, a, tex.height);
-        if (a < ww) ctx.drawImage(tex, 0, 0, ww - a, tex.height, x + k + a, y - tex.height + 4, ww - a, tex.height);
+      if (x > RW || x + w < 0 || y < -20 || y - th - 6 > RH) continue;
+      // the strip is laid on its own canvas and feathered at both ends, so a run never ends in a hard edge
+      const sc = this.smokeCv || (this.smokeCv = makeCanvas(RW + 64, th + 6)), sx = sc.getContext('2d'), cw = Math.min(w, sc.width), sx0 = Math.max(x, -32);
+      const vis = Math.min(cw, x + w - sx0);
+      if (vis <= 0) continue;
+      sx.globalCompositeOperation = 'source-over'; sx.clearRect(0, 0, sc.width, sc.height);
+      for (let j = 0; j < 2; j++) {
+        sx.globalAlpha = j ? 0.14 / 0.2 : 1;
+        const off = ((time * (j ? -11 : 6) + s.ph * 40 + j * 97 + (sx0 - x)) % tw + tw) % tw, by = 5 - j * 5;
+        for (let k = 0; k < vis; k += tw) {
+          const ww = Math.min(tw, vis - k);
+          const a = Math.min(ww, tw - off);
+          sx.drawImage(tex, off, 0, a, th, k, by, a, th);
+          if (a < ww) sx.drawImage(tex, 0, 0, ww - a, th, k + a, by, ww - a, th);
+        }
       }
+      sx.globalAlpha = 1; sx.globalCompositeOperation = 'destination-in';
+      const fade = Math.min(28, w / 3), g = sx.createLinearGradient(x - sx0, 0, x - sx0 + w, 0);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(fade / w, 'rgba(0,0,0,1)'); g.addColorStop(1 - fade / w, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      sx.fillStyle = g; sx.fillRect(0, 0, vis, sc.height);
+      ctx.globalAlpha = 0.2; ctx.drawImage(sc, 0, 0, vis, th + 5, sx0, y - th - 1, vis, th + 5);
     }
     ctx.globalAlpha = 1;
   }
