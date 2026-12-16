@@ -278,6 +278,23 @@ function emLayer(spr) {
   return spr.em;
 }
 
+function olLayer(spr) {
+  if (!spr.ol) {
+    const cv = makeCanvas(spr.W, spr.H), ctx = cv.getContext('2d'), img = ctx.createImageData(spr.W, spr.H);
+    spr.ol = { cv, ctx, img, u32: new Uint32Array(img.data.buffer), box: null };
+  }
+  return spr.ol;
+}
+// The outline layer of a sprite made with olLayer, put down with its feet at (X, Y).
+export function blitOutline(ctx, spr, X, Y, alpha = 1) {
+  const I = spr.info;
+  if (!I || !I.ol || I.w <= 0 || alpha <= 0) return;
+  const a0 = ctx.globalAlpha;
+  ctx.globalAlpha = a0 * alpha;
+  ctx.drawImage(spr.ol.cv, I.x0, I.y0, I.w, I.h, Math.round(X) - spr.ox + I.x0, Math.round(Y) - spr.oy + I.y0, I.w, I.h);
+  ctx.globalAlpha = a0;
+}
+
 let shared = null;
 export function pixCtx() { return shared || (shared = new PixCtx()); }
 
@@ -285,9 +302,13 @@ const OUT = packHex('#0a0a12', 235);
 // How much of a part's cross-section sits in the dark band: lit by a key light from one side, unlit (only the
 // ambient and the hero's halo reach it), or in the open daylight.
 const BAND = 0.42, BAND_DARK = 0.6;
+// A hit flash tints every pixel toward the flash colour, but the dark band and its deeper line hold back this
+// share of it, so the two bands (and the outline, which is never tinted) still read in the white frames.
+export const FLASH_BANDS = 0.45;
 // o: { facing, light (-1 / 1: the side the key light is on, 0: none), dark (no key light), flash (0..1), flashColor,
-// outline (packed), rim (packed, a ring outside the outline), rimIn ([r,g,b,k], a tinted inner edge), windK,
-// windColor ([r,g,b]), big }
+// flashBands (0..1, default FLASH_BANDS), outline (packed), rim (packed, a ring outside the outline), rimIn
+// ([r,g,b,k], a tinted inner edge), olLayer (packed: the outline's pixels again, in this colour, on a layer of
+// their own: blitOutline), windK, windColor ([r,g,b]), big }
 export function finishSprite(spr, P, o = {}) {
   const W = spr.W, H = spr.H, out = spr.u32;
   // the lit side: toward the key light, else the way the figure faces
@@ -311,7 +332,7 @@ export function finishSprite(spr, P, o = {}) {
     prev = 0; run = 0;
     for (let y = y1; y >= y0; y--) { const i = y * SW + x, p = part[i]; run = p && p === prev ? Math.min(255, run + 1) : 0; runD[i] = run; prev = p; }
   }
-  const flash = o.flash || 0, fr = o.flashColor ? hexToRgb(o.flashColor) : [255, 255, 255];
+  const flash = o.flash || 0, fr = o.flashColor ? hexToRgb(o.flashColor) : [255, 255, 255], fband = flash * (1 - (o.flashBands ?? FLASH_BANDS));
   const wk = o.windK || 0, wc = o.windColor || [255, 90, 42], ri = o.rimIn || null;
   const em = new Map();
   let wx = 0, wy = 0, wn = 0, ne = 0;
@@ -321,7 +342,7 @@ export function finishSprite(spr, P, o = {}) {
       const i = b + x, p = part[i];
       if (!p) { out[ob + x] = 0; continue; }
       const ci = primCol[p], gr = primGrp[p], E = pal[ci];
-      let c;
+      let c, fk = flash;
       if (gr & G_EMIT) {
         c = E.lit; ne++;
         let s = em.get(ci); if (!s) { s = [0, 0, 0]; em.set(ci, s); } s[0] += x; s[1] += y; s[2]++;
@@ -351,10 +372,11 @@ export function finishSprite(spr, P, o = {}) {
             || (fw > p && !(primGrp[fw] & G_EMIT) && Math.abs(pal[primCol[fw]].luma - l) < 0.12)) tone = 3;
         }
         c = tone === 0 ? E.hi : tone === 1 ? E.lit : tone === 2 ? E.sh : E.deep;
+        if (tone >= 2) fk = fband;
         if (gr & G_WEAPON) { wx += x; wy += y; wn++; if (wk > 0) c = mixP(c, wc[0], wc[1], wc[2], wk * 0.62); }
         if (ri && (!part[i - 1] || !part[i + 1] || !part[i - SW] || !part[i + SW])) c = mixP(c, ri[0], ri[1], ri[2], ri[3]);
       }
-      if (flash > 0) c = mixP(c, fr[0], fr[1], fr[2], flash);
+      if (fk > 0) c = mixP(c, fr[0], fr[1], fr[2], fk);
       out[ob + x] = c;
     }
   }
@@ -378,6 +400,19 @@ export function finishSprite(spr, P, o = {}) {
       }
     }
   }
+  // the outline again on its own layer (an elite's coloured line, put down after the rim light: blitOutline)
+  const OLs = spr.ol;
+  if (OLs && OLs.box) { OLs.ctx.clearRect(OLs.box[0], OLs.box[1], OLs.box[2], OLs.box[3]); OLs.box = null; }
+  if (o.olLayer) {
+    const E3 = olLayer(spr), lu = E3.u32, oc = o.olLayer;
+    for (let y = y0; y <= y1; y++) {
+      const b = y * SW, ob = y * W;
+      for (let x = x0; x <= x1; x++) lu[ob + x] = mark[b + x] ? oc : 0;
+    }
+    E3.ctx.putImageData(E3.img, 0, 0, x0, y0, info.w, info.h);
+    E3.box = [x0, y0, info.w, info.h];
+  }
+  info.ol = !!(spr.ol && spr.ol.box);
   for (let y = y0; y <= y1; y++) mark.fill(0, y * SW + x0, y * SW + x1 + 1);
   for (const [ci, s] of em) { const E = pal[ci]; info.glows.push({ x: s[0] / s[2] + 0.5, y: s[1] / s[2] + 0.5, n: s[2], rgb: E.rgb }); }
   if (wn) info.weapon = { x: wx / wn + 0.5, y: wy / wn + 0.5, n: wn };

@@ -416,7 +416,8 @@ function skipSet(L) {
 }
 const flashAmount = (fl) => (fl > 0 ? Math.min(1, ((fl * 4) | 0) / 4 + 0.25) : 0);
 
-// Rasterise a figure into a sprite (feet at the sprite's origin). o: { rim, rimIn, outline, windK, windColor, light, dark }
+// Rasterise a figure into a sprite (feet at the sprite's origin). o: { rim, rimIn, outline, windK, windColor, light, dark,
+// olLayer, flashBands }
 // for the finishing pass. Returns the head and hand points relative to the feet.
 export function renderFigure(spr, f, o = {}) {
   const L = f.look, P = pixCtx();
@@ -426,7 +427,7 @@ export function renderFigure(spr, f, o = {}) {
   finishSprite(spr, P, {
     facing: f.facing, flash: o.flashAmt ?? flashAmount(fl), flashColor: f.flashColor || '#ffffff', big: (L.scale || 1) * (f.scale || 1) >= 1.6,
     outline: o.outline ?? (fl > 0.5 ? packHex(f.flashColor || '#ffffff') : undefined), rim: o.rim, rimIn: o.rimIn, windK: o.windK, windColor: o.windColor,
-    light: o.light, dark: o.dark,
+    light: o.light, dark: o.dark, olLayer: o.olLayer, flashBands: o.flashBands,
   });
   return { headX: h.headX - spr.ox, headY: h.headY - spr.oy, handX: h.handX - spr.ox, handY: h.handY - spr.oy };
 }
@@ -818,7 +819,7 @@ export function renderCreature(spr, f, o = {}) {
   else if (f.kind === 'skitter') drawSkitter(P, spr.ox, spr.oy, f.facing, f.t, f);
   else drawSpitter(P, spr.ox, spr.oy, f.t, f);
   const fl = f.flash || 0;
-  finishSprite(spr, P, { facing: f.kind === 'spitter' ? 1 : f.facing, flash: o.flashAmt ?? flashAmount(fl), flashColor: f.flashColor || '#ffffff', outline: o.outline ?? (fl > 0.5 ? packHex(f.flashColor || '#ffffff') : undefined), rim: o.rim, rimIn: o.rimIn, windK: o.windK, windColor: o.windColor, light: o.light, dark: o.dark });
+  finishSprite(spr, P, { facing: f.kind === 'spitter' ? 1 : f.facing, flash: o.flashAmt ?? flashAmount(fl), flashColor: f.flashColor || '#ffffff', outline: o.outline ?? (fl > 0.5 ? packHex(f.flashColor || '#ffffff') : undefined), rim: o.rim, rimIn: o.rimIn, windK: o.windK, windColor: o.windColor, light: o.light, dark: o.dark, olLayer: o.olLayer, flashBands: o.flashBands });
 }
 
 // ---------------------------------------------------------------- readability
@@ -895,7 +896,7 @@ export class WallProbe {
     this.cell = cell; this.w = Math.ceil(W / cell); this.h = Math.ceil(H / cell);
     this.small = makeCanvas(this.w, this.h); this.sx = this.small.getContext('2d');
     this.cv = makeCanvas(this.w, this.h); this.cx = this.cv.getContext('2d', { willReadFrequently: true });
-    this.L = new Float32Array(this.w * this.h); this.n = 0; this.ok = false; this.ox = 0; this.oy = 0; this.v = [];
+    this.L = new Float32Array(this.w * this.h); this.rgb = new Uint8Array(this.w * this.h * 3); this.n = 0; this.ok = false; this.ox = 0; this.oy = 0; this.v = [];
   }
   sample(src, ox, oy, every = 3) {
     if (this.ok && (++this.n % every)) return;
@@ -904,7 +905,8 @@ export class WallProbe {
     s.drawImage(src, 0, 0, src.width, src.height, 0, 0, this.w, this.h);
     c.globalCompositeOperation = 'copy'; c.drawImage(this.small, 0, 0);
     const d = c.getImageData(0, 0, this.w, this.h).data, Lm = this.L;
-    for (let i = 0, j = 0; i < Lm.length; i++, j += 4) Lm[i] = (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255;
+    const C = this.rgb;
+    for (let i = 0, j = 0; i < Lm.length; i++, j += 4) { Lm[i] = (0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255; C[i * 3] = d[j]; C[i * 3 + 1] = d[j + 1]; C[i * 3 + 2] = d[j + 2]; }
     this.ox = ox; this.oy = oy; this.ok = true;
   }
   at(x0, y0, x1, y1) {
@@ -916,6 +918,16 @@ export class WallProbe {
     if (!v.length) return null;
     v.sort((a, b) => a - b);
     return v[v.length >> 1];
+  }
+  // the mean colour ([r, g, b] 0..255) of the cells behind a box in world px, or null
+  rgbAt(x0, y0, x1, y1) {
+    if (!this.ok) return null;
+    const c = this.cell, C = this.rgb;
+    const cx0 = Math.max(0, Math.floor((x0 - this.ox) / c)), cx1 = Math.min(this.w - 1, Math.floor((x1 - this.ox) / c));
+    const cy0 = Math.max(0, Math.floor((y0 - this.oy) / c)), cy1 = Math.min(this.h - 1, Math.floor((y1 - this.oy) / c));
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) { const i = (y * this.w + x) * 3; r += C[i]; g += C[i + 1]; b += C[i + 2]; n++; }
+    return n ? [r / n, g / n, b / n] : null;
   }
 }
 

@@ -348,16 +348,29 @@ export function drawHero(ctx, p, f) {
 //  - a per-character ambient lift: his drawn tones are lifted (a little, multiplied, so his darks stay dark)
 //    until his mean luma sits at 0.42, and the room's cel band on his far side is held back where it would take
 //    him under 0.35. Shadows in the room never multiply onto him; his own light does not light him.
-//  - where he stands over another actor, a crisp 1-px outline (#ffb347, 70%) round him, only over that actor;
+//  - where he stands over another actor (a mob, the boss), a crisp 1-px outline round him, only over that actor;
 //  - where anything drawn after the actors covers him (the rock in front, a foreground piece), the same
-//    outline and a 20% fill show through it: the layer is compared with the frame before and after those
-//    passes (snap 0 and 1), and the outline and fill are added where the two differ.
-const XRAY = '#ffb347';
+//    outline at full strength and a 35% copy of his own sprite show through it: the layer is compared with the
+//    frame before and after those passes (snap 0 and 1), and both go down where the two differ;
+//  - the outline's colour goes by the wall behind him (bg: its mean colour within 32 px): white on a warm or a
+//    bright wall (hue 0-60 deg, or luma over 0.35), amber on a cool, dark one;
+//  - his invulnerable blink never fades him: the blink frames take a pale tint instead.
+const XRAY = '#ffb347', XRAY_WARM = '#f4f0e8', BLINK = '#dfe8ff';
+// the outline colour for a wall of this mean colour ([r, g, b] 0..255)
+export function xrayColour(rgb) {
+  if (!rgb) return XRAY;
+  const [r, g, b] = rgb, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = luma8(r, g, b) / 255;
+  if (l > 0.35) return XRAY_WARM;
+  if (mx - mn < 0.12 * 255 || mx < 20) return XRAY;
+  const d = mx - mn, h = (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
+  return h <= 60 || h >= 340 ? XRAY_WARM : XRAY;
+}
 const LW = 224, LH = 184, LOX = 112, LOY = 136;      // the layer, and where his feet go in it
 // the part of it the x-ray looks at: his body, not the full reach of a swing (a fifth of the area to composite)
 const XW = 96, XH = 84, XX = LOX - 48, XY = LOY - 76;
 const luma1 = (hex) => { const v = parseInt(hex.slice(1), 16); return luma8((v >> 16) & 255, (v >> 8) & 255, v & 255) / 255; };
 export const HERO_LIGHT = { mean: 0.42, floor: 0.36, maxLift: 0.3, band: 0.33 };
+const XRAY_COPY = 0.35;            // how much of his sprite shows through what covers him
 export class HeroLayer {
   constructor() {
     const mk = (w = LW, h = LH) => { const c = makeCanvas(w, h), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return [c, x]; };
@@ -367,14 +380,23 @@ export class HeroLayer {
     // every sheet remapped now, at load (the art is in by the time the renderer is made), not mid-run
     for (const n in HERO) heroSheet(n);
   }
-  // light: { amb, key, dir, toon } at him from the room (his own light left out). over: he stands over another actor.
+  // light: { amb, key, dir, toon, bg } at him from the room (his own light left out; bg the wall's mean colour
+  // round him). over: he stands over another actor.
   draw(ac, p, f, light, over, drawFigure) {
     const X = Math.round(f.x), Y = Math.round(f.y), wx = X - LOX, wy = Y - LOY, c = this.cx;
     c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, LW, LH);
     c.translate(-wx, -wy);
+    // the blink of his invulnerability: solid every frame, the off frames tinted pale
+    const blink = f.alpha !== undefined && f.alpha < 1;
+    if (blink) f = { ...f, alpha: 1 };
     const sheet = drawHero(c, p, f);
     if (!sheet) drawFigure(c, f);
     c.setTransform(1, 0, 0, 1, 0, 0);
+    if (blink) { c.globalCompositeOperation = 'source-atop'; c.globalAlpha = 0.28; c.fillStyle = BLINK; c.fillRect(0, 0, LW, LH); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; }
+    // the outline's colour, by the wall behind him (eased, so it does not flicker at a boundary)
+    const bg = light && light.bg;
+    if (bg) { const k = this.bg ? 0.2 : 1; this.bg = (this.bg || [0, 0, 0]).map((v, i) => v + (bg[i] - v) * k); }
+    const col = this.col = xrayColour(this.bg);
     // the lift, then the cel band, held to the floor
     const H = HERO_LIGHT, Lh = (sheet && sheet.meanLuma) || 0.4;
     const B = Math.max(Lh, H.mean), k = clamp(B / Lh - 1, 0, H.maxLift), Bl = Lh * (1 + k);
@@ -398,12 +420,12 @@ export class HeroLayer {
     const r = this.rx;
     r.globalCompositeOperation = 'source-over'; r.globalAlpha = 1; r.clearRect(0, 0, XW, XH);
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) r.drawImage(this.cv, XX - dx, XY - dy, XW, XH, 0, 0, XW, XH);
-    r.globalCompositeOperation = 'source-in'; r.fillStyle = XRAY; r.fillRect(0, 0, XW, XH);
+    r.globalCompositeOperation = 'source-in'; r.fillStyle = col; r.fillRect(0, 0, XW, XH);
     r.globalCompositeOperation = 'destination-out'; r.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
     r.globalCompositeOperation = 'source-over';
     if (over) {
       const a0 = ac.globalAlpha, op = ac.globalCompositeOperation;
-      ac.globalCompositeOperation = 'source-atop'; ac.globalAlpha = 0.7; ac.drawImage(this.ring, wx + XX, wy + XY);
+      ac.globalCompositeOperation = 'source-atop'; ac.globalAlpha = 0.9; ac.drawImage(this.ring, wx + XX, wy + XY);
       ac.globalCompositeOperation = op; ac.globalAlpha = a0;
     }
     this.on = true; this.wx = wx; this.wy = wy;
@@ -418,11 +440,13 @@ export class HeroLayer {
     x.drawImage(cv, this.bx + XX, this.by + XY, XW, XH, 0, 0, XW, XH);
     x.globalCompositeOperation = 'source-over';
   }
-  // where the two snaps differ over his outline or his body, add the outline (70%) and a fill (20%)
+  // where the two snaps differ over his outline or his body: the outline at full strength and a 35% copy of his
+  // sprite, laid over the frame as frame x (1 - a m) + colour x a m (m: the mask of what changed, a: 1 on the
+  // outline, 0.35 x his alpha on his body), in two passes, a multiply and an add, so nothing is read back
   xray(ctx) {
     if (!this.on) return;
     this.on = false;
-    const D = this.s1x, G = this.xtx, X = this.xx, S = this.s0x;
+    const D = this.s1x, G = this.xtx, X = this.xx, S = this.s0x, A = XRAY_COPY;
     // |after - before| (s1), as a grey of its luminosity (xt), pushed 32x so any real change is white
     D.globalCompositeOperation = 'difference'; D.drawImage(this.s0, 0, 0);
     G.globalCompositeOperation = 'source-over'; G.globalAlpha = 1; G.fillStyle = '#000000'; G.fillRect(0, 0, XW, XH);
@@ -431,16 +455,23 @@ export class HeroLayer {
       S.globalCompositeOperation = 'copy'; S.drawImage(this.xt, 0, 0);
       G.globalCompositeOperation = 'lighter'; G.drawImage(this.s0, 0, 0);
     }
-    // the outline and the fill over black (his silhouette in s1 now), multiplied by that mask, added to the frame
-    D.globalCompositeOperation = 'copy'; D.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
-    D.globalCompositeOperation = 'source-in'; D.fillStyle = XRAY; D.fillRect(0, 0, XW, XH);
+    // the colour: his sprite at 35% and the outline, over black, times the mask (xr)
     X.globalCompositeOperation = 'source-over'; X.globalAlpha = 1; X.fillStyle = '#000000'; X.fillRect(0, 0, XW, XH);
-    X.globalAlpha = 0.7; X.drawImage(this.ring, 0, 0);
-    X.globalAlpha = 0.2; X.drawImage(this.s1, 0, 0);
-    X.globalAlpha = 1; X.globalCompositeOperation = 'multiply'; X.drawImage(this.xt, 0, 0);
+    X.globalAlpha = A; X.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
+    X.globalAlpha = 1; X.drawImage(this.ring, 0, 0);
+    X.globalCompositeOperation = 'multiply'; X.drawImage(this.xt, 0, 0);
+    // the coverage a: the outline and his body at 35% in white (s1), over black (s0), times the mask, inverted
+    D.globalCompositeOperation = 'source-over'; D.globalAlpha = 1; D.clearRect(0, 0, XW, XH);
+    D.drawImage(this.ring, 0, 0); D.globalAlpha = A; D.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
+    D.globalAlpha = 1; D.globalCompositeOperation = 'source-in'; D.fillStyle = '#ffffff'; D.fillRect(0, 0, XW, XH);
+    S.globalCompositeOperation = 'source-over'; S.globalAlpha = 1; S.fillStyle = '#000000'; S.fillRect(0, 0, XW, XH);
+    S.drawImage(this.s1, 0, 0);
+    S.globalCompositeOperation = 'multiply'; S.drawImage(this.xt, 0, 0);
+    S.globalCompositeOperation = 'difference'; S.fillStyle = '#ffffff'; S.fillRect(0, 0, XW, XH);
     for (const x of [D, G, X, S]) { x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; }
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1; ctx.drawImage(this.xr, this.bx + XX, this.by + XY);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(this.s0, this.bx + XX, this.by + XY);
+    ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(this.xr, this.bx + XX, this.by + XY);
     ctx.restore();
   }
 }
