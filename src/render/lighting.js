@@ -13,12 +13,17 @@
 //     two overlapping pools of different hue add warmth and brightness, not a third hue;
 //   - the map is graded by the biome's 5-stop ramp (cool in the shadows, the lamps' colour in the pools; no
 //     stop between hue 90 and 170 outside the Sump), and any green the sum still makes is taken back to grey;
-//   - after the light, a hue pass ('color', at 0.92) gives the lit wall its colour: in the shadows the
-//     ambient's and the ramp's, in a pool the lamps' (their chroma brought back from the half white), eased
-//     between by the lamps' share of the light with the saturation kept, through violet and rose rather
-//     than grey or green. The painted wall keeps its value and texture; its own hue is mostly replaced;
-//   - the walls are exposed by their measured albedo (exposure), so the unlit wall keeps its texture at about
-//     0.1-0.15 luma and a pool lifts it to 0.35-0.5. The light reaches past 1 by a second, color-dodge map
+//   - after the light and the fog, a hue pass ('color', at 0.92) gives the lit wall its colour: in the
+//     shadows the ambient's and the ramp's, in a pool the lamps' (their chroma brought back from the half
+//     white), mixed between as light mixes (round 4): the two chromas are summed by the lamps' share of the
+//     light, so a pool's rim passes through a low-chroma grey, capped there at saturation 0.25, and never
+//     through a rose or mauve that neither end has; the light map, the fog and the glow are greyed on that
+//     rim too, so nothing laid over it brings the mauve back. The painted wall keeps its value and texture;
+//     its own hue is mostly replaced;
+//   - the walls are exposed by their measured albedo (exposure) and take only wallAmbient (0.55) of the
+//     ambient, so the unlit wall keeps its texture at about 0.1-0.15 luma and a pool lifts it to 0.35-0.5.
+//     A treasure room is graded warm only: a warm grey ambient and no ramp, so its chest never sits in a
+//     pool's cool rim. The light reaches past 1 by a second, color-dodge map
 //     (Cb / (1 - Cs), Cs = 1 - 1 / light), so nothing is doubled and a bright sky or wall never clips;
 //   - a big lamp is a peaked pool (LIGHT.pool), the cliff glints only touch the walls (glintWall), the hero's
 //     halo is a fill in the ambient's hue, a biome's accent is a small local glow (LIGHT.accent);
@@ -38,13 +43,17 @@
 //     easing off in the brightest pools, so shadows, mids and pools of light sit in different hues; then
 //     clears any green the sum of two hues made (outside the Sump);
 //   - writes the hue pass (hue) and the bloom: the lamps' share alone, tone-mapped and squared, laid on by
-//     'screen' (it cannot clip what it falls on).
+//     'screen' (it cannot clip what it falls on);
+//   - keeps the lamps' light alone for the rock in front (frontPass, once the rock is drawn: applyFront).
 //
 // The props' map is multiplied in at half strength (HALF), so a value up to 2 survives the 8-bit canvas, and
 // the lit layer is doubled after the multiply; the back walls take theirs to 1 by multiply and past 1 by
-// color-dodge. Out in the open the map is held at exactly 1 (the sky is not lit). Front walls stay
-// unlit; characters are toon-lit (renderer), and a light can be for them alone or reach the walls only in
-// part (wall: 0 for an elite's red, which leaves a small pool at its feet; the hero's halo at heroWall).
+// color-dodge. Out in the open the map is held at exactly 1 (the sky is not lit). The rock in front, its lips
+// and the one-ways are lit in one pass over their own layer (applyFront): baked x (base + k x the lamps'
+// light carried into the rock from the air beside it), with a 1-px highlight of the light's tint on every lit
+// top edge. Characters are toon-lit (renderer, mobtone.js), and a light can be for them alone or reach the
+// walls only in part (wall: 0 for an elite's red, which leaves a red pool at its feet; the hero's halo at
+// heroWall).
 // Every static light's mask is cut once and cached; only the hero's own light is cut each frame.
 import { T, isSolidTile, isDrawnSolid, isOneWayTile, F_SECRET, F_BACK, F_DARK } from '../world/tiles.js';
 import { hexToRgb, rgbToHex, mixHex, hash2 } from '../core/util.js';
@@ -72,16 +81,17 @@ export const LIGHT = {
   // the boss arena's budget: its ambient is brought to this brightness (the altar fire is a pool over it,
   // the furnace mouths light its ends)
   bossAmbient: 0.22,
-  // a boss's shadows (renderer): his silhouette on the wall at castA (by the strength of the light on him),
-  // leaning `lean` from his feet and shifted `shift` px away from it, `grow` times his size; a contact
-  // pool contactW x his width across and contactH px tall at contactA, and a lip of it on the floor's edge
-  // (side: how far to one side the light must be for him to cast a silhouette, the sine; squash: its height, of his)
+  // a boss's shadows (renderer): his silhouette at castA (by the strength of the light on him), only when the
+  // light is to one side (the sine of its angle past `side`): squashed to `squash` of his height onto the
+  // floor line and the foot of the wall, leaning `lean` from his feet and shifted `shift` px away from the
+  // light, never thrown up the wall; a contact pool contactW x his width across and contactH px tall at
+  // contactA, and a lip of it on the floor's edge
   bossShadow: { castA: 0.36, lean: 0.6, shift: 14, squash: 0.42, side: 0.3, contactW: 0.8, contactH: 9, contactA: 0.6, lip: 4, lipA: 0.45 },
-  // an elite's red (the kit's 240 / 1.8) lights the characters; on the walls it is this pool at its feet
   // the slag in a foundry's seams: a light every 2 cells of it (60 px, 1, pulsing 0.7-1 over 1.5 s), close to the
   // wall it is set in; at most max in view (minPx: the core pixels a cell needs to count)
   slag: { r: 60, i: 1, color: '#ff8a2a', depth: 0.9, decay: [0.2, 1.4], pulse: [0.7, 1], period: 1.5, max: 24, minPx: 4 },
-  // (at its feet: it lights the floor's lip and the foot of the wall, a red the room's ambient does not take up)
+  // an elite's red (the kit's 240 / 1.8) lights the characters; on the walls it is this pool at its feet (it
+  // lights the floor's lip and the foot of the wall; on the lamps' map, so it carries its red into the hue)
   elitePool: { r: 4.5 * T, i: 1.3, dy: 16, decay: [0.15, 1.6] },
   // Shadows lean cool and lamps glow warm, the contrast the games this one learns from are lit by: the
   // ambient is pulled this far toward the biome's shadow hue (or a cool blue).
@@ -108,8 +118,8 @@ export const LIGHT = {
   // between at the lamps' share of the light `share` [from, to] as light mixes: the two chromas are summed,
   // never rotated, so a warm pool fades into a cold wall through a low-chroma grey and its brightness carries
   // the edge (round 4: keeping the saturation on the way made a pink-mauve ring round every pool). Where both
-  // carry (the overlap, 4w(1 - w)) the summed chroma is capped at saturation `cap`, and a hue in `rose` (deg)
-  // that neither end has goes to grey. Outside the Sump the light may not take a hue in `band` (deg): there it
+  // carry (the overlap, 4w(1 - w)) the summed chroma is capped at saturation `cap`, a hue in `rose` (deg)
+  // that neither end has goes to grey, and the walls' light itself is taken `grey` of the way to grey. Outside the Sump the light may not take a hue in `band` (deg): there it
   // goes to grey, fully `soft` deg inside the band's edges.
   hue: { back: 0.92, props: 0.5, lamp: 2.8, amb: 1.8, share: [0.08, 0.75], cap: 0.25, rose: [280, 350], band: [90, 170], soft: 16, grey: 0.85 },
   // the back walls take this share of the ambient (round 4: so the walls recede into the dark and the lamps'
@@ -121,10 +131,11 @@ export const LIGHT = {
   // The rock in front (the front terrain, its lips and the one-ways): lit at the props' depth by the light map,
   // baked x (base + k x the lamps' light), base 1 out in the open (daylight); the light that falls on the air
   // beside the rock carries into it, `decay` a light-map pixel (3 px), so a lip and a wall edge take a lamp's
-  // light and rock deeper than about 2 cells keeps its baked value x base. Every top edge in a lamp's light
+  // light and rock deeper than about 2 cells keeps its baked value x base; the light's chroma goes on at
+  // `chroma` of itself (its hue leads the rock's, gently). Every top edge in a lamp's light
   // takes a 1-px highlight of the light's tint (`edge` of it, the rest white... `edgeWhite`), at the light's
   // strength x `edgeK`, at most `edgeA`.
-  front: { base: 0.74, k: 0.7, decay: 0.87, edgeK: 0.55, edgeA: 0.8, edgeWhite: 0.4 },
+  front: { base: 0.74, k: 0.7, chroma: 0.55, decay: 0.87, edgeK: 0.55, edgeA: 0.8, edgeWhite: 0.4 },
   // the walls' exposure: the back wall's measured albedo (its mean luma before the light) is brought to
   // `target`, within [min, max], so a dark-painted wall still shows its texture in the ambient (about 0.1)
   exposure: { target: 0.22, min: 1, max: 2 },
@@ -704,45 +715,37 @@ export class Lighting {
     const lw = this.lw, lh = this.lh, LR = this.lampR, LG = this.lampG, LB = this.lampB, F = LIGHT.front, D = F.decay, n = lw * lh;
     // the rock: a solid cell, or drawn (a corner's fill, a bulge over the air); the light starts at none in it
     const M = this.frontM || (this.frontM = new Uint8Array(n));
-    for (let q = 0; q < n; q++) { const k = (RK[q] & 1) || A[q * 4 + 3] > 127 ? 1 : 0; M[q] = k; if (k) { LR[q] = 0; LG[q] = 0; LB[q] = 0; } }
+    for (let q = 0; q < n; q++) { const k = (RK[q] & 1) || A[q] > 127 ? 1 : 0; M[q] = k; if (k) { LR[q] = 0; LG[q] = 0; LB[q] = 0; } }
     RK = M;
-    for (let y = 0; y < lh; y++) {
-      const o = y * lw;
-      for (const [a, e, s] of [[0, lw, 1], [lw - 1, -1, -1]]) {
-        let cr = 0, cg = 0, cb = 0;
-        for (let x = a; x !== e; x += s) {
-          const q = o + x;
-          if (!(RK[q] & 1)) { cr = LR[q]; cg = LG[q]; cb = LB[q]; continue; }
-          cr *= D; cg *= D; cb *= D;
-          if (cr > LR[q]) LR[q] = cr; else cr = LR[q];
-          if (cg > LG[q]) LG[q] = cg; else cg = LG[q];
-          if (cb > LB[q]) LB[q] = cb; else cb = LB[q];
-        }
+    // (each sweep a run of map pixels from a to e by step st: rows, then columns, each both ways)
+    const sweep = (a, e, st) => {
+      let cr = 0, cg = 0, cb = 0;
+      for (let q = a; q !== e; q += st) {
+        if (!RK[q]) { cr = LR[q]; cg = LG[q]; cb = LB[q]; continue; }
+        cr *= D; cg *= D; cb *= D;
+        if (cr > LR[q]) LR[q] = cr; else cr = LR[q];
+        if (cg > LG[q]) LG[q] = cg; else cg = LG[q];
+        if (cb > LB[q]) LB[q] = cb; else cb = LB[q];
       }
-    }
-    for (let x = 0; x < lw; x++) {
-      for (const [a, e, s] of [[0, lh, 1], [lh - 1, -1, -1]]) {
-        let cr = 0, cg = 0, cb = 0;
-        for (let y = a; y !== e; y += s) {
-          const q = y * lw + x;
-          if (!(RK[q] & 1)) { cr = LR[q]; cg = LG[q]; cb = LB[q]; continue; }
-          cr *= D; cg *= D; cb *= D;
-          if (cr > LR[q]) LR[q] = cr; else cr = LR[q];
-          if (cg > LG[q]) LG[q] = cg; else cg = LG[q];
-          if (cb > LB[q]) LB[q] = cb; else cb = LB[q];
-        }
-      }
-    }
-    const fd = this.frontImg.data, ed = this.edgeImg.data, B = F.base, Kf = F.k, EK = F.edgeK, EA = F.edgeA, EW = F.edgeWhite, OUT = this.rockM;
+    };
+    for (let y = 0; y < lh; y++) { const o = y * lw; sweep(o, o + lw, 1); sweep(o + lw - 1, o - 1, -1); }
+    for (let x = 0; x < lw; x++) { sweep(x, x + lw * lh, lw); sweep(x + lw * (lh - 1), x - lw, -lw); }
+    const fd = this.frontImg.data, ed = this.edgeImg.data, B = F.base, Kf = F.k, FC = F.chroma, EK = F.edgeK, EA = F.edgeA, EW = F.edgeWhite, OUT = this.rockM;
     for (let q = 0, p = 0; q < n; q++, p += 4) {
-      const r = LR[q], g = LG[q], b = LB[q], base = OUT[q] & 2 ? 1 : B;
-      const fr = base + Kf * r, fg = base + Kf * g, fb = base + Kf * b;
+      let r = LR[q], g = LG[q], b = LB[q];
+      const base = OUT[q] & 2 ? 1 : B, a = A[q];
+      // (what is drawn thin over the air, away from the rock, a tuft or a root, takes the air's light by how much
+      // of it is drawn: a lamp does not turn a wisp of grass into a bright blot, nor speckle a root's tips)
+      if (!M[q] && a >= 24 && !(M[q - 1] || M[q + 1] || M[q - lw] || M[q + lw])) { const f = a / 255; r *= f; g *= f; b *= f; }
+      // (the light's chroma at `chroma` of it: a lamp's tint on a coloured lip shifts its hue toward the lamp's,
+      // it does not turn a violet moulding rose)
+      const ly = 0.299 * r + 0.587 * g + 0.114 * b, fr = base + Kf * (ly + (r - ly) * FC), fg = base + Kf * (ly + (g - ly) * FC), fb = base + Kf * (ly + (b - ly) * FC);
       fd[p] = fr >= 2 ? 255 : fr * 127.5; fd[p + 1] = fg >= 2 ? 255 : fg * 127.5; fd[p + 2] = fb >= 2 ? 255 : fb * 127.5;
       const l = 0.299 * r + 0.587 * g + 0.114 * b;
       if (l < 0.03) { ed[p + 3] = 0; continue; }
       const mx = r > g ? (r > b ? r : b) : (g > b ? g : b), k = (1 - EW) * 255 / mx, wv = EW * 255;
       ed[p] = r * k + wv; ed[p + 1] = g * k + wv; ed[p + 2] = b * k + wv;
-      const a = l * EK; ed[p + 3] = (a > EA ? EA : a) * 255;
+      const ea = l * EK; ed[p + 3] = (ea > EA ? EA : ea) * 255;
     }
     this.frc.putImageData(this.frontImg, 0, 0); this.edc.putImageData(this.edgeImg, 0, 0);
   }
@@ -757,12 +760,24 @@ export class Lighting {
     }
     const t = this.ftc, e = this.egc;
     if (this.frontDue) {
-      // the drawn rock at the map's size: shrunk on a canvas of its own first, so only that small one is read back
-      const lw = this.lw, lh = this.lh;
-      if (!this.fsCv) { this.fsCv = canvas(lw, lh); this.fsc = this.fsCv.getContext('2d'); [this.frCv, this.frx] = readable(lw, lh); }
-      this.fsc.globalCompositeOperation = 'copy'; this.fsc.imageSmoothingEnabled = true; this.fsc.drawImage(layer, 0, 0, W, H, 0, 0, lw, lh);
-      this.frx.globalCompositeOperation = 'copy'; this.frx.drawImage(this.fsCv, 0, 0);
-      this.frontPass(this.rockM, this.frx.getImageData(0, 0, lw, lh).data);
+      // the drawn rock's cover at the map's size: shrunk on a canvas of its own first, so only that small one is
+      // read back, and that every other frame (between, last frame's is moved with the view: it is the same rock)
+      const lw = this.lw, lh = this.lh, d = this.div, n = lw * lh;
+      if (!this.fsCv) { this.fsCv = canvas(lw, lh); this.fsc = this.fsCv.getContext('2d'); [this.frCv, this.frx] = readable(lw, lh); this.frA = new Uint8Array(n); this.frB = new Uint8Array(n); this.frN = 0; }
+      let A = this.frA;
+      const sx = Math.round((this.ox - this.frOx) / d), sy = Math.round((this.oy - this.frOy) / d);
+      if ((this.frN++ & 1) === 0 || this.frL !== this.L || Math.abs(sx) > 4 || Math.abs(sy) > 4) {
+        this.fsc.globalCompositeOperation = 'copy'; this.fsc.imageSmoothingEnabled = true; this.fsc.drawImage(layer, 0, 0, W, H, 0, 0, lw, lh);
+        this.frx.globalCompositeOperation = 'copy'; this.frx.drawImage(this.fsCv, 0, 0);
+        const px = this.frx.getImageData(0, 0, lw, lh).data;
+        for (let q = 0; q < n; q++) A[q] = px[q * 4 + 3];
+        this.frOx = this.ox; this.frOy = this.oy; this.frL = this.L;
+      } else if (sx || sy) {
+        const B = this.frB;
+        for (let y = 0, q = 0; y < lh; y++) { const yy = y + sy; for (let x = 0; x < lw; x++, q++) { const xx = x + sx; B[q] = xx < 0 || yy < 0 || xx >= lw || yy >= lh ? 0 : A[yy * lw + xx]; } }
+        this.frB = A; this.frA = A = B; this.frOx += sx * d; this.frOy += sy * d;
+      }
+      this.frontPass(this.rockM, A);
       this.frontDue = false;
     }
     t.globalAlpha = 1; t.imageSmoothingEnabled = false;

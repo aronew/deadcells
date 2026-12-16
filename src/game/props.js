@@ -266,7 +266,8 @@ const PROP_TYPES = {
       // spread of the ring their penumbra), and a wide fill below it that lights the room
       if (p.lamp === 'chandelier') {
         const C = CHANDELIER, keys = p.lightKeys || (p.lightKeys = C.dx.map(() => ({})).concat([{}])), out = [];
-        for (let j = 0; j < C.dx.length; j++) out.push({ x: p.fx + C.dx[j], y: p.fy, r: C.candle.r, color: p.color, i: C.candle.i * k, cast: true, flame: true, key: keys[j], depth: C.candle.depth });
+        // (one bloom core, on the middle candle: five in a row made a white blot)
+        for (let j = 0; j < C.dx.length; j++) out.push({ x: p.fx + C.dx[j], y: p.fy, r: C.candle.r, color: p.color, i: C.candle.i * k, cast: true, flame: !C.dx[j], key: keys[j], depth: C.candle.depth });
         out.push({ x: p.fx, y: p.fy + C.fill.dy, r: C.fill.r, color: p.color, i: C.fill.i * k, cast: true, key: keys[C.dx.length], bloom: false, rim: false });
         return out;
       }
