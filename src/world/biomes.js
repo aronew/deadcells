@@ -6,6 +6,10 @@
 //   script.*Constraint  which side the parent may join a room from (kit constraint names)
 //   script.rewards      reward rooms; op defaults to branchOrAddBetween (inline 2/3, dead end 1/3)
 //   script.eliteRoom    chance of an elite room; eliteWander the chance of a wandering elite instead
+//   script.trial        chance that a main-path combat room locks its doors until cleared (triggered doors)
+//   script.timed        minutes on the run clock before the timed door shuts (the treasure behind it)
+//   script.tolls        hidden branches behind toll doors: the difficulty step each one needs
+//   lore                story rooms (lore.js): essential ones, then one pick by rarity
 //   script.density      enemy density (0.55-1.2 in the kit)
 //   script.minEnemies   the level's floor on the enemy total (the kit: 32 in the first biome)
 //   roster              rows in order, signature enemy first; qf is the quantity factor. The kit's row
@@ -15,6 +19,8 @@
 //   depth               the biome's layer in the world graph (world.js); exits lead to the next layer,
 //                       or sideways (side), and may need a sigil (gate) or a difficulty step (minDifficulty)
 // Levels inside a biome are different every run; the world graph between them is fixed (world.js).
+
+import { LORE } from './lore.js';
 
 export const BIOMES = {
   undercroft: {
@@ -28,6 +34,7 @@ export const BIOMES = {
         { type: 'shop' }, { type: 'vault', count: 2 }, { type: 'cursed', chance: 0.1, minDist: 2 },
       ],
       eliteRoom: 0.05, density: 0.8, minEnemies: 32,   // [m] the first biome's floor
+      timed: 2,   // [m] the first biome's timed door: 2 minutes
     },
     exits: [{ to: 'rookery' }, { to: 'sump', gate: 'rootcall' }],
     secrets: [1, 2], doorChance: 0.5,
@@ -89,10 +96,11 @@ export const BIOMES = {
       combat: [8, 10], kinds: { hall: 5, shaft: 3, arena: 0.6 }, branchKinds: { hall: 3, shaft: 2 },
       mainConstraint: 'NeverUp',
       rewards: [
-        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
+        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop' },
         { type: 'cursed', chance: 0.6, minDist: 2 },
       ],
       eliteRoom: 1, density: 1,
+      trial: 0.5, timed: 6,
     },
     exits: [{ to: 'gallows' }, { to: 'chandlery', minDifficulty: 1 }],
     secrets: [2, 3], doorChance: 0.35,
@@ -138,10 +146,11 @@ export const BIOMES = {
       combat: [8, 9], kinds: { shaft: 5, hall: 3, arena: 0.8 }, branchKinds: { hall: 4, shaft: 1 },
       mainConstraint: 'NeverDown',
       rewards: [
-        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
+        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop' },
         { type: 'cursed', chance: 0.5, minDist: 2 },
       ],
       eliteRoom: 0, eliteWander: 0.75, density: 0.95,
+      trial: 0.6, timed: 17, tolls: [1, 3],
     },
     exits: [{ to: 'weir' }, { to: 'reliquary', side: true }, { to: 'scriptorium', gate: 'rootcall' }],
     secrets: [1, 2], doorChance: 0.4,
@@ -170,10 +179,11 @@ export const BIOMES = {
     script: {
       combat: [9, 11], kinds: { hall: 6, shaft: 2, arena: 1.2 }, branchKinds: { hall: 3, shaft: 2 },
       rewards: [
-        { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop', count: 2 },
+        { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop', count: 2 },
         { type: 'cursed', chance: 0.8, minDist: 2 },
       ],
       eliteRoom: 0.8, eliteWander: 0.2, density: 1.05,
+      trial: 0.7, timed: 17, tolls: [2],
     },
     exits: [{ to: 'scriptorium' }, { to: 'weir', minDifficulty: 2 }],
     secrets: [3, 4], doorChance: 0.6,
@@ -209,6 +219,7 @@ export const BIOMES = {
         { type: 'cursed', chance: 0.3, minDist: 2 },
       ],
       eliteRoom: 0, eliteWander: 0.7, density: 1.1,
+      trial: 0.5, timed: 11, tolls: [2],
     },
     exits: [{ to: 'founder' }],
     secrets: [1, 3], doorChance: 0.5,
@@ -238,7 +249,7 @@ export const BIOMES = {
       combat: [7, 8], branchKinds: { hall: 2, shaft: 3 },
       mainConstraint: 'HorizontalLevelDirOnly',
       rewards: [
-        { type: 'treasure', op: 'branchBetween' }, { type: 'vault', count: 3, op: 'branchBetween' },
+        { type: 'treasure', op: 'branchBetween' }, { type: 'vault', count: 2, op: 'branchBetween' },
         { type: 'shop', op: 'branchBetween' }, { type: 'cursed', chance: 0.4, op: 'branchBetween', minDist: 2 },
       ],
       eliteRoom: 0.9, density: 0.7,
@@ -271,10 +282,11 @@ export const BIOMES = {
       combat: [8, 10], kinds: { hall: 4, shaft: 3, arena: 1 }, branchKinds: { hall: 3, shaft: 2 },
       mainConstraint: 'NeverUp',
       rewards: [
-        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
+        { type: 'treasure', minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop' },
         { type: 'cursed', chance: 0.5, minDist: 2 },
       ],
       eliteRoom: 0, eliteWander: 0.8, density: 0.75,
+      trial: 0.5, timed: 23, tolls: [1, 4],
     },
     exits: [{ to: 'gaol' }],
     secrets: [2, 3], doorChance: 0.4,
@@ -302,10 +314,11 @@ export const BIOMES = {
     script: {
       combat: [9, 11], kinds: { hall: 6, shaft: 2, arena: 1 }, branchKinds: { hall: 3, shaft: 2 },
       rewards: [
-        { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 3 }, { type: 'shop' },
+        { type: 'treasure', count: 2, minDist: 2 }, { type: 'vault', count: 2 }, { type: 'shop' },
         { type: 'cursed', chance: 0.6, minDist: 2 },
       ],
       eliteRoom: 1, eliteWander: 0.1, density: 1.15,
+      trial: 0.7, timed: 23, tolls: [2, 4],
     },
     exits: [{ to: 'gaol' }],
     secrets: [3, 4], doorChance: 0.6,
@@ -357,6 +370,7 @@ export const BIOMES = {
         { type: 'cursed', chance: 0.5, minDist: 2 },
       ],
       eliteRoom: 0, eliteWander: 0.9, density: 0.85,
+      trial: 0.6, timed: 30, tolls: [1, 3, 5],
     },
     exits: [{ to: 'crown' }],
     secrets: [1, 2], doorChance: 0.45,
@@ -397,7 +411,8 @@ export const BIOMES = {
 
   lull: {
     id: 'lull', name: 'The Lull', blurb: 'Between tolls, the bell is quiet.', depth: -1, rest: true,
-    fixed: [{ role: 'lull', kinds: ['lull'] }],
+    // [m] the rest stop's fixed path (struct.js restTree): entrance, forge, collector, perk shop,
+    // fountain, exit, and a challenge door off the entrance
     exits: [{ to: null }, { to: null }],
     roster: [],
     palette: {
@@ -410,6 +425,7 @@ export const BIOMES = {
 };
 
 export const FIRST_BIOME = 'undercroft';
+for (const [id, list] of Object.entries(LORE)) if (BIOMES[id]) BIOMES[id].lore = list;
 
 // Depth of each biome on the route, for the run summary.
 export const BIOME_ORDER = Object.keys(BIOMES).filter((id) => !BIOMES[id].rest).sort((a, b) => BIOMES[a].depth - BIOMES[b].depth);

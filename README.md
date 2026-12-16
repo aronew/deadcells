@@ -108,9 +108,10 @@ shimmers.
 - **Builds.** Scrolls raise Fervor, Cunning or Resolve; each item scales with one or two of them, and the three
   multiply your health, so spreading scrolls keeps you alive (see **How combat scales**). Items have levels,
   four rarities and rolled affixes. Rites (one per rest stop) change how you play for the rest of the life.
-- **Between biomes** you reach the Lull: refill the flask, bank resonance with the Tuner for permanent unlocks
-  (the forge's upgrade chances, more flasks, and the gear whose blueprints you have found), take a rite, refine
-  or reroll an item at the anvil for brass, then pick the next portal.
+- **Between biomes** you walk through the Lull, a short path of quiet rooms: the anvil (refine or reroll an item
+  for brass), the Tuner (bank resonance for permanent unlocks: the forge's upgrade chances, more flasks, and the
+  gear whose blueprints you have found), the rite altar, the fountain, then the next portal. A challenge door off
+  the first room opens only if you cleared the level before quickly enough.
 - **Routes branch.** Nine layers, about six biomes and three bosses a run: the Undercroft; Rookery Heights or the
   Sump; the Chandlery or the Gallows Walk; the Bellfounder; the Foundry or the Reliquary; the Weir or the
   Scriptorium; the Gaoler; the Bellframe; the Belfry Crown. Sigils from elite guardians open direct roads, and
@@ -119,7 +120,10 @@ shimmers.
 - **Tolls.** Beating the Belfry Crown opens the next of six difficulty steps, chosen on the title screen with
   left and right.
 - **Secrets.** Cracked walls hide rooms. Cursed chests pay well and make the next blow fatal until ten kills
-  lift the curse.
+  lift the curse. A **timed door** stays open only for the first minutes of the run (the clock is on the HUD),
+  with two richer chests behind it. Some arenas **bar their doors** until you clear them. At higher tolls, **toll
+  doors** lead to hidden branches with a chest at the end. **Lore stones** in story rooms tell the citadel's
+  story; the ones you have read are remembered.
 
 ## How levels are built
 
@@ -130,8 +134,9 @@ The generator follows the roguevania level kit: hand-made rooms, stitched togeth
 2. Each biome has a **script** (`src/world/struct.js`) that builds a room tree before any geometry exists: a spine
    of entrance, crossing and exits (a gated exit is its own gate), combat rooms spread along it, and reward rooms
    (chest, scroll vault, shop, cursed chest) placed inline two times in three and on a dead end one time in three.
-   Then an optional elite room, and teleporters, so that no room is ever more than 2 rooms from one.
-3. Rooms come from **77 hand-drawn templates** (`src/world/templates.js`) and **80 generated combat rooms**
+   Then the kit's later steps, in its order (see **How biome scripts run**), and teleporters last, so that no room
+   is ever more than 2 rooms from one.
+3. Rooms come from **92 hand-drawn templates** (`src/world/templates.js`) and **80 generated combat rooms**
    (`src/world/templates_gen.js`, see below), all under one door contract and mirrored for variety. Combat rooms
    carry **random blocks** (`+` solid that may appear, `-` solid that may vanish), each applied with 50%. The **stitcher** places the tree breadth first: each room tries combinations of its free doors
    for its children, each child takes a template whose door faces its parent's, no two rooms overlap, and each
@@ -161,6 +166,50 @@ npm test
 
 runs the template checks (every room with its random blocks all off and all on) and generates levels for every
 biome through that proof. `node tests/gen.mjs all` builds 60 levels per biome and prints room and enemy counts.
+
+## How biome scripts run
+
+Every biome script follows the kit's build order (`src/world/struct.js`, numbers in `src/world/biomes.js`):
+
+1. **Main rooms**: entrance, crossing, exits.
+2. **Secondary rooms**: combat rooms along the spine and the reward rooms. At the Fourth and Fifth Tolls one extra
+   combat room, at the Last Toll two (the kit's difficulty step, run here before teleporters so the 2-room rule
+   still covers them).
+3. **Triggered doors.** In most indoor biomes a main-path combat room at depth 2+ becomes a trial arena (chance
+   0.5-0.7). Its template has side links only. When you step in while enemies stand in it, bars drop on every
+   link, and they rise when the room is clear.
+4. **Elite room**: at most one, never outdoors or behind a toll door.
+5. **Timed doors.** A new crossing gets a short door room, 7-9 cells tall, and a treasure room behind it with two
+   chests at +2 item levels. The bars stay up until the run clock passes the biome's minutes: 2 in the
+   Undercroft, rising to 30 in the Bellframe. Once you are through, they stay up.
+6. **Finalize: toll doors.** For each step listed in the biome's `tolls` that the run's toll reaches, a crossing
+   and a hidden branch: 0, 1 or 2 combat rooms (weights 15 / 8 / 1), then a chest, no two within 3 rooms. The kit
+   places no teleporter for a hidden branch.
+7. **Story rooms.** Every essential lore entry (the Bellframe has one), then one weighted pick by rarity (common
+   100, rare 25, legendary 3) from the biome's list in `src/world/lore.js`, at depth 3 or more: inline or on a dead
+   end indoors, a skyline room outdoors. Each holds a lore stone.
+8. **Teleporters**: crossings first, then before destination rooms and after dead ends (nothing for timed or paid
+   rooms, as in the kit), then anything still too far.
+
+The **rest stop** is the kit's fixed path with no teleporters: entrance, forge, collector (the Tuner), perk shop
+(the rite altar), fountain, exit. A timed challenge door hangs off the entrance. It opens if the level before was
+cleared within 2-8 minutes (2 + depth). The kit's bank and perfect-kill door are not in this game.
+
+`tests/validate.mjs` builds 150 trees per biome at the lowest and highest toll and checks every rule above, plus
+the kit's content bands:
+
+| | kit | ours |
+|---|---|---|
+| main path after teleporters | 15-30 rooms | 17-28 |
+| shops | 1-3 | 1-2 |
+| chests | 1-2 | 1-2 |
+| paid chests (scroll vaults) | 0-2 | 2 (cut from 3) |
+| cursed chests expected | 0.05-1.1 | 0.1-0.8 |
+| rewards inline (indoors) | about 2/3 | 65-67% |
+
+The kit's biomes have 2-4 exits. Five of ours keep one, as the world graph was laid out earlier, and the
+validator notes them. The kit's +0.1 cursed-chest chance per "cursed level" has no counterpart here, because a run
+has no cursed level.
 
 ## How rooms are drawn
 
@@ -199,8 +248,8 @@ Rooms follow the kit's template rules (`reference/room-templates.md`, `reference
   rock, as the kit's are (air 0.4-0.6). Treasure and cursed rooms are about 24 x 12 (between the kit's p10 and p25: bigger ones crowd the outdoor
   biomes, whose rewards all hang below the skyline), shops 34 x 16 with a one-way
   balcony, elite rooms 30 x 15 with at most two one-ways, and secret closets 13 x 10. The boss arena keeps its
-  fighting floor and gains a rock roof (42 x 23). The Lull is narrowed to 36 cells, with its fixtures closer
-  together. Every special room now sits inside its type's p10..p90 band.
+  fighting floor and gains a rock roof (42 x 23). The Lull is now six rooms of 24-30 x 13-16, one fixture each.
+  Timed door rooms (11-14 x 7-9) and six story rooms (20-30 x 10-16) follow their atlas rows. Every special room now sits inside its type's p10..p90 band.
 
 ## How the world is laid out
 
@@ -582,8 +631,8 @@ data in `tools/hero/motion.mjs`; `node tools/hero/build-book.mjs` rebuilds the p
 index.html            page shell and touch-control styles
 src/main.js           boot, fixed 60 Hz loop, scaling, touch controls
 src/core/             input (keyboard, gamepad, touch), audio (synthesised), utilities
-src/world/            tiles, room templates (hand-drawn and generated), room atlas and room check, biomes,
-                      level generator, loot plan, decor, reachability proof
+src/world/            tiles, room templates (hand-drawn and generated), room atlas and room check, biomes, lore,
+                      biome scripts (struct), level generator, loot plan, decor, reachability proof
 src/game/             player, combat, enemies, bosses, items, props, physics
 src/render/           terrain bake, lighting, backgrounds, art loader, character rigs, the drawn hero
 src/gen/art.js        list of the processed images (written by tools/process_art.py)

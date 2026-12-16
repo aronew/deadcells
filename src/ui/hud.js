@@ -119,6 +119,8 @@ export class Hud {
       this.vitals(g, dt); this.slots(g); this.minimap(g, dt); this.purse(g);
       if (g.boss && !g.boss.dead) this.bossBar(g, dt);
       if (!g.menu && !g.mapOpen) this.prompt(g);
+      this.timedClock(g);
+      if (g.reading && !g.menu && !g.mapOpen) this.reading(g.reading);
       this.lowHealth(g);
     }
     this.toasts(g);
@@ -219,6 +221,29 @@ export class Hud {
     this.text(String(p.resonance), x, y + 13, 8 + r * 2, TEAL, 'right');
     if (!this.img('icon/res', x - rw - 10 - r, y + 3.5 - r / 2, 6 + r, 10 + r)) this.rect(x - rw - 9, y + 7, 5, 5, TEAL);
     if (g.meta.resonance > 0) this.text(`banked ${g.meta.resonance}`, x, y + 22, 5, DIM, 'right');
+  }
+
+  // [m] a timed door still open somewhere in this level: how long it has left on the run clock
+  timedClock(g) {
+    const d = (g.timedDoors || []).find((q) => !q.rest && !q.shut && !q.passed);
+    if (!d) return;
+    const left = Math.max(0, d.minutes * 60 - g.run.time);
+    const x = VIEW_W - 10, y = (art('ui/mapframe') ? 112 : 92) + (g.meta.resonance > 0 ? 34 : 27);
+    const urgent = left < 30, a = urgent ? 0.6 + Math.sin(g.realTime * 10) * 0.4 : 0.9;
+    this.text(`TIMED DOOR ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`, x, y, 6, urgent ? '#ff7a5a' : GOLD, 'right', 'ui', a);
+  }
+
+  // a lore stone's lines, until the hero walks off
+  reading(r) {
+    const a = clamp(r.t * 4, 0, 1) * clamp((14 - r.t) * 2, 0, 1), w = 300;
+    const lines = this.wrap(r.text, w - 28, 7);
+    const h = 34 + lines.length * 10 + (r.note ? 10 : 0), x = (VIEW_W - w) / 2, y = 104;
+    this.rect(x, y, w, h, '#05080c', 0.86 * a);
+    this.rect(x, y, w, 1, TEAL, 0.7 * a); this.rect(x, y + h - 1, w, 1, TEAL, 0.4 * a);
+    const col = { essential: GOLD, common: '#c8d2e0', rare: '#9af0e0', legendary: '#ffb45e' }[r.rarity] || INK;
+    this.text(r.title, VIEW_W / 2, y + 14, 8, col, 'center', 'ui', a);
+    lines.forEach((l, i) => this.text(l, VIEW_W / 2, y + 28 + i * 10, 7, INK, 'center', 'ui', a));
+    if (r.note) this.text(r.note, VIEW_W / 2, y + h - 6, 5.5, DIM, 'center', 'ui', a);
   }
 
   buildMini(g) {
