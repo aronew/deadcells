@@ -30,7 +30,6 @@ export class Hud {
     this.cv = canvas; this.ctx = canvas.getContext('2d'); this.s = 2;
     this.pulses = {}; this.mini = null; this.miniT = 0; this.miniLevel = null; this.hpLag = 1; this.bossLag = 1;
     this.bannerSeen = new WeakMap(); this.hint = null; this.hintUsed = {};
-    this.keep = [];       // the HUD's panels this frame, [x, y, w, h] in view units: the red edge is cut away under them
   }
   pulse(k) { this.pulses[k] = 1; }
 
@@ -137,7 +136,6 @@ export class Hud {
     for (const k in this.pulses) this.pulses[k] = Math.max(0, this.pulses[k] - dt * 3);
     const playing = g.state === 'play' || g.state === 'dying';
     g.fx.uiScale = this.s; g.fx.uiRects.length = 0;
-    this.keep.length = 0;
     // the map takes the whole screen: no HUD under it
     if (g.state !== 'title' && !g.mapOpen) this.worldTexts(g);
     if (playing && !g.mapOpen) {
@@ -209,7 +207,6 @@ export class Hud {
     if (p.barrier > 0) this.rect(x, y + h - 2, w * clamp(p.barrier / p.maxHp, 0, 1), 2, '#c8d2e0');
     // the frame's slot runs from source x 63 to 565 and y 33 to 52 (at half scale: 9.5 units tall)
     if (framed) this.hslice('ui/hpbar', x - 31.5, y - 16.75, w + 31.5 + 17.5, 0.5, [76, 300, 336, 552]);
-    this.keep.push(framed ? [x - 31.5, y - 16.75, w + 49, art('ui/hpbar').height * 0.5] : [x - 2, y - 2, w + 4, h + 4]);
     this.hpOrb = framed ? [x - 11, y + 4] : [x + 6, y + 4];
     this.display(`${Math.max(0, Math.ceil(p.hp))} / ${Math.round(p.maxHp)}`, x + w / 2, y + 7, 0.5, ['#ffffff', '#f0d8d0'], 'center');
     // flasks
@@ -221,10 +218,8 @@ export class Hud {
       this.rect(fx0 + 1, y, 7, 9, full ? TEAL : '#1c2630'); if (full) this.rect(fx0 + 2, y + 1, 2, 3, '#c8fff6');
     }
     this.display(promptFor(g.input, 'heal'), fx + p.flaskMax * 13 + 2, y + 8, 0.5, ['#a8b4c6', '#7a869a']);
-    this.keep.push([fx - 2, y - 5, p.flaskMax * 13 + 16, 17]);
     // scrolls read
     let sx = x, sy = framed ? y + 24 : y + 15;
-    this.keep.push([x - 4, sy - 4, 86, 12]);
     for (const id of ['fervor', 'cunning', 'resolve']) {
       if (!this.img('icon/scroll_' + id, sx - 2, sy - 2.5, 11, 9)) this.rect(sx, sy, 5, 5, STATS[id].color);
       this.display(String(Math.round(p.stats[id])), sx + 11, sy + 6, 0.5, ['#ffffff', '#c8d2e0']);
@@ -244,7 +239,6 @@ export class Hud {
       const x = x0 + i * (sz + 5) + (i >= 2 ? 8 : 0);
       const col = it ? RARITY[it.rarity].color : '#2c3648';
       const active = p.atk && p.atk.item === it;
-      this.keep.push([x - 3, y - 3, sz + 6, sz + 13]);
       if (art('ui/slot')) {
         this.rect(x + 2, y + 2, sz - 4, sz - 4, '#080b11', 0.85);
         if (it) { const c = this.ctx, S = this.s, gr = c.createRadialGradient((x + sz / 2) * S, (y + sz / 2) * S, 1, (x + sz / 2) * S, (y + sz / 2) * S, sz * 0.62 * S); gr.addColorStop(0, col + '55'); gr.addColorStop(1, col + '00'); c.fillStyle = gr; c.fillRect((x + 2) * S, (y + 2) * S, (sz - 4) * S, (sz - 4) * S); }
@@ -275,7 +269,6 @@ export class Hud {
     const b = this.pulses.brass || 0, r = this.pulses.res || 0;
     // the counts in the display face; a pickup makes them jump a size for a moment
     const bu = b > 0.5 ? 1.5 : 1, ru = r > 0.5 ? 1.5 : 1;
-    this.keep.push([x - 64, y - 13, 66, 30]);
     const brass = String(Math.round(p.brass)), res = String(Math.round(p.resonance));
     const bw = this.dwidth(brass, bu), rw = this.dwidth(res, ru);
     this.display(brass, x, y, bu, ['#fff0b0', '#e0a83a'], 'right');
@@ -357,15 +350,13 @@ export class Hud {
     c.restore();
     this.rect(x + w / 2 - 1.5, y + h / 2 - 1.5, 3, 3, '#ffffff', 0.6 + Math.sin(g.realTime * 8) * 0.4);
     // the frame's window is source x 25..465, y 55..448
-    if (framed) { const k = w / 440; this.vslice('ui/mapframe', x - 25 * k, y - 55 * k, 480 * k, h + (55 + 33) * k, k, [80, 430]); this.keep.push([x - 25 * k, y - 55 * k, 480 * k, h + 88 * k]); }
-    else this.keep.push([x - 1, y - 1, w + 2, h + 2]);
+    if (framed) { const k = w / 440; this.vslice('ui/mapframe', x - 25 * k, y - 55 * k, 480 * k, h + (55 + 33) * k, k, [80, 430]); }
     this.display(promptFor(g.input, 'map'), x + 4, y + h - 3.5, 0.5, ['#a8b4c6', '#7a869a']);
   }
 
   bossBar(g, dt) {
     const framed = !!art('ui/bossbar'), bh = framed ? 9 : 6;
     const b = g.boss, w = 300, x = (VIEW_W - w) / 2, y = VIEW_H - (framed ? 30 : 26), frac = clamp(b.hp / b.maxHp, 0, 1);
-    this.keep.push([x - 24, y - 38, w + 48, 46]);
     this.bossLag = Math.max(frac, lerp(this.bossLag, frac, 1 - Math.exp(-dt * 2.5)));
     // the name sits on the bar only once the title card has gone, fading in after it
     const q = g.banner ? this.bannerAge(g.banner, g) : null;
