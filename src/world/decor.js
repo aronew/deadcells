@@ -152,7 +152,7 @@ const FEATURES = {
   chandlery: { mat: 'wood', cloth: 'ochre', deck: ['dress:rack', 'beam', 'pilaster', 'kit:shelf', 'banner', 'dress:rack'], small: ['kit:shelf', 'kit:ring', 'kit:chains'] },
   gallows: { mat: 'flint', cloth: 'navy', deck: ['pilaster', 'arch:ruin', 'banner', 'beam', 'kit:shield'], small: ['kit:ring', 'kit:plaque'] },
   weir: { mat: 'stone', deck: ['arch:sluice', 'pilaster', 'arch:culvert', 'kit:grate', 'kit:pipes'], small: ['kit:ring', 'kit:vent', 'kit:gauge'] },
-  scriptorium: { mat: 'wood', cloth: 'velvet', deck: ['arch:gothic', 'kit:niche', 'hole', 'banner', 'kit:tapestry', 'kit:shelf', 'arch:arcade'], small: ['kit:shelf', 'kit:plaque', 'kit:shield'] },
+  scriptorium: { mat: 'wood', cloth: 'velvet', deck: ['arch:gothic', 'kit:niche', 'hole', 'banner', 'kit:tapestry', 'arch:arcade'], small: ['kit:plaque', 'kit:shield', 'kit:sconce'] },
   gaol: { mat: 'granite', deck: ['pilaster', 'dress:bars', 'dress:shackles', 'kit:chains', 'kit:grate', 'hole'], small: ['kit:ring', 'kit:chains', 'kit:plaque'] },
   bellframe: { mat: 'wood', cloth: 'ochre', deck: ['hungbell', 'beam', 'dress:pulley', 'pilaster', 'banner', 'kit:chains'], small: ['kit:chains', 'kit:ring', 'kit:plaque'] },
   crown: { mat: 'marble', gilt: true, cloth: 'navy', deck: ['pilaster', 'arch:arcade', 'banner', 'kit:shield', 'arch:gothic', 'kit:tapestry'], small: ['kit:shield', 'kit:plaque', 'kit:ring'] },
@@ -253,7 +253,9 @@ export function dressLevel(level, biome, seed = level.seed) {
     for (let dy = 0; dy <= up; dy++) for (let dx = -r; dx <= r; dx++) set(cx + dx, cy - dy, K.NoDeco | (big ? K.NoSmoke : 0));
   }
   // the hero's start and every exit get a 10x5 box for their equipment
-  const box = (cx, cy) => { for (let dy = 0; dy < 5; dy++) for (let dx = -5; dx < 5; dx++) set(cx + dx, cy - dy, K.NoDeco); };
+  // (its top two rows stay open to what hangs on the wall: step 9b may use them)
+  const softBox = new Uint8Array(W * H);
+  const box = (cx, cy) => { for (let dy = 0; dy < 5; dy++) for (let dx = -5; dx < 5; dx++) { set(cx + dx, cy - dy, K.NoDeco); if (dy >= 3 && inside(cx + dx, cy - dy)) softBox[id(cx + dx, cy - dy)] = 1; } };
   if (level.playerStartCell) box(level.playerStartCell.x, level.playerStartCell.y);
   for (const e of level.exits) box(Math.floor(e.x / T), Math.floor(e.y / T) - 1);
 
@@ -284,7 +286,7 @@ export function dressLevel(level, biome, seed = level.seed) {
         // torches and a few coins on the floor
         for (let y = cy - 9; y <= cy + 3; y++) for (let x = cx - 13; x <= cx + 13; x++) set(x, y, K.NoDeco | K.NoSmoke);
         out.treasure.push({ x0: (cx - 13) * T, y0: (cy - 9) * T, x1: (cx + 14) * T, y1: (cy + 4) * T, room: r.id });
-        for (const [d, k] of [[-3, 1], [4, 2], [-5, 3]]) {
+        for (const [d, k] of [[-3, 1], [3, 2], [-5, 3]]) {
           const x = cx + d;
           if (k === 3 && (cx * 7 + cy) % 2) continue;
           if (!inside(x, cy) || solid(x, cy) || !solid(x, cy + 1) || (f(x, cy) & (K.Water | K.Door | K.Ladder))) continue;
@@ -498,28 +500,6 @@ export function dressLevel(level, biome, seed = level.seed) {
         out.floorJunk.push({ key: p.key, x: (p.x + p.w / 2) * T + (rng.next() - 0.5) * 6, y: (z.floor + 1) * T, w: p.w, scale: 0.8 + rng.next() * 0.25, flip: rng.chance(0.5), seed: rng.int(0, 9999) });
       }
     }
-    // wall junk: an area budget W*H*density, at Voronoi points inset 6 px and Lloyd-relaxed 6 times
-    if (z.back && V.wallJunk > 0 && kit.wall.length) {
-      let budget = z.w * (z.h - 1) * V.wallJunk;
-      const x0 = z.x * T + KIT.junkInsetPx, x1 = (z.x + z.w) * T - KIT.junkInsetPx, y0 = z.y * T + KIT.junkInsetPx, y1 = z.floor * T - KIT.junkInsetPx;
-      const pts = []; for (let i = 0, n = Math.max(1, Math.ceil(budget)); i < n; i++) pts.push([x0 + rng.next() * (x1 - x0), y0 + rng.next() * (y1 - y0)]);
-      lloyd(pts, x0, y0, x1, y1, KIT.junkRelax);
-      for (const p of pts) {
-        if (budget <= 0) break;
-        const want = rng.weighted([{ v: 1, w: KIT.wallJunkWeights[0] }, { v: 2, w: KIT.wallJunkWeights[1] }, { v: 3, w: KIT.wallJunkWeights[2] }]).v;
-        const kinds = kit.wall.filter((k) => WALL_SIZE[k] === want);
-        const kind = kinds.length ? rng.pick(kinds) : rng.pick(kit.wall), s = WALL_SIZE[kind];
-        const cx = Math.floor(p[0] / T - s / 2 + 0.5), cy = Math.floor(p[1] / T - s / 2 + 0.5);
-        if (!freeWall(cx, cy, s)) continue;
-        claim(cx, cy + s - 1, s, s, K.WallUsed);
-        const wj = { kind, x: (cx + s / 2) * T, y: (cy + s / 2) * T, size: s, flip: rng.chance(0.5), seed: rng.int(0, 9999) };
-        if (TERRAIN_JUNK.has(kind)) out.wallJunk.push(wj);
-        else { feat.push({ type: 'kitpiece', key: 'wall:' + kind, x: wj.x, y: wj.y, at: 'wall', flip: wj.flip, room: z.room }); if (BIG_JUNK.has(kind)) reserve(cx, cy, s, s); }
-        // a window lets the day in: a steady cool light on the wall around it (the renderer adds its shafts)
-        if (kind === 'window' || kind === 'bars') out.lights.push({ x: (cx + s / 2) * T, y: (cy + s / 2) * T, r: 150, i: 0.9, a: lightAlpha(0.9), depth: 0.9, color: pal.shaft || pal.haze, flicker: false, why: 'window' });
-        budget -= s * s;
-      }
-    }
   }
   function freeRow(x0, floor, w, h, extra = 0) {
     for (let dx = 0; dx < w; dx++) {
@@ -712,6 +692,9 @@ export function dressLevel(level, biome, seed = level.seed) {
       }
     }
   }
+  // the kit's painted wall pieces placed so far, so none repeats within 10 cells (a row of skull shelves)
+  const kitUsed = [];
+  const kitRepeats = (kind, cx, cy) => kitUsed.some((u) => u.kind === kind && Math.abs(u.x - cx) < 10 && Math.abs(u.y - cy) < 7);
   // ---- 9b. the bare back wall broken up: in each room the largest free stretch of wall (3x3 cells or more)
   //          takes one of the biome's features (FEATURES), until none over 30 cells is left, the way a
   //          hand-built level puts a pier, an arch, a niche or a banner every few metres. First the set
@@ -785,7 +768,7 @@ export function dressLevel(level, biome, seed = level.seed) {
       }
     }
 
-    const tried = new Uint8Array(W * H), TN = new Uint8Array(W * H);
+    const tried = new Uint8Array(W * H), TN = new Uint8Array(W * H), DBG = globalThis.__pierDbg;
     // the lamps' cells stay clear (step 10 drops a lamp on used wall)
     for (const s of level.spawns) if (s.type === 'torch' && !s.drop) {
       const cx = Math.floor(s.x / T), cy = Math.floor(s.y / T);
@@ -793,9 +776,15 @@ export function dressLevel(level, biome, seed = level.seed) {
     }
     let R = null;
     const BLOCK = K.Collision | K.OneWay | K.Ladder | K.LadderTop | K.Water | K.Secret | K.BgWallHole | K.WallUsed | K.Door | K.NoDeco | K.Spike | K.CeilingStamped;
-    const free = (x, y) => inside(x, y) && (F[id(x, y)] & K.BgWall) && !(F[id(x, y)] & BLOCK) && !TN[id(x, y)] && room(x, y) === R;
+    const free = (x, y) => inside(x, y) && (F[id(x, y)] & K.BgWall) && !(F[id(x, y)] & (softBox[id(x, y)] ? BLOCK & ~K.NoDeco : BLOCK)) && !TN[id(x, y)] && room(x, y) === R;
     const bare = (x, y) => free(x, y) && !(F[id(x, y)] & (K.WallStamped | K.Decorated | K.GroundUsed)) && !tried[id(x, y)];
     const freeBox = (x0, y0, w, h) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (!free(x, y) || (F[id(x, y)] & (K.Decorated | K.GroundUsed))) return false; return true; };
+    // a floor a pier or an arch may take: free, nothing big on it (its junk is cleared away)
+    const floorFree = (x0, y, w) => { for (let x = x0; x < x0 + w; x++) if (!free(x, y) || (F[id(x, y)] & K.Decorated) || softBox[id(x, y)]) return false; return true; };
+    const takeFloor = (x0, y, w) => {
+      out.floorJunk = out.floorJunk.filter((j) => { if (j.y !== (y + 1) * T) return true; const a = Math.round(j.x / T - j.w / 2); return a + j.w <= x0 || a >= x0 + w; });
+      claim(x0, y, w, 1, K.GroundUsed | K.Decorated);
+    };
     // the largest stretch of bare wall in the room at least 3 cells each way (the largest rectangle under
     // each row's histogram of bare cells above it)
     const best = () => {
@@ -823,24 +812,28 @@ export function dressLevel(level, biome, seed = level.seed) {
       for (let y = yb; y < yb + 4 && y < H; y++) {
         let all = true; for (let dx = 0; dx < w && all; dx++) all = !!(f(x0 + dx, y) & K.OnGround);
         if (all) return y;
-        for (let dx = 0; dx < w; dx++) if (!free(x0 + dx, y)) return -1;
+        for (let dx = 0; dx < w; dx++) if (!free(x0 + dx, y)) { if (DBG) { const v = f(x0 + dx, y); const k = v & K.Collision ? 'coll' : v & K.OneWay ? 'oneway' : v & K.WallUsed ? 'used' : v & K.NoDeco ? 'nodeco' : v & K.Ladder ? 'ladder' : TN[id(x0 + dx, y)] ? 'torch' : v & K.BgWallHole ? 'hole' : v & K.Water ? 'water' : !(v & K.BgWall) ? 'nobg' : 'other'; DBG.nf[k] = (DBG.nf[k] || 0) + 1; } return -1; }
       }
+      if (DBG) DBG.nf.limit = (DBG.nf.limit || 0) + 1;
       return -1;
     };
     const piers = [];
     const placePilaster = (B) => {
       const pw = PILASTER_W[FE.mat] || 32;
       for (const cx of xs(B, 2)) {
-        if (piers.some((p) => Math.abs(p.x - cx) < 7 && p.y0 <= B.y + B.h && B.y <= p.y1)) continue;
+        if (piers.some((p) => Math.abs(p.x - cx) < 7 && p.y0 <= B.y + B.h && B.y <= p.y1)) { if (DBG) DBG.near++; continue; }
         const fl = floorUnder(cx, 2, B.y + B.h - 1);
-        if (fl < 0 || inLane(cx, fl, 2) || !freeBox(cx, fl, 2, 1)) continue;
+        if (fl < 0) { if (DBG) DBG.nofloor++; continue; }
+        if (inLane(cx, fl, 2)) { if (DBG) DBG.lane++; continue; }
+        if (!floorFree(cx, fl, 2)) { if (DBG) DBG.floorbusy++; continue; }
         let top = fl; while (top > fl - 14 && freeBox(cx, top - 1, 2, 1)) top--;
         const hc = fl - top + 1;
-        if (hc < 4 || top > B.y + B.h - 2) continue;
+        if (hc < 4 || top > B.y + B.h - 2) { if (DBG) DBG.short++; continue; }
         const roof = solid(cx, top - 1) && solid(cx + 1, top - 1), shelf = isOneWayTile(tile(cx, top - 1)) && isOneWayTile(tile(cx + 1, top - 1));
-        if (!roof && !shelf && hc < 14) continue;                   // a pier holds something up
+        if (!roof && !shelf && hc < 14) { if (DBG) { DBG.noroof++; const v = f(cx, top - 1); DBG.why[v & K.WallUsed ? 'used' : v & K.CeilingStamped ? 'ceilst' : TN[id(cx, top - 1)] ? 'torch' : v & K.BgWallHole ? 'hole' : v & K.OneWay ? 'oneway' : v & K.Decorated ? 'deco' : v & K.NoDeco ? 'nodeco' : !(v & K.BgWall) ? 'nobg' : room(cx, top - 1) !== R ? 'room' : 'other'] = (DBG.why[v & K.WallUsed ? 'used' : v & K.CeilingStamped ? 'ceilst' : TN[id(cx, top - 1)] ? 'torch' : v & K.BgWallHole ? 'hole' : v & K.OneWay ? 'oneway' : v & K.Decorated ? 'deco' : v & K.NoDeco ? 'nodeco' : !(v & K.BgWall) ? 'nobg' : room(cx, top - 1) !== R ? 'room' : 'other'] || 0) + 1; } continue; }
+        if (DBG) DBG.ok++;
         const ph = roof ? hc * T + 3 : shelf ? hc * T : 7 * T, hh = Math.min(hc, Math.ceil(ph / T));
-        claim(cx, fl, 2, hh, K.WallUsed); claim(cx, fl, 2, 1, K.GroundUsed | K.Decorated);
+        claim(cx, fl, 2, hh, K.WallUsed); takeFloor(cx, fl, 2);
         reserve(cx, fl - hh + 1, 2, hh);
         piers.push({ x: cx, y0: fl - hh + 1, y1: fl });
         feat.push({ type: 'dress', kind: 'pilaster', x: (cx + 1) * T, y: (fl + 1) * T, sz: [pw, ph], mat: FE.mat, gilt: !!FE.gilt, seed: fr.int(0, 9999), flip: false, room: R.id });
@@ -853,8 +846,8 @@ export function dressLevel(level, biome, seed = level.seed) {
       if (!w || B.w < w) return false;
       for (const cx of xs(B, w)) {
         const fl = floorUnder(cx, w, B.y + B.h - 1);
-        if (fl < 0 || fl - h + 1 > B.y + B.h - 2 || inLane(cx, fl, w) || !freeBox(cx, fl - h + 1, w, h)) continue;
-        claim(cx, fl, w, h, K.WallUsed); claim(cx, fl, w, 1, K.GroundUsed | K.Decorated);
+        if (fl < 0 || fl - h + 1 > B.y + B.h - 2 || inLane(cx, fl, w) || !freeBox(cx, fl - h + 1, w, h - 1) || !floorFree(cx, fl, w)) continue;
+        claim(cx, fl, w, h, K.WallUsed); takeFloor(cx, fl, w);
         reserve(cx, fl - h + 1, w, h);
         feat.push({ type: 'kitpiece', key: 'arch/' + key, x: (cx + w / 2) * T, y: (fl + 1) * T, at: 'ground', flip: key !== 'ruin' && fr.chance(0.5), room: R.id });
         return true;
@@ -867,8 +860,9 @@ export function dressLevel(level, biome, seed = level.seed) {
       // a little under the middle of the stretch: about head height on a wall that reaches the floor
       const cy = B.y + Math.ceil((B.h - s) / 2);
       for (const cx of xs(B, s)) {
-        if (!freeBox(cx, cy, s, s)) continue;
+        if (!freeBox(cx, cy, s, s) || kitRepeats(kind, cx, cy)) continue;
         claim(cx, cy + s - 1, s, s, K.WallUsed);
+        kitUsed.push({ kind, x: cx, y: cy });
         if (BIG_JUNK.has(kind)) reserve(cx, cy, s, s);
         feat.push({ type: 'kitpiece', key: 'wall:' + kind, x: (cx + s / 2) * T, y: (cy + s / 2) * T, at: 'wall', flip: fr.chance(0.5), room: R.id });
         return true;
@@ -897,11 +891,11 @@ export function dressLevel(level, biome, seed = level.seed) {
     // banners: a pair on a wide stretch, else one; from the ceiling when the stretch reaches it, else from
     // a rod a little under its top
     const placeBanner = (B) => {
-      if (!FE.cloth || B.h < 4) return false;
-      const hc = Math.min(4, B.h - 1), mid = B.x + Math.floor(B.w / 2);
-      const cols = B.w >= 8 ? [mid - 3, mid + 1] : [mid - 1];
+      if (!FE.cloth || B.h < 3) return false;
+      const mid = B.x + Math.floor(B.w / 2), cols = B.w >= 8 ? [mid - 3, mid + 1] : [mid - 1];
+      const roof = cols.every((c) => solid(c, B.y - 1) && solid(c + 1, B.y - 1)), hc = Math.min(4, roof ? B.h : B.h - 1);
+      if (hc < 3) return false;
       for (const c of cols) if (!freeBox(c, B.y, 2, hc)) return false;
-      const roof = cols.every((c) => solid(c, B.y - 1) && solid(c + 1, B.y - 1));
       const cloth = 22 + fr.int(0, 3) * 2, len = hc * T - (roof ? 6 : 14), k = fr.int(0, 9999);
       for (const c of cols) {
         claim(c, B.y + hc - 1, 2, hc, K.WallUsed);
@@ -977,13 +971,29 @@ export function dressLevel(level, biome, seed = level.seed) {
       const [t, v] = k.split(':');
       return t === 'arch' ? placeArch(B, v) : t === 'kit' ? placeWall(B, v) : t === 'dress' ? placeDress(B, v) : false;
     };
+    // first a rhythm along the floors: every 13-17 cells a pier, a set piece or a fixture standing on it
+    const GROUND = FE.deck.filter((k) => k === 'pilaster' || k.startsWith('arch:') || (k.startsWith('dress:') && DRESS_AT[k.slice(6)] === 'ground'));
+    if (GROUND.length) for (const r of level.rooms) {
+      if (r.role === 'treasure' || r.role === 'secret' || r.kind === 'boss' || r.w < 8 || r.h < 5) continue;
+      R = r;
+      let turn = (r.id * 3) % GROUND.length;
+      for (let y = r.y + 1; y < r.y + r.h; y++) {
+        for (let x = r.x + 2 + (r.id + y) % 5; x < r.x + r.w - 2;) {
+          if (!(f(x, y) & K.OnGround) || !free(x, y)) { x++; continue; }
+          const B = { x: x - 3, y: y - 6, w: 8, h: 7 };
+          let ok = false;
+          for (let k = 0; k < GROUND.length && !ok; k++) if (tryKind(GROUND[(turn + k) % GROUND.length], B)) { ok = true; turn = (turn + k + 1) % GROUND.length; }
+          x += ok ? 13 + fr.int(0, 4) : 3;
+        }
+      }
+    }
     for (const r of level.rooms) {
       if (r.role === 'treasure' || r.role === 'secret' || r.w < 4 || r.h < 4) continue;
       R = r;
       let turn = (r.id * 7) % FE.deck.length, last = '';
       for (let it = 0; it < 48; it++) {
         const B = best();
-        if (!B || B.a <= 30) break;
+        if (!B || B.a <= 24) break;
         const key = B.x + ',' + B.y + ',' + B.w + ',' + B.h;
         let ok = false;
         if (key !== last) {
@@ -1001,13 +1011,41 @@ export function dressLevel(level, biome, seed = level.seed) {
     }
   }
 
+  // ---- 9b'. per zone, the wall junk (by the junk mode) on what the wall's features left
+  for (const z of out.zones) {
+    // wall junk: an area budget W*H*density, at Voronoi points inset 6 px and Lloyd-relaxed 6 times
+    if (z.back && V.wallJunk > 0 && kit.wall.length) {
+      let budget = z.w * (z.h - 1) * V.wallJunk;
+      const x0 = z.x * T + KIT.junkInsetPx, x1 = (z.x + z.w) * T - KIT.junkInsetPx, y0 = z.y * T + KIT.junkInsetPx, y1 = z.floor * T - KIT.junkInsetPx;
+      const pts = []; for (let i = 0, n = Math.max(1, Math.ceil(budget)); i < n; i++) pts.push([x0 + rng.next() * (x1 - x0), y0 + rng.next() * (y1 - y0)]);
+      lloyd(pts, x0, y0, x1, y1, KIT.junkRelax);
+      for (const p of pts) {
+        if (budget <= 0) break;
+        const want = rng.weighted([{ v: 1, w: KIT.wallJunkWeights[0] }, { v: 2, w: KIT.wallJunkWeights[1] }, { v: 3, w: KIT.wallJunkWeights[2] }]).v;
+        const kinds = kit.wall.filter((k) => WALL_SIZE[k] === want);
+        const kind = kinds.length ? rng.pick(kinds) : rng.pick(kit.wall), s = WALL_SIZE[kind];
+        const cx = Math.floor(p[0] / T - s / 2 + 0.5), cy = Math.floor(p[1] / T - s / 2 + 0.5);
+        if (!freeWall(cx, cy, s)) continue;
+        if (!TERRAIN_JUNK.has(kind)) { if (kitRepeats(kind, cx, cy)) continue; kitUsed.push({ kind, x: cx, y: cy }); }
+        claim(cx, cy + s - 1, s, s, K.WallUsed);
+        const wj = { kind, x: (cx + s / 2) * T, y: (cy + s / 2) * T, size: s, flip: rng.chance(0.5), seed: rng.int(0, 9999) };
+        if ((kind === 'window' || kind === 'bars') && out.wallJunk.some((w) => (w.kind === 'window' || w.kind === 'bars') && Math.abs(w.x - wj.x) < 10 * T && Math.abs(w.y - wj.y) < 6 * T)) continue;
+        if (TERRAIN_JUNK.has(kind)) out.wallJunk.push(wj);
+        else { feat.push({ type: 'kitpiece', key: 'wall:' + kind, x: wj.x, y: wj.y, at: 'wall', flip: wj.flip, room: z.room }); if (BIG_JUNK.has(kind)) reserve(cx, cy, s, s); }
+        // a window lets the day in: a steady cool light on the wall around it (the renderer adds its shafts)
+        if (kind === 'window' || kind === 'bars') out.lights.push({ x: (cx + s / 2) * T, y: (cy + s / 2) * T, r: 150, i: 0.9, a: lightAlpha(0.9), depth: 0.9, color: pal.shaft || pal.haze, flicker: false, why: 'window' });
+        budget -= s * s;
+      }
+    }
+  }
+
   // ---- 9c. wall stamps: squares of 6, 4 and 3 cells on the wall still free where the noise is under the
   //          threshold, at most 2 to a screen and 8+ cells apart; the renderer's masonry stamps where they
   //          suit the wall (TERRAIN_STAMPS), else a decal from the biome's own deck
   {
     const stampNoise = field(0, KIT.wallStamps.scale, KIT.wallStamps.octaves), placed = [];
     const deck = DECALS[biome.id], own = TERRAIN_STAMPS.has(biome.id) || !deck;
-    for (const s of [6, 4, 3]) for (let y = 0; y + s <= H; y += s) for (let x = 0; x + s <= W; x += s) {
+    for (const s of own ? [6, 4, 3] : [4, 3]) for (let y = 0; y + s <= H; y += s) for (let x = 0; x + s <= W; x += s) {
       if (stampNoise(Math.min(W - 1, x + (s >> 1)), Math.min(H - 1, y + (s >> 1))) >= V.wallStamp) continue;
       let ok = true;
       for (let j = 0; j < s && ok; j++) for (let i = 0; i < s && ok; i++) { const v = f(x + i, y + j); ok = (v & K.BgWall) && !(v & (K.WallUsed | K.WallStamped | K.NoDeco | K.Ladder | K.Door | K.BgWallHole | K.OneWay | K.Water)); }

@@ -36,6 +36,8 @@ export const RAMP = {
   ochre: ['#3a2608', '#664414', '#946a26', '#c49a46'],
   violet: ['#1e0c2a', '#38184a', '#56286c', '#7a4294'],
   teal: ['#08222a', '#0e3c46', '#1c5c66', '#348a8e'],
+  // a cast bell: dark old bronze, its lights warm
+  bell: ['#22140a', '#4a3216', '#7a5826', '#b88c46'],
 };
 
 // ---------------------------------------------------------------- a pixel painter
@@ -110,12 +112,16 @@ const lerp = (a, b, t) => a + (b - a) * t;
 // round it, the lit side, and the lip glowing if it is still hot from the casting.
 function bellShape(P, cx, top, bw, hot) {
   const bh = Math.round(bw * 0.95);
-  P.rect(cx - Math.round(bw * 0.16), top - 1, Math.round(bw * 0.32), 4, 'bronze');
+  P.rect(cx - Math.round(bw * 0.16), top - 1, Math.round(bw * 0.32), 4, 'bell');
   const prof = (y) => { const u = (y - top - 3) / bh, hw = bw * (0.24 + 0.27 * u * u * u + 0.04 * u) + (u > 0.88 ? 1.5 : 0); return [cx - hw, cx + hw]; };
-  P.rows(top + 3, top + 3 + bh, prof, 'bronze');
-  for (const f of [0.18, 0.72, 0.8]) { const y = Math.round(top + 3 + bh * f), [a, b] = prof(y); for (let x = Math.round(a) + 1; x < Math.round(b) - 1; x++) P.put(x, y, 'bronze.0'); }
-  for (let y = top + 5; y < top + bh; y++) { const [a] = prof(y); P.put(Math.round(a + (cx - a) * 0.35), y, 'bronze.3'); P.put(Math.round(a + (cx - a) * 0.35) + 1, y, 'bronze.2'); }
-  if (hot) { const y = top + 2 + bh, [a, b] = prof(y - 1); for (let x = Math.round(a) + 1; x < Math.round(b) - 1; x++) { P.put(x, y - 1, (x & 3) ? '#a8401a' : '#e0702a'); P.put(x, y - 2, (x & 7) ? 'bronze.0' : '#a8401a'); } }
+  // shaded across its round: a lit band a third of the way in, the far side falling into shadow
+  for (let y = top + 3; y < top + 3 + bh; y++) {
+    const [l, r] = prof(y), a = Math.round(l), b = Math.round(r);
+    for (let x = a; x < b; x++) { const u = (x - a + 0.5) / (b - a); P.put(x, y, 'bell.' + (u < 0.08 ? 1 : u < 0.2 ? 2 : u < 0.32 ? 3 : u < 0.44 ? 2 : u < 0.8 ? 1 : 0)); }
+  }
+  for (const f of [0.18, 0.72, 0.8]) { const y = Math.round(top + 3 + bh * f), [a, b] = prof(y); for (let x = Math.round(a) + 1; x < Math.round(b) - 1; x++) P.put(x, y, 'bell.0'); }
+  { const y = Math.round(top + 3 + bh * 0.72) - 1, [a, b] = prof(y); for (let x = Math.round(a) + 2; x < Math.round(b) - 2; x++) if ((x - a) / (b - a) < 0.5) P.put(x, y, 'bell.3'); }
+  if (hot) { const y = top + 2 + bh, [a, b] = prof(y - 1); for (let x = Math.round(a) + 1; x < Math.round(b) - 1; x++) { P.put(x, y - 1, (x & 3) ? '#b8481c' : '#f0802e'); P.put(x, y - 2, (x & 7) ? 'bell.0' : '#a8401a'); } }
 }
 
 // ---------------------------------------------------------------- the pieces
@@ -458,14 +464,14 @@ const PIECES = {
     P.put(Math.round(bx - 1), by + 11, 'bronze.2');
   } },
   // A cooling bell hung on a chain from the ceiling, its lip still dull red from the casting (o.mat 'hot').
-  coolbell: { dither: 0.05, at: 'ceil', dims: (o) => [o.sz[0] + 4, o.sz[1] + Math.round(o.sz[0] * 0.95) + 9], draw(P, r, o) {
+  coolbell: { dither: 0, at: 'ceil', dims: (o) => [o.sz[0] + 4, o.sz[1] + Math.round(o.sz[0] * 0.95) + 9], draw(P, r, o) {
     const W = P.w, ch = o.sz[1], cx = Math.round(W / 2);
     for (let y = 0; y < ch; y++) { if ((y >> 1) & 1) P.put(cx, y, 'iron'); else { P.put(cx - 1, y, 'iron'); P.put(cx + 1, y, 'iron'); } }
     P.ring(cx, ch + 2, 2.5, 2.5, 'iron', 1);
     bellShape(P, cx, ch + 6, o.sz[0], o.mat === 'hot');
   } },
   // and one cast, standing on two chocks on the floor to cool
-  castbell: { dither: 0.05, at: 'ground', dims: (o) => [o.sz[0] + 4, Math.round(o.sz[0] * 0.95) + 12], draw(P, r, o) {
+  castbell: { dither: 0, at: 'ground', dims: (o) => [o.sz[0] + 4, Math.round(o.sz[0] * 0.95) + 12], draw(P, r, o) {
     const W = P.w, H = P.h, cx = Math.round(W / 2), bw = o.sz[0];
     bellShape(P, cx, 1, bw, o.mat === 'hot');
     P.rect(cx - Math.round(bw * 0.46), H - 5, 9, 5, 'wood'); P.rect(cx + Math.round(bw * 0.46) - 9, H - 5, 9, 5, 'wood');
@@ -517,19 +523,21 @@ const PIECES = {
     P.rect(4, 20, 10, 23, 'iron'); for (const y of [23, 39]) P.rect(13, y, 4, 2, 'iron'); P.put(6, 24, 'iron.3'); P.put(6, 38, 'iron.3'); P.put(11, 24, 'iron.3'); P.put(11, 38, 'iron.3');
   } },
   // The casting pit sunk in the arena floor: a kerb of stones, the mould's iron mouth full of metal.
-  mouldpit: { w: 120, h: 12, at: 'ground', draw(P, r) {
-    P.rect(0, 3, 12, 9, 'stone'); P.rect(108, 3, 12, 9, 'stone'); P.rect(2, 1, 8, 2, 'stone'); P.rect(110, 1, 8, 2, 'stone');
-    P.rect(12, 7, 96, 5, 'iron');
-    P.rect(14, 7, 92, 2, 'molten'); P.rect(16, 7, 88, 1, 'molten.3');
-    for (let k = 0; k < 9; k++) P.put(18 + Math.round(r(k) * 84), 6, r(k + 20) < 0.5 ? '#ffe28a' : '#ff9a2a');
+  mouldpit: { w: 120, h: 12, at: 'ground', dither: 0, draw(P, r) {
+    P.rect(0, 2, 12, 10, 'stone'); P.rect(108, 2, 12, 10, 'stone'); P.rect(2, 0, 8, 2, 'stone'); P.rect(110, 0, 8, 2, 'stone');
+    P.rect(12, 5, 96, 7, 'iron');
+    P.rect(13, 5, 94, 3, 'molten'); P.rect(15, 5, 90, 1, 'molten.3'); P.rect(13, 7, 94, 1, 'molten.1');
+    for (let k = 0; k < 14; k++) P.put(16 + Math.round(r(k) * 88), 4, r(k + 20) < 0.5 ? '#ffe28a' : '#ff9a2a');
+    for (let k = 0; k < 8; k++) P.rect(16 + Math.round(r(k + 40) * 84), 6, 2 + Math.round(r(k + 50) * 4), 1, '#7a2006');
     for (const x of [30, 60, 90]) P.rect(x, 9, 2, 3, 'iron.0');
   } },
   // A few coins and a gem on the treasure room's floor.
-  hoard: { w: 30, h: 8, at: 'ground', draw(P, r) {
-    P.rows(4, 8, (y) => [11 - (y - 4) * 1.6, 18 + (y - 4) * 1.6], 'bronze');
-    for (let k = 0; k < 6; k++) { const x = 1 + Math.round(r(k) * 25), y = 5 + Math.round(r(10 + k) * 2); P.rect(x, y, 3, 2, 'bronze'); P.put(x + 1, y, 'bronze.3'); }
-    const gx = r(30) < 0.5 ? 3 : 24;
-    P.put(gx + 1, 3, '#ff8a9a'); P.rect(gx, 4, 3, 2, '#c8203a'); P.put(gx, 4, '#ffb0c0'); P.put(gx + 1, 6, '#801028');
+  hoard: { w: 34, h: 11, at: 'ground', dither: 0, draw(P, r) {
+    P.rows(3, 11, (y) => [13 - (y - 3) * 1.6, 21 + (y - 3) * 1.6], 'bronze');
+    for (let k = 0; k < 7; k++) { const x = 1 + Math.round(r(k) * 28), y = 7 + Math.round(r(10 + k) * 2); P.rect(x, y, 4, 2, 'bronze.2'); P.put(x + 1, y, 'bronze.3'); P.put(x + 3, y + 1, 'bronze.0'); }
+    for (let k = 0; k < 5; k++) P.put(11 + Math.round(r(20 + k) * 12), 4 + Math.round(r(30 + k) * 3), 'bronze.3');
+    const gx = r(30) < 0.5 ? 4 : 26;
+    P.put(gx + 1, 4, '#ffb0c0'); P.rect(gx, 5, 3, 3, '#c8203a'); P.put(gx, 5, '#ff8a9a'); P.put(gx + 2, 7, '#801028'); P.put(gx + 1, 8, '#801028');
   } },
 };
 
@@ -701,24 +709,36 @@ export function decalArt(kind, seed, wc, hc, pal) {
       break;
     }
     case 'stain': {
-      // a tide line along the top, and damp running down from it, thinning out
-      const y0 = Math.round(h * 0.08), n = 3 + Math.floor(r(1) * 4);
-      for (let x = 2; x < w - 2; x++) { const t = y0 + Math.round(Math.sin(x * 0.3 + v) * 1.5 + r(100 + x) * 2); for (let y = t; y < t + 3; y++) if (bayer(x, y) < 0.7) P.put(x, y, D1); }
+      // a tide line along the top, and the damp run down from it in streaks that narrow as they go
+      const C = mixHex(lo, deep, 0.6), y0 = Math.round(h * 0.1), n = 3 + Math.floor(r(1) * 3);
+      for (let x = 2; x < w - 2; x++) { const t = y0 + Math.round(Math.sin(x * 0.3 + v) * 1.5 + r(100 + x) * 1.5); for (let y = t; y < t + 3 + (x % 5 === 0 ? 1 : 0); y++) P.put(x, y, C); }
       for (let k = 0; k < n; k++) {
-        const sx = Math.round(3 + r(10 + k) * (w - 8)), sw = 1 + Math.floor(r(20 + k) * 3), len = Math.round(h * (0.35 + r(30 + k) * 0.55));
-        for (let y = y0 + 2; y < y0 + len && y < h; y++) for (let x = sx; x < sx + sw; x++) if (bayer(x, y) < 0.85 - (y - y0) / len * 0.8) P.put(x + Math.round(Math.sin(y * 0.15 + k) * 0.6), y, D1);
+        const sx = Math.round(3 + r(10 + k) * (w - 9)), sw = 2 + Math.floor(r(20 + k) * 3), len = Math.round(h * (0.35 + r(30 + k) * 0.5));
+        for (let y = y0 + 2; y < y0 + len && y < h; y++) { const ww = Math.max(1, Math.round(sw * (1 - (y - y0) / len))); for (let x = 0; x < ww; x++) P.put(sx + x + Math.round(Math.sin(y * 0.15 + k) * 0.6), y, C); }
       }
+      a = { alpha: 0.5 };
       break;
     }
     case 'soot': {
-      // a plume, densest low in the middle, spreading as it rises
-      const cx = w / 2 + (r(1) - 0.5) * w * 0.2, C = mixHex(deep, '#050403', 0.5);
-      for (let y = 0; y < h; y++) { const u = 1 - y / h, hw = w * (0.12 + 0.36 * u) * (0.85 + 0.3 * r(y)); for (let x = Math.floor(cx - hw); x <= cx + hw; x++) { const e = 1 - Math.abs(x - cx) / hw, dens = Math.min(0.85, e * (0.4 + 0.6 * (1 - u * 0.7))); if (bayer(x, y) < dens) P.put(x, y, C); } }
+      // a smudge where the heat came out: overlapping blots, wider and fainter as they rise, two tones
+      const C = mixHex(deep, '#050403', 0.5), C2 = mixHex(deep, '#000000', 0.7), n = 4 + Math.floor(r(1) * 3);
+      for (let k = 0; k < n; k++) {
+        const u = k / (n - 1), cx = w * (0.5 + (r(10 + k) - 0.5) * 0.3 * (0.4 + u)), cy = h * (0.85 - u * 0.6), rx = w * (0.1 + 0.2 * u) * (0.8 + r(20 + k) * 0.4), ry = h * (0.1 + 0.08 * u);
+        blob(cx, cy, rx, ry, k + 101, (x, y, d) => { if (!P.has(x, y) || d < 0.5) P.put(x, y, d < 0.5 && u < 0.5 ? C2 : C); });
+      }
+      a = { alpha: 0.4 };
       break;
     }
     case 'efflor': {
-      const C = mixHex(hi, '#dcdccb', 0.55), C2 = mixHex(hi, '#dcdccb', 0.3), y0 = Math.round(h * (0.3 + r(1) * 0.3));
-      for (let x = 2; x < w - 2; x++) { const t = y0 + Math.round(Math.sin(x * 0.22 + v * 2) * 2 + (r(200 + x) - 0.5) * 3), th = 2 + Math.round(r(300 + x) * 3); for (let y = t; y < t + th; y++) if (bayer(x, y) < 0.55) P.put(x, y, y === t ? C : C2); if (r(400 + x) < 0.12) for (let y = t + th; y < t + th + 3 + r(500 + x) * 8; y++) if (bayer(x, y) < 0.5) P.put(x, y, C2); }
+      // salt bloom: a pale band along a course of the wall, ragged at both edges, thicker here and there
+      const C = mixHex(hi, '#dcdccb', 0.5), y0 = Math.round(h * (0.3 + r(1) * 0.3)), x0 = Math.round(w * (0.08 + r(2) * 0.15)), x1 = Math.round(w * (0.75 + r(3) * 0.17));
+      for (let x = x0; x < x1; x++) {
+        const e = Math.min(x - x0, x1 - x), th = Math.min(e, 2 + Math.round((Math.sin(x * 0.21 + v * 3) + 1) * 2 + r(200 + x) * 2));
+        const t = y0 + Math.round(Math.sin(x * 0.09 + v) * 2);
+        for (let y = t - (th >> 1); y < t + th - (th >> 1); y++) P.put(x, y, C);
+        if (r(300 + x) < 0.06 && th > 2) for (let y = t + th; y < t + th + 2 + r(400 + x) * 4; y++) P.put(x, y, C);
+      }
+      a = { alpha: 0.42 };
       break;
     }
     case 'moss': {
@@ -756,7 +776,7 @@ export function decalArt(kind, seed, wc, hc, pal) {
         const u = (x - fx) / fw, t = (y - fy) / fh, dx = u - 0.5;
         let c = e < 2 ? edge : sky;
         if (e >= 2) { if (Math.hypot(dx * 1.4, t - 0.2) < 0.13) c = Math.hypot(dx * 1.4, t - 0.2) > 0.09 ? gold : skin; else if (t > 0.32 && Math.abs(dx) < 0.1 + (t - 0.32) * 0.45) c = robe; }
-        if (hash2(x, y, 92) < 0.08) c = D1;
+        if (hash2(x, y, 92) < 0.025) c = D1;
         P.put(x, y, c);
       }
       break;
@@ -777,7 +797,7 @@ export function decalArt(kind, seed, wc, hc, pal) {
     }
   }
   const cv = P.canvas(0, { outline: null });
-  a = { cv, w: cv.width, h: cv.height };
+  a = { cv, w: cv.width, h: cv.height, alpha: (a && a.alpha) || 1 };
   decals.set(key, a);
   return a;
 }

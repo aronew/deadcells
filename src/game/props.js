@@ -58,11 +58,23 @@ function kitPieceArt(key, kitName, pal, scale, flip) {
   const g = (hx) => { const [r, gg, b] = hexToRgb(hx), l = Math.round(0.299 * r + 0.587 * gg + 0.114 * b); return mixHex(hx, '#' + [l, l, l].map((v) => v.toString(16).padStart(2, '0')).join(''), 0.5); };
   const wl = pal.wallLo || pal.wall, wh = pal.wallHi || pal.wall;
   gradeCanvas(c, makeRamp([g(pal.deep), g(wl), g(pal.wall), g(wh), g(mixHex(wh, pal.torch || '#ffb060', 0.35))]), 0.45);
-  x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.1; x.fillStyle = '#000000'; x.fillRect(0, 0, w, h);
-  x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
-  const s = makeCanvas(w, h), sx = s.getContext('2d');
-  sx.drawImage(c, 0, 0); sx.globalCompositeOperation = 'source-in'; sx.fillStyle = '#000000'; sx.fillRect(0, 0, w, h);
-  a = { cv: c, sil: s, w, h };
+  // its values spread (the darks deeper, the lights a touch up) and its pixels' alpha made whole, so it
+  // reads as a thing in front of the wall and not a print on it
+  const img = x.getImageData(0, 0, w, h), d = img.data;
+  for (let o = 0; o < d.length; o += 4) {
+    if (d[o + 3] < 96) { d[o + 3] = 0; continue; }
+    d[o + 3] = 255;
+    for (let q = 0; q < 3; q++) d[o + q] = Math.max(0, Math.min(255, (d[o + q] - 118) * 1.28 + 104));
+  }
+  x.putImageData(img, 0, 0);
+  // and a 1-px dark outline round it, as the game's own pixel pieces have
+  const c2 = makeCanvas(w + 2, h + 2), x2 = c2.getContext('2d'), sil = makeCanvas(w, h), sx = sil.getContext('2d');
+  sx.drawImage(c, 0, 0); sx.globalCompositeOperation = 'source-in'; sx.fillStyle = '#07080b'; sx.fillRect(0, 0, w, h);
+  for (const [ox, oy] of [[0, 1], [2, 1], [1, 0], [1, 2]]) x2.drawImage(sil, ox, oy);
+  x2.drawImage(c, 1, 1);
+  const s = makeCanvas(w + 2, h + 2), s2 = s.getContext('2d');
+  s2.drawImage(c2, 0, 0); s2.globalCompositeOperation = 'source-in'; s2.fillStyle = '#000000'; s2.fillRect(0, 0, w + 2, h + 2);
+  a = { cv: c2, sil: s, w: w + 2, h: h + 2 };
   kitArts.set(id, a);
   return a;
 }
@@ -768,7 +780,7 @@ const PROP_TYPES = {
     draw: (p, ctx) => {
       const a = p.a || (p.a = kitPieceArt(p.key, p.kitName, p.pal, p.scale, p.flip)); if (!a) return;
       // standing: bottom centre on the floor (2 px into it, as the renderer set them); on the wall: centred
-      const x = Math.round(p.ax - a.w / 2), y = p.at === 'ground' ? Math.round(p.ay) + 2 - a.h : Math.round(p.ay - a.h / 2);
+      const x = Math.round(p.ax - a.w / 2), y = p.at === 'ground' ? Math.round(p.ay) + 3 - a.h : Math.round(p.ay - a.h / 2);
       if (p.at === 'ground') backShadow(ctx, { width: a.w + 2 }, null, x - 1, y, 'ground', Math.round(p.ay));
       else { ctx.globalAlpha = 0.36; ctx.drawImage(a.sil, x + 2, y + 2); ctx.globalAlpha = 1; }
       ctx.drawImage(a.cv, x, y);
@@ -779,7 +791,7 @@ const PROP_TYPES = {
     init: (p, s) => { p.dk = s.kind; p.seed = s.seed || 0; p.dw = s.w || 3; p.dh = s.h || 3; p.box = [p.x - p.dw * 12 - 4, p.y - p.dh * 12 - 4, p.dw * 24 + 8, p.dh * 24 + 8]; },
     draw: (p, ctx, g) => {
       const a = p.a || (p.a = decalArt(p.dk, p.seed, p.dw, p.dh, g.palette || {}));
-      ctx.drawImage(a.cv, Math.round(p.x - a.w / 2), Math.round(p.y - a.h / 2));
+      ctx.globalAlpha = a.alpha; ctx.drawImage(a.cv, Math.round(p.x - a.w / 2), Math.round(p.y - a.h / 2)); ctx.globalAlpha = 1;
     },
   },
   // The Bellfounder's furnace mouths (decor pass, its boss arena): a brick housing 3x2 cells with the fire

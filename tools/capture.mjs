@@ -116,6 +116,9 @@ const bareWall = (name) => page.evaluate((name) => {
 // ---------------------------------------------------------------- title and hub
 await step(40); await shot('01_title');
 await tap('jump'); await step(70);
+// the run's seed and history pinned, so the same levels come up whatever the build draws before the run
+// starts (the title's props and sparks draw from the same random stream)
+await page.evaluate((seed) => { const g = window.__tb.game; g.run.seed = seed; g.run.seen = {}; g.run.path = []; g.loadBiome('undercroft'); g.banner = null; g.toasts.length = 0; }, SEED);
 await page.evaluate(() => { const g = window.__tb.game; g.banner = null; });
 await step(30); await shot('02_undercroft_start'); await bareWall('02_undercroft_start');
 // run right for a while
@@ -226,6 +229,7 @@ let treasure = null;
   const st = (k) => pg.evaluate((k) => { const t = window.__tb; for (let i = 0; i < k; i++) { t.step(1); const p = t.game.player; p.hp = Math.max(p.hp, p.maxHp * 0.6); } }, k);
   await st(40);
   await pg.evaluate(() => window.__tb.input._set('key', 'jump', true)); await st(1); await pg.evaluate(() => window.__tb.input._set('key', 'jump', false)); await st(70);
+  await pg.evaluate((seed) => { const g = window.__tb.game; g.run.seed = seed; g.run.seen = {}; g.run.path = []; }, SEED);
   for (const b of ['undercroft', 'sump', 'foundry', 'weir', 'chandlery', 'reliquary', 'undercroft', 'sump', 'founder', 'gaol', 'undercroft', 'scriptorium', 'sump', 'foundry']) {
     treasure = await pg.evaluate((b) => {
       const { game, renderer } = window.__tb; game.loadBiome(b); game.banner = null; game.toasts.length = 0;
