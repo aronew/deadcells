@@ -744,30 +744,6 @@ export function dressLevel(level, biome, seed = level.seed) {
         break;
       }
     }
-    // the Bellframe's lanterns: one every HANG_LANTERNS cells of ceiling, 2-3 cells under it, as far from
-    // the other lamps as decor lights keep
-    const every = HANG_LANTERNS[biome.id];
-    if (every) {
-      const lamps = level.spawns.filter((q) => q.type === 'torch' && !q.drop);
-      for (const r of level.rooms) {
-        if (r.open || ['treasure', 'secret', 'shop', 'vault', 'cursed'].includes(r.role) || r.kind === 'boss') continue;
-        for (let x = r.x + 3 + (r.id % 5); x < r.x + r.w - 2; x += every) {
-          for (let y = r.y + 1; y < r.y + r.h - 4; y++) {
-            if (room(x, y) !== r || !solid(x, y - 1) || solid(x, y)) continue;
-            const ly = y + 2 + ((x + y) % 2);
-            let ok = true;
-            for (let k = 0; k <= ly - y + 1 && ok; k++) { const v = f(x, y + k); ok = (v & K.BgWall) && !(v & (K.Collision | K.OneWay | K.Ladder | K.LadderTop | K.Door | K.NoDeco | K.WallUsed | K.Water)); }
-            if (!ok) continue;
-            const px = (x + 0.5) * T, py = (ly + 0.5) * T;
-            if (lamps.some((q) => Math.hypot(q.x - px, q.y - py) < KIT.decorLightSpacing + 8)) continue;
-            const sp = { type: 'torch', x: px, y: py, room: r.id, kit: 'lantern' };
-            lamps.push(sp); level.spawns.push(sp);
-            break;
-          }
-        }
-      }
-    }
-
     const tried = new Uint8Array(W * H), TN = new Uint8Array(W * H);
     // the lamps' cells stay clear (step 10 drops a lamp on used wall)
     for (const s of level.spawns) if (s.type === 'torch' && !s.drop) {
@@ -776,7 +752,9 @@ export function dressLevel(level, biome, seed = level.seed) {
     }
     let R = null;
     const BLOCK = K.Collision | K.OneWay | K.Ladder | K.LadderTop | K.Water | K.Secret | K.BgWallHole | K.WallUsed | K.Door | K.NoDeco | K.Spike | K.CeilingStamped;
-    const free = (x, y) => inside(x, y) && (F[id(x, y)] & K.BgWall) && !(F[id(x, y)] & (softBox[id(x, y)] ? BLOCK & ~K.NoDeco : BLOCK)) && !TN[id(x, y)] && room(x, y) === R;
+    // (a hung bell may hang through the ceiling's own stamps: `through` drops them from the test)
+    let through = 0;
+    const free = (x, y) => inside(x, y) && (F[id(x, y)] & K.BgWall) && !(F[id(x, y)] & (softBox[id(x, y)] ? BLOCK & ~K.NoDeco : BLOCK) & ~through) && !TN[id(x, y)] && room(x, y) === R;
     const bare = (x, y) => free(x, y) && !(F[id(x, y)] & (K.WallStamped | K.Decorated | K.GroundUsed)) && !tried[id(x, y)];
     const freeBox = (x0, y0, w, h) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (!free(x, y) || (F[id(x, y)] & (K.Decorated | K.GroundUsed))) return false; return true; };
     // a floor a pier or an arch may take: free, nothing big on it (its junk is cleared away)
@@ -974,19 +952,55 @@ export function dressLevel(level, biome, seed = level.seed) {
     // the Bellframe's bells: one to every ~22 cells of ceiling with room under it, the rope down to the floor
     if (FE.deck.includes('hungbell')) for (const r of level.rooms) {
       if (['treasure', 'secret', 'shop'].includes(r.role) || r.kind === 'boss' || r.open || r.w < 9 || r.h < 7) continue;
-      R = r;
-      let last = -99;
+      R = r; through = K.CeilingStamped;
+      // each column's lowest ceiling with room under it (the bell hangs where the play is), the spots
+      // nearest the hero's start first in the start room, then left to right: one a room (two in a wide
+      // one, 22 cells apart)
+      const cands = [];
       for (let x = r.x + 2 + (r.id % 4); x < r.x + r.w - 6; x += 2) {
-        if (x - last < 22) continue;
-        for (let y = r.y + 1; y < r.y + r.h - 5; y++) {
+        for (let y = r.y + r.h - 6; y >= r.y + 1; y--) {
           if (!roofOver(x + 1, 3, y) || !freeBox(x, y, 5, 1)) continue;
           let hd = 0; while (hd < 14 && freeBox(x, y + hd, 5, 1)) hd++;
-          if (hd < 5) continue;
-          belled.delete(r.id);
-          if (placeHungbell({ x, y, w: 5, h: hd, a: 5 * hd })) { last = x; break; }
+          if (hd >= 5) { cands.push({ x, y, w: 5, h: hd, a: 5 * hd }); break; }
+        }
+      }
+      through = 0;
+      const S = level.playerStartCell;
+      if (S && room(S.x, S.y) === r) cands.sort((a, b) => Math.abs(a.x + 2 - S.x) + Math.abs(a.y + 3 - S.y) - Math.abs(b.x + 2 - S.x) - Math.abs(b.y + 3 - S.y));
+      const done = [];
+      for (const c of cands) {
+        if (done.length >= (r.w >= 44 ? 2 : 1)) break;
+        if (done.some((x) => Math.abs(x - c.x) < 22)) continue;
+        belled.delete(r.id); through = K.CeilingStamped;
+        const ok = placeHungbell(c); through = 0;
+        if (ok) done.push(c.x);
+      }
+    }
+    // the Bellframe's lanterns (after its bells, which they keep clear of): one every HANG_LANTERNS cells
+    // of ceiling, 2-3 cells under it, as far from the other lamps as decor lights keep
+    const every = HANG_LANTERNS[biome.id];
+    if (every) {
+      const lamps = level.spawns.filter((q) => q.type === 'torch' && !q.drop);
+      for (const r of level.rooms) {
+        if (r.open || ['treasure', 'secret', 'shop', 'vault', 'cursed'].includes(r.role) || r.kind === 'boss') continue;
+        for (let x = r.x + 3 + (r.id % 5); x < r.x + r.w - 2; x += every) {
+          for (let y = r.y + 1; y < r.y + r.h - 4; y++) {
+            if (room(x, y) !== r || !solid(x, y - 1) || solid(x, y)) continue;
+            const ly = y + 2 + ((x + y) % 2);
+            let ok = true;
+            for (let k = 0; k <= ly - y + 1 && ok; k++) { const v = f(x, y + k); ok = (v & K.BgWall) && !(v & (K.Collision | K.OneWay | K.Ladder | K.LadderTop | K.Door | K.NoDeco | K.WallUsed | K.Water)); }
+            if (!ok) continue;
+            const px = (x + 0.5) * T, py = (ly + 0.5) * T;
+            if (lamps.some((q) => Math.hypot(q.x - px, q.y - py) < KIT.decorLightSpacing + 8)) continue;
+            const sp = { type: 'torch', x: px, y: py, room: r.id, kit: 'lantern' };
+            lamps.push(sp); level.spawns.push(sp);
+            for (let dy = -2; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (inside(x + dx, ly + dy)) TN[id(x + dx, ly + dy)] = 1;
+            break;
+          }
         }
       }
     }
+
     // first a rhythm along the floors: every 13-17 cells a pier, a set piece or a fixture standing on it
     const GROUND = FE.deck.filter((k) => k === 'pilaster' || k.startsWith('arch:') || (k.startsWith('dress:') && DRESS_AT[k.slice(6)] === 'ground'));
     if (GROUND.length) for (const r of level.rooms) {
