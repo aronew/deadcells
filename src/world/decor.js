@@ -768,7 +768,7 @@ export function dressLevel(level, biome, seed = level.seed) {
       }
     }
 
-    const tried = new Uint8Array(W * H), TN = new Uint8Array(W * H), DBG = globalThis.__pierDbg;
+    const tried = new Uint8Array(W * H), TN = new Uint8Array(W * H);
     // the lamps' cells stay clear (step 10 drops a lamp on used wall)
     for (const s of level.spawns) if (s.type === 'torch' && !s.drop) {
       const cx = Math.floor(s.x / T), cy = Math.floor(s.y / T);
@@ -812,26 +812,24 @@ export function dressLevel(level, biome, seed = level.seed) {
       for (let y = yb; y < yb + 4 && y < H; y++) {
         let all = true; for (let dx = 0; dx < w && all; dx++) all = !!(f(x0 + dx, y) & K.OnGround);
         if (all) return y;
-        for (let dx = 0; dx < w; dx++) if (!free(x0 + dx, y)) { if (DBG) { const v = f(x0 + dx, y); const k = v & K.Collision ? 'coll' : v & K.OneWay ? 'oneway' : v & K.WallUsed ? 'used' : v & K.NoDeco ? 'nodeco' : v & K.Ladder ? 'ladder' : TN[id(x0 + dx, y)] ? 'torch' : v & K.BgWallHole ? 'hole' : v & K.Water ? 'water' : !(v & K.BgWall) ? 'nobg' : 'other'; DBG.nf[k] = (DBG.nf[k] || 0) + 1; } return -1; }
+        for (let dx = 0; dx < w; dx++) if (!free(x0 + dx, y)) return -1;
       }
-      if (DBG) DBG.nf.limit = (DBG.nf.limit || 0) + 1;
       return -1;
     };
     const piers = [];
     const placePilaster = (B) => {
       const pw = PILASTER_W[FE.mat] || 32;
       for (const cx of xs(B, 2)) {
-        if (piers.some((p) => Math.abs(p.x - cx) < 7 && p.y0 <= B.y + B.h && B.y <= p.y1)) { if (DBG) DBG.near++; continue; }
+        if (piers.some((p) => Math.abs(p.x - cx) < 7 && p.y0 <= B.y + B.h && B.y <= p.y1)) continue;
         const fl = floorUnder(cx, 2, B.y + B.h - 1);
-        if (fl < 0) { if (DBG) DBG.nofloor++; continue; }
-        if (inLane(cx, fl, 2)) { if (DBG) DBG.lane++; continue; }
-        if (!floorFree(cx, fl, 2)) { if (DBG) DBG.floorbusy++; continue; }
+        if (fl < 0) continue;
+        if (inLane(cx, fl, 2)) continue;
+        if (!floorFree(cx, fl, 2)) continue;
         let top = fl; while (top > fl - 14 && freeBox(cx, top - 1, 2, 1)) top--;
         const hc = fl - top + 1;
-        if (hc < 4 || top > B.y + B.h - 2) { if (DBG) DBG.short++; continue; }
+        if (hc < 4 || top > B.y + B.h - 2) continue;
         const roof = solid(cx, top - 1) && solid(cx + 1, top - 1), shelf = isOneWayTile(tile(cx, top - 1)) && isOneWayTile(tile(cx + 1, top - 1));
-        if (!roof && !shelf && hc < 14) { if (DBG) { DBG.noroof++; const v = f(cx, top - 1); DBG.why[v & K.WallUsed ? 'used' : v & K.CeilingStamped ? 'ceilst' : TN[id(cx, top - 1)] ? 'torch' : v & K.BgWallHole ? 'hole' : v & K.OneWay ? 'oneway' : v & K.Decorated ? 'deco' : v & K.NoDeco ? 'nodeco' : !(v & K.BgWall) ? 'nobg' : room(cx, top - 1) !== R ? 'room' : 'other'] = (DBG.why[v & K.WallUsed ? 'used' : v & K.CeilingStamped ? 'ceilst' : TN[id(cx, top - 1)] ? 'torch' : v & K.BgWallHole ? 'hole' : v & K.OneWay ? 'oneway' : v & K.Decorated ? 'deco' : v & K.NoDeco ? 'nodeco' : !(v & K.BgWall) ? 'nobg' : room(cx, top - 1) !== R ? 'room' : 'other'] || 0) + 1; } continue; }
-        if (DBG) DBG.ok++;
+        if (!roof && !shelf && hc < 14) continue;
         const ph = roof ? hc * T + 3 : shelf ? hc * T : 7 * T, hh = Math.min(hc, Math.ceil(ph / T));
         claim(cx, fl, 2, hh, K.WallUsed); takeFloor(cx, fl, 2);
         reserve(cx, fl - hh + 1, 2, hh);
@@ -983,7 +981,6 @@ export function dressLevel(level, biome, seed = level.seed) {
         for (let y = r.y + 1; y < r.y + r.h - 5; y++) {
           if (!roofOver(x + 1, 3, y) || !freeBox(x, y, 5, 1)) continue;
           let hd = 0; while (hd < 14 && freeBox(x, y + hd, 5, 1)) hd++;
-          if (DBG) DBG.bell = (DBG.bell || 0) + 1;
           if (hd < 5) continue;
           belled.delete(r.id);
           if (placeHungbell({ x, y, w: 5, h: hd, a: 5 * hd })) { last = x; break; }
