@@ -395,18 +395,19 @@ export function drawGibs(ctx, fx) {
 // The gold flecks of a kill (fx.flecks): 2x2 px of #ffd25a, added onto the scene, with a 1-px tail along their
 // flight once they home on the hero.
 export function drawFlecks(ctx, fx) {
+  // each a 4x4 amber diamond round a pale 2x2 core, with a short streak behind it once it flies fast (drawn
+  // in the additive pass, so it burns through the dark like a struck coin)
   for (const f of fx.flecks) {
     if (f.t < 0) continue;
-    const x = Math.round(f.x), y = Math.round(f.y);
-    ctx.globalAlpha = f.t < 0.05 ? 0.7 : 1; ctx.fillStyle = '#ffd25a';
-    ctx.fillRect(x - 1, y - 1, 2, 2);
-    const sp = Math.hypot(f.vx, f.vy);
+    const x = Math.round(f.x), y = Math.round(f.y), sp = Math.hypot(f.vx, f.vy);
+    ctx.fillStyle = '#e89a2a';
     if (sp > 1.5) {
-      const ux = f.vx / sp, uy = f.vy / sp;
-      ctx.globalAlpha = 0.55; ctx.fillRect(Math.round(x - ux * 2) - 1, Math.round(y - uy * 2) - 1, 1, 1);
-      ctx.globalAlpha = 0.3; ctx.fillRect(Math.round(x - ux * 4) - 1, Math.round(y - uy * 4) - 1, 1, 1);
+      const ux = f.vx / sp, uy = f.vy / sp, L = Math.min(9, sp * 1.2);
+      for (let k = 1; k <= 3; k++) { ctx.globalAlpha = 0.6 - k * 0.15; const d = (L * k) / 3; ctx.fillRect(Math.round(x - ux * d) - 1, Math.round(y - uy * d) - 1, 2, 2); }
     }
-    ctx.globalAlpha = 0.5; ctx.fillStyle = '#fff6d0'; ctx.fillRect(x - 1, y - 1, 1, 1);
+    ctx.globalAlpha = f.t < 0.04 ? 0.7 : 1;
+    ctx.fillRect(x - 1, y - 2, 2, 4); ctx.fillRect(x - 2, y - 1, 4, 2);
+    ctx.fillStyle = '#fff0b0'; ctx.fillRect(x - 1, y - 1, 2, 2);
   }
   ctx.globalAlpha = 1;
 }

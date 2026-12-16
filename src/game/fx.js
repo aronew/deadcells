@@ -407,7 +407,7 @@ export class Fx {
   // 1.2 px a frame squared. Each that reaches him ticks and pops the currency count on the HUD. Real frames.
   fleckBurst(x, y, n, g) {
     for (let i = 0; i < n; i++) {
-      const a = -Math.PI / 2 + (i / Math.max(1, n - 1) - 0.5) * 2.6 + rnd(-0.25, 0.25), sp = rnd(2.4, 4.2);
+      const a = -Math.PI / 2 + (i / Math.max(1, n - 1) - 0.5) * 2.6 + rnd(-0.25, 0.25), sp = rnd(2.6, 4.4);
       this.flecks.push({ x: x + rnd(-3, 3), y: y + rnd(-3, 3), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: -i * 0.012, g });
     }
   }
@@ -416,16 +416,16 @@ export class Fx {
       const f = this.flecks[i], p = f.g && f.g.player;
       f.t += 1 / 60;
       if (f.t < 0) continue;
-      if (f.t < 0.35 || !p || p.dead) {
-        f.vx *= 0.88; f.vy = f.vy * 0.88 + 0.05;
+      if (f.t < 0.22 || !p || p.dead) {
+        f.vx *= 0.86; f.vy = f.vy * 0.86 + 0.05;
         if (f.t > 1 && (!p || p.dead)) { this.flecks.splice(i, 1); continue; }
       } else {
         const dx = p.x - f.x, dy = p.y - 18 - f.y, d = Math.hypot(dx, dy) || 1, sp = Math.hypot(f.vx, f.vy);
         if (d < Math.max(7, sp) || f.t > 1.6) { this.flecks.splice(i, 1); this.fleckLands(f, p); continue; }
         // steer: the part of the flight across the line to him dies away, so a fleck never orbits
         const ux = dx / d, uy = dy / d, along = f.vx * ux + f.vy * uy;
-        f.vx = ux * along + (f.vx - ux * along) * 0.8 + ux * 1.2; f.vy = uy * along + (f.vy - uy * along) * 0.8 + uy * 1.2;
-        const s2 = Math.hypot(f.vx, f.vy); if (s2 > 13) { f.vx *= 13 / s2; f.vy *= 13 / s2; }
+        f.vx = ux * along + (f.vx - ux * along) * 0.78 + ux * 1.5; f.vy = uy * along + (f.vy - uy * along) * 0.78 + uy * 1.5;
+        const s2 = Math.hypot(f.vx, f.vy); if (s2 > 12) { f.vx *= 12 / s2; f.vy *= 12 / s2; }
       }
       f.x += f.vx; f.y += f.vy;
     }
