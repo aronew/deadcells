@@ -78,7 +78,7 @@ await shot('04_skid');
 
 // ---------------------------------------------------------------- combat in the undercroft
 await flatSpot(); await step(5);
-await spawnEnemy('husk', 60); await spawnEnemy('husk', 110); await spawnEnemy('lunger', 150);
+await spawnEnemy('husk', 60, { gold: 6 }); await spawnEnemy('husk', 110, { gold: 6 }); await spawnEnemy('lunger', 150, { gold: 9 });
 await step(20);
 await shot('05_enemies_lineup');
 // combo: tap attack and capture at each hit

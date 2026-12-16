@@ -405,7 +405,8 @@ export class Hud {
     if (!framed) this.rect(x - 2, y - 2, w + 4, 10, '#05070b', 0.92);
     this.rect(x, y, w, bh, '#1a1216'); this.rect(x, y, w * this.bossLag, bh, '#f0e2b8'); this.rect(x, y, w * frac, bh, b.enraged ? '#ff7a2a' : '#c8402e'); this.rect(x, y, w * frac, 1.5, '#ff9a8a', 0.7);
     const marks = b.type === 'founder' ? [0.55] : [0.66, 0.33];
-    for (const m of marks) this.rect(x + w * m - 0.5, y - 1, 1, bh + 2, '#05070b');
+    // a phase mark under the STAGGERED word is left out while the word shows, so it does not cut a letter
+    for (const m of marks) if (!(b.stun > 0 && Math.abs(m - 0.5) * w < 26)) this.rect(x + w * m - 0.5, y - 1, 1, bh + 2, '#05070b');
     const pz = clamp(b.poise / b.def.poise, 0, 1);
     if (!b.stun && pz > 0.02) this.rect(x, y + bh - 1.5, w * pz, 1.5, GOLD, 0.9);
     // the frame's slot is source x 59..782, y 73..112; it is drawn so the slot wraps the bar
