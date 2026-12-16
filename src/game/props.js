@@ -1,5 +1,5 @@
 // Fixtures of the level: things you open, read, buy, break, walk through or just admire.
-import { clamp, rnd, TAU, lerp, rgba, mixHex } from '../core/util.js';
+import { clamp, rnd, TAU, lerp, rgba, mixHex, hexToRgb } from '../core/util.js';
 import { KIT, flicker } from '../world/decor.js';
 import { T } from '../world/tiles.js';
 import { BIOMES } from '../world/biomes.js';
@@ -7,9 +7,10 @@ import { diffStep, DIFFICULTY } from '../world/world.js';
 import { RARITY } from './items.js';
 import { LOOKS, poseIdle, drawFigure, drawWeapon, drawShield } from '../render/rig.js';
 import { dropBrass } from './entities.js';
-import { art, sprite, itemArtKey } from '../render/art.js';
+import { art, sprite, itemArtKey, makeCanvas } from '../render/art.js';
 import * as LAMP from '../render/lamps.js';
-import { dressArt, grandChestArt, fungusArt } from '../render/dress.js';
+import { dressArt, grandChestArt, fungusArt, decalArt } from '../render/dress.js';
+import { makeRamp, gradeCanvas } from '../render/background.js';
 
 // a lamp marker's mounts, tried in order, and the lamp on each (biomes.js `lamps` overrides it)
 const LAMPS = { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' };
@@ -18,6 +19,53 @@ const TREASURE_LAMPS = { order: ['wall', 'floor', 'hang'], hang: 'torch', wall: 
 const FURNACE_LAMPS = { order: ['floor', 'wall', 'hang'], hang: 'brazier', wall: 'brazier', floor: 'brazier' };
 // a lantern on a post out in the open (decor pass, a biome's outdoorLanterns)
 const POST_LAMPS = { order: ['floor'], floor: 'lantern' };
+// a lantern hung from the beams (decor pass, the Bellframe's HANG_LANTERNS)
+const HANG_LAMPS = { order: ['hang', 'wall'], hang: 'lantern', wall: 'torch' };
+
+// ---- the back props: the shadow each throws on the wall behind it, pixel-crisp. One standing on the
+// floor sits in a 1-px dark strip where it meets it (and a fainter one over it); one on the wall or
+// hung from the ceiling throws its own shape 2 px down and to the right.
+function backShadow(ctx, cv, sil, x, y, at, floorY) {
+  if (at === 'ground') {
+    const x0 = x + 1, w = cv.width - 2;
+    ctx.fillStyle = '#000000';
+    ctx.globalAlpha = 0.4; ctx.fillRect(x0 - 3, floorY - 1, w + 6, 1);
+    ctx.globalAlpha = 0.2; ctx.fillRect(x0 - 1, floorY - 2, w + 2, 1); ctx.fillRect(x0 - 5, floorY - 1, 2, 1); ctx.fillRect(x0 + w + 3, floorY - 1, 2, 1);
+    ctx.globalAlpha = 1;
+    return;
+  }
+  if (!sil) return;
+  ctx.globalAlpha = at === 'ceil' ? 0.3 : 0.36; ctx.drawImage(sil, x + 2, y + (at === 'ceil' ? 3 : 2)); ctx.globalAlpha = 1;
+}
+// The kit's painted pieces (arches, wall pieces, zone furniture) as back props: graded once per level
+// along a ramp of the biome's own colours (half greyed, so the painted wood, iron and stone still read)
+// and only a shade darker than painted, then lit like any prop, so the fog never ghosts them.
+const KIT_SET = ['hall', 'nave', 'ruins', 'works', 'forge'];
+const kitArts = new Map();
+function kitPieceArt(key, kitName, pal, scale, flip) {
+  let k = key;
+  if (key.startsWith('wall:')) { const kind = key.slice(5); k = null; for (const s of [kitName, ...KIT_SET]) if (art('wall/' + s + '_' + kind)) { k = 'wall/' + s + '_' + kind; break; } if (!k) return null; }
+  const id = k + '|' + scale + '|' + (flip ? 1 : 0) + '|' + pal.wall + pal.deep;
+  let a = kitArts.get(id);
+  if (a) return a;
+  const im = art(k); if (!im) return null;
+  const w = Math.max(1, Math.round(im.width * scale)), h = Math.max(1, Math.round(im.height * scale));
+  const c = makeCanvas(w, h), x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  if (flip) { x.translate(w, 0); x.scale(-1, 1); }
+  x.drawImage(im, 0, 0, w, h);
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  const g = (hx) => { const [r, gg, b] = hexToRgb(hx), l = Math.round(0.299 * r + 0.587 * gg + 0.114 * b); return mixHex(hx, '#' + [l, l, l].map((v) => v.toString(16).padStart(2, '0')).join(''), 0.5); };
+  const wl = pal.wallLo || pal.wall, wh = pal.wallHi || pal.wall;
+  gradeCanvas(c, makeRamp([g(pal.deep), g(wl), g(pal.wall), g(wh), g(mixHex(wh, pal.torch || '#ffb060', 0.35))]), 0.45);
+  x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.1; x.fillStyle = '#000000'; x.fillRect(0, 0, w, h);
+  x.globalAlpha = 1; x.globalCompositeOperation = 'source-over';
+  const s = makeCanvas(w, h), sx = s.getContext('2d');
+  sx.drawImage(c, 0, 0); sx.globalCompositeOperation = 'source-in'; sx.fillStyle = '#000000'; sx.fillRect(0, 0, w, h);
+  a = { cv: c, sil: s, w, h };
+  kitArts.set(id, a);
+  return a;
+}
 
 // Small picture of an item, centred on (x, y). Used in the world and on the HUD.
 export function drawItemIcon(ctx, item, x, y, s = 1) {
@@ -191,13 +239,14 @@ const PROP_TYPES = {
       const L = g.level, V = (L.biomeDef && L.biomeDef.visuals) || {};
       p.color = V.warm || g.palette.torch;
       p.phase = s.phase ?? (p.x * 0.37 + p.y * 0.11) % TAU; p.flick = s.flicker ?? true; p.seed = (p.x * 0.13 + p.y * 0.07) % 10; p.dim = s.dim ?? 1;
-      const lamps = s.kit === 'treasure' ? TREASURE_LAMPS : s.kit === 'furnace' ? FURNACE_LAMPS : s.kit === 'post' ? POST_LAMPS : (V.lamps || LAMPS);
+      const lamps = s.kit === 'treasure' ? TREASURE_LAMPS : s.kit === 'furnace' ? FURNACE_LAMPS : s.kit === 'post' ? POST_LAMPS : s.kit === 'lantern' ? HANG_LAMPS : (V.lamps || LAMPS);
       // what the marker could be fixed to
       let ceil = 0, wall = 0, wx = 0, floor = 0;
       for (let k = 1; k <= 8 && !ceil; k++) if (L.solidAtPx(p.x, p.y - k * T)) ceil = (Math.floor((p.y - k * T) / T) + 1) * T;
       for (const side of [-1, 1]) for (let k = 1; k <= 2 && !wall; k++) if (L.solidAtPx(p.x + side * k * T, p.y - 8)) { wall = side; wx = side > 0 ? Math.floor((p.x + side * k * T) / T) * T : (Math.floor((p.x + side * k * T) / T) + 1) * T; }
       for (let k = 0; k <= 6 && !floor; k++) if (L.solidAtPx(p.x, p.y + k * T) && !L.solidAtPx(p.x, p.y + (k - 1) * T)) floor = Math.floor((p.y + k * T) / T) * T;
-      const can = { hang: !!ceil, wall: !!wall, floor: !!floor };
+      // (in a fight lane nothing stands on the floor: decor pass, noFloor)
+      const can = { hang: !!ceil, wall: !!wall, floor: !!floor && !s.noFloor };
       p.mount = lamps.order.find((m) => can[m]) || (floor ? 'floor' : ceil ? 'hang' : 'free');
       p.lamp = lamps[p.mount] || 'lantern';
       p.ceil = ceil; p.wall = p.mount === 'wall' ? wall : 0; p.wx = wx; p.floor = floor;
@@ -666,19 +715,27 @@ const PROP_TYPES = {
     interact: (p, g) => g.openChest(p),
     light: (p) => (p.opened ? null : { x: p.x, y: p.y - (p.grand ? 30 : 8), r: p.grand ? 84 : 64, color: p.cursed ? '#ff5a8a' : '#e0a83a', i: 1.4 }),
   },
-  // A biome's own fixture (decor pass, world/decor.js DRESS): a picture from render/dress.js on the props
-  // layer, lit by the scene, under the actors. Some drip; a crucible glows.
+  // A biome's own fixture (decor pass, world/decor.js DRESS) or one of the wall's features (FEATURES): a
+  // picture from render/dress.js on the props layer, lit by the scene, under the actors, with its shadow on
+  // the wall. Some drip; a crucible glows.
   dress: {
     init: (p, s) => {
       p.dk = s.kind; p.seed = s.seed || 0; p.flip = !!s.flip; p.drips = [];
-      const a = dressArt(p.dk, p.seed, p.flip);
-      if (a) { p.w = a.w; p.h = a.h; p.box = [p.x + a.dx - 4, p.y + a.dy - 4, a.w + 10, a.h + 40]; p.spec = a.spec; }
+      p.o = s.sz || s.mat ? { sz: s.sz, mat: s.mat, gilt: s.gilt } : null;
+      p.ax = p.x; p.ay = p.y;
+      const a = p.a = dressArt(p.dk, p.seed, p.flip, p.o);
+      if (a) {
+        p.w = a.w; p.h = a.h; p.box = [p.x + a.dx - 6, p.y + a.dy - 4, a.w + 14, a.h + 40]; p.spec = a.spec;
+        p.sil = a.spec.at === 'ground' ? null : a.sil();
+        // a tall piece is culled by its middle, so it shows while any of it is on screen
+        if (a.h > 80) p.y = p.ay + a.dy + a.h / 2;
+      }
     },
     update: (p, g, dt) => {
       const D = p.spec && p.spec.drip; if (!D) return;
       // a drop gathers, falls to the floor below and is gone
       if (Math.random() < dt * 0.9) {
-        const dx = D.x[Math.floor(Math.random() * D.x.length)] * (p.flip ? -1 : 1), x = p.x + dx, y = p.y + D.y;
+        const dx = D.x[Math.floor(Math.random() * D.x.length)] * (p.flip ? -1 : 1), x = p.ax + dx, y = p.ay + D.y;
         let floor = y + 4; while (floor < y + 400 && !g.level.solidAtPx(x, floor)) floor += 4;
         p.drips.push({ x: Math.round(x), y, vy: 0, end: Math.floor(floor / 4) * 4, hang: 0.5 + Math.random() * 0.6 });
       }
@@ -686,16 +743,76 @@ const PROP_TYPES = {
       p.drips = p.drips.filter((d) => d.y < d.end);
     },
     draw: (p, ctx) => {
-      const a = dressArt(p.dk, p.seed, p.flip); if (!a) return;
-      ctx.drawImage(a.cv, Math.round(p.x) + a.dx, Math.round(p.y) + a.dy);
+      const a = p.a; if (!a) return;
+      const x = Math.round(p.ax) + a.dx, y = Math.round(p.ay) + a.dy;
+      backShadow(ctx, a.cv, p.sil, x, y, a.spec.at, Math.round(p.ay));
+      ctx.drawImage(a.cv, x, y);
       const G = a.spec.glow;
       if (G) {
         const k = 0.75 + Math.sin(p.t * 3.1) * 0.15 + Math.sin(p.t * 7.3) * 0.08;
-        glowDisc(ctx, p.x, p.y + G.y, 9, '#ffb050', 0.16 * k);
+        glowDisc(ctx, p.ax, p.ay + G.y, 9, '#ffb050', 0.16 * k);
       }
       for (const d of p.drips) { ctx.fillStyle = '#b8e0ee'; ctx.globalAlpha = 0.85; ctx.fillRect(d.x, Math.round(d.y), 1, d.hang > 0 ? 1 : 2); ctx.globalAlpha = 1; }
     },
-    light: (p) => { const G = p.spec && p.spec.glow; return G ? { x: p.x, y: p.y + G.y, r: G.r, color: G.color, i: flicker(G.i, p.t, p.seed), flame: true } : null; },
+    light: (p) => { const G = p.spec && p.spec.glow; return G ? { x: p.ax, y: p.ay + G.y, r: G.r, color: G.color, i: flicker(G.i, p.t, p.seed), flame: true } : null; },
+  },
+  // One of the kit's painted pieces as a back prop (decor pass): an arch or alcove standing on the floor,
+  // a niche, tapestry, shelf or pipes on the wall, a statue or grave.
+  kitpiece: {
+    init: (p, s, g) => {
+      p.key = s.key; p.at = s.at || 'ground'; p.flip = !!s.flip; p.scale = s.scale || 1; p.ax = p.x; p.ay = p.y;
+      p.pal = g.palette; p.kitName = (g.palette && g.palette.kit) || 'hall';
+      p.box = [p.x - 60, p.y - (p.at === 'ground' ? 180 : 60), 120, p.at === 'ground' ? 190 : 120];
+      if (p.at === 'ground') p.y = p.ay - 60;
+    },
+    draw: (p, ctx) => {
+      const a = p.a || (p.a = kitPieceArt(p.key, p.kitName, p.pal, p.scale, p.flip)); if (!a) return;
+      // standing: bottom centre on the floor (2 px into it, as the renderer set them); on the wall: centred
+      const x = Math.round(p.ax - a.w / 2), y = p.at === 'ground' ? Math.round(p.ay) + 2 - a.h : Math.round(p.ay - a.h / 2);
+      if (p.at === 'ground') backShadow(ctx, { width: a.w + 2 }, null, x - 1, y, 'ground', Math.round(p.ay));
+      else { ctx.globalAlpha = 0.36; ctx.drawImage(a.sil, x + 2, y + 2); ctx.globalAlpha = 1; }
+      ctx.drawImage(a.cv, x, y);
+    },
+  },
+  // A mark on the back wall (decor pass, the biome's DECALS): spalled stone, a crack, damp, soot...
+  decal: {
+    init: (p, s) => { p.dk = s.kind; p.seed = s.seed || 0; p.dw = s.w || 3; p.dh = s.h || 3; p.box = [p.x - p.dw * 12 - 4, p.y - p.dh * 12 - 4, p.dw * 24 + 8, p.dh * 24 + 8]; },
+    draw: (p, ctx, g) => {
+      const a = p.a || (p.a = decalArt(p.dk, p.seed, p.dw, p.dh, g.palette || {}));
+      ctx.drawImage(a.cv, Math.round(p.x - a.w / 2), Math.round(p.y - a.h / 2));
+    },
+  },
+  // The Bellfounder's furnace mouths (decor pass, its boss arena): a brick housing 3x2 cells with the fire
+  // in its mouth, sparks going up, and its own light, a brazier's 200 / 2, flickering.
+  furnaceMouth: {
+    init: (p, s) => {
+      p.seed = s.seed || 0; p.flip = !!s.flip; p.phase = s.phase || 0;
+      p.a = dressArt('furnace', p.seed, p.flip);
+      p.mx = p.x + (p.flip ? -2 : 2); p.my = p.y - 16;
+      p.box = [p.x - 50, p.y - 90, 100, 100];
+    },
+    update: (p, g) => { if (Math.random() < 0.22) g.fx.part({ x: p.mx + rnd(-12, 12), y: p.my - 8, vx: rnd(-8, 8), vy: -rnd(24, 60), life: 0.9, max: 0.9, size: 1.3, color: '#ffb050', gravity: -24, drag: 1, glow: true, shrink: true }); },
+    draw: (p, ctx) => {
+      const a = p.a; if (!a) return;
+      const x = Math.round(p.x) + a.dx, y = Math.round(p.y) + a.dy;
+      backShadow(ctx, a.cv, null, x, y, 'ground', Math.round(p.y));
+      ctx.drawImage(a.cv, x, y);
+      const k = 0.78 + Math.sin(p.t * 5.3 + p.phase) * 0.12 + Math.sin(p.t * 11.7 + p.phase * 2) * 0.06;
+      glowDisc(ctx, p.mx, p.my + 2, 16, '#ff9a3a', 0.26 * k);
+    },
+    light: (p) => ({ x: p.mx, y: p.my - 6, r: KIT.light.brazier.r, color: '#ff8a3a', i: flicker(KIT.light.brazier.i - 0.25, p.t, p.phase), flame: true }),
+  },
+  // and the casting pit in its floor, metal still glowing in the mould's mouth: a light of 160 / 2 at its lip
+  mouldPit: {
+    init: (p, s) => { p.seed = s.seed || 0; p.a = dressArt('mouldpit', p.seed, false); p.box = [p.x - 70, p.y - 60, 140, 70]; },
+    update: (p, g) => { if (Math.random() < 0.1) g.fx.part({ x: p.x + rnd(-44, 44), y: p.y - 6, vx: rnd(-4, 4), vy: -rnd(10, 30), life: 1.1, max: 1.1, size: 1.1, color: '#ff9a3a', gravity: -10, drag: 1, glow: true, shrink: true }); },
+    draw: (p, ctx) => {
+      const a = p.a; if (!a) return;
+      ctx.drawImage(a.cv, Math.round(p.x) + a.dx, Math.round(p.y) + a.dy);
+      const k = 0.8 + Math.sin(p.t * 2.2) * 0.12;
+      for (const dx of [-30, 0, 30]) glowDisc(ctx, p.x + dx, p.y - 5, 12, '#ff8a3a', 0.16 * k);
+    },
+    light: (p) => ({ x: p.x, y: p.y - 6, r: 160, color: '#ff8a3a', i: 1.84 + Math.sin(p.t * 2.2) * 0.16, flame: true }),
   },
   scroll: {
     init: (p) => { p.w = 18; p.h = 30; p.used = false; p.icon = 'scroll'; },

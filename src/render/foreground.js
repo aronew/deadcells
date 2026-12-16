@@ -321,6 +321,8 @@ export class Foreground {
     this.rects = []; this.soft = []; this.actors = []; this.uses = [];
     this.scratch = makeCanvas(8, 8);
     this.place(level, kit, !!BAND[id]);
+    // the treasure rooms (decor pass): nothing hangs or stands in front of the chest
+    this.quiet = (level.decor && level.decor.treasure) || [];
     // doors and ladder tops, from the decor pass's cell flags, as world rects
     this.fixed = [];
     const D = level.decor;
@@ -439,7 +441,8 @@ export class Foreground {
     this.buildMask(g, ox, oy, vw, vh);
     this.lights = lights || [];
     this.ox = ox; this.oy = oy;
-    const cx = ox + vw / 2;
+    const cx = ox + vw / 2, cy = oy + vh / 2;
+    const calm = this.quiet.some((q) => cx > q.x0 && cx < q.x1 && cy > q.y0 - vh * 0.25 && cy < q.y1 + vh * 0.25);
     const at = (p) => Math.round((p.wx - cx) * p.k + vw / 2 - p.w / 2);
     ctx.save();
     ctx.imageSmoothingEnabled = false; ctx.globalCompositeOperation = 'source-over';
@@ -451,9 +454,10 @@ export class Foreground {
     // the one already showing keeps its place
     tall.sort((a, b) => b[0].a - a[0].a);
     for (const [p, x] of tall) {
+      if (calm) { p.a = 0; continue; }
       const strict = this.hits(this.rects, x, 0, p.w, vh) || this.hits(this.uses, x, 0, p.w, vh, 4 * T);
       const clear = !strict && !this.hits(this.rects, x, 0, p.w, vh, MARGIN) && !this.hits(this.uses, x, 0, p.w, vh, 4 * T + MARGIN) && shown === 0;
-      let want = clear ? 1 : 0;
+      let want = clear && !calm ? 1 : 0;
       if (want && this.hits(this.actors, x, 0, p.w, vh)) want = FADE;
       p.a = strict ? 0 : step(p.a, want, want < p.a ? FADE_STEP : 0.05);
       if (p.a <= 0.01) continue;
@@ -464,12 +468,12 @@ export class Foreground {
     // ---- hanging pieces, from above the top edge, only under a ceiling
     for (const p of this.top) {
       const x = at(p);
-      if (x > vw + 10 || x + p.w < -10) { p.lift = p.len + 8; continue; }
+      if (calm || x > vw + 10 || x + p.w < -10) { p.lift = p.len + 8; continue; }
       const pic = this.art(p, vh); if (!pic) continue;
       const roof = this.roofOver(x, x + p.w), soft = this.roofOver(x - MARGIN, x + p.w + MARGIN, MARGIN, MARGIN * 2);
       const ceil = this.ceilingAt(x + p.w / 2, ox, oy, vh);
       let want = Math.max(0, p.len - soft);
-      if (!ceil) want = p.len + 8;
+      if (!ceil || calm) want = p.len + 8;
       p.lift = step(p.lift, want, 4);
       p.lift = Math.max(p.lift, p.len - roof);
       const bottom = p.len - p.lift;
