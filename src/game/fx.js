@@ -326,7 +326,7 @@ export class Fx {
   // on a grid into 6-12 pieces of at least 4x4 px, each with its own dark outline, that fly with spin
   // (up to 0.3 rad a frame) under the kit's gravity (0.35 px a frame squared), each thrown so it lands 15-21
   // frames later; they bounce once (restitution 0.3), lie still and fade out on the floor over 0.4 s. With
-  // them a 2 px shock ring that grows from 8 to 40 px, spark streaks in the colour of the weapon that did it,
+  // them a 3 px shock ring that grows from 8 to 40 px, spark streaks in the colour of the weapon that did it,
   // and a white flash of light (110 px, 80%, 0.12 s). Returns the middle of the body, where its gold bursts out.
   gib(e, g, tint) {
     const sc = e.scale || 1, W = Math.min(256, Math.ceil(Math.max(48, e.w * 3.2) * sc)), H = Math.min(256, Math.ceil((e.h * 1.7 + 24) * sc));
@@ -406,8 +406,9 @@ export class Fx {
     }
     G.blood = e.def.blood || '#9de8d8';
     this.gibs.push(G);
-    // the shock of it: one crisp 2 px ring, streaks in the colour of what did it, a white flash of light
-    this.ring(mx, my, { r0: big ? 12 : 8, r: big ? 64 : 40, color: '#ffffff', life: 0.1, width: 2, ease: 2, real: true });
+    // the shock of it: one crisp ring (3 px, 4 for the big, thinning as it grows), streaks in the colour of what
+    // did it, a white flash of light
+    this.ring(mx, my, { r0: big ? 12 : 8, r: big ? 64 : 40, color: '#ffffff', life: 0.1, width: big ? 4 : 3, ease: 2, real: true });
     this.sparks(mx, my, -Math.PI / 2, big ? 10 : 8, tint || G.blood, { spread: 5, speed: 1.15 });
     this.light(mx, my, { r: 110, color: '#ffffff', life: 0.12, a: 0.8, kill: true });
     return { x: mx, y: my };
@@ -422,8 +423,9 @@ export class Fx {
     if (!(gold > 0)) return;
     const n = Math.min(gold, clamp(Math.round(gold / 2), 3, 10)), base = Math.floor(gold / n), extra = gold - base * n;
     for (let i = 0; i < n; i++) {
-      const a = -Math.PI / 2 + (n > 1 ? i / (n - 1) - 0.5 : 0) * (Math.PI * 2 / 3) + rnd(-0.1, 0.1), sp = rnd(3, 5);
-      this.flecks.push({ x: x + rnd(-3, 3), y: y + rnd(-3, 3), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: -(i % 3) / 60, age: 0, g, v: base + (i < extra ? 1 : 0) });
+      // fanned out round the middle of the body along the way each will fly, so they never start in a heap
+      const a = -Math.PI / 2 + (n > 1 ? i / (n - 1) - 0.5 : 0) * (Math.PI * 2 / 3) + rnd(-0.1, 0.1), sp = rnd(3, 5), r0 = rnd(3, 8);
+      this.flecks.push({ x: x + Math.cos(a) * r0, y: y + Math.sin(a) * r0 + 4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: -(i % 3) / 60, age: 0, g, v: base + (i < extra ? 1 : 0) });
     }
   }
   // gold paid at once: the flecks still in the air (and the bodies about to burst) when the level goes

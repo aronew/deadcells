@@ -278,8 +278,10 @@ export function drawImpacts(ctx, fx) {
 
 // ------------------------------------------------------------------ particles
 // squares, spark streaks along their velocity, one-pixel motes, coin glints, and dust puffs that swell
-// and thin out by dithering (a solid core with a broken rim, then a checker, then one pixel in four)
+// and break up: a solid disc with a ragged rim, then torn into clumps of 2x2 px, then a few last clumps
+// (an irregular scatter, never a regular checker, which reads as a transparency grid)
 const puffs = new Map();
+const clump = (x, y, r) => { let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(r + 7, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 function puffSprite(r, color, lv) {
   const key = r + color + lv;
   let c = puffs.get(key);
@@ -288,9 +290,9 @@ function puffSprite(r, color, lv) {
     for (let py = 0; py < D; py++) for (let px = 0; px < D; px++) {
       const dx = px - r, dy = py - r, d = Math.hypot(dx, dy);
       if (d > r + 0.3) continue;
-      if (lv === 0 && d > r - 1 && r > 2 && ((px + py) & 1)) continue;
-      if (lv === 1 && ((px + py) & 1)) continue;
-      if (lv === 2 && ((px & 1) || (py & 1))) continue;
+      if (lv === 0 && d > r - 1 && r > 2 && clump(px, py, r) < 0.4) continue;
+      if (lv === 1 && clump(px >> 1, py >> 1, r) < 0.45) continue;
+      if (lv === 2 && clump(px >> 1, py >> 1, r) < 0.78) continue;
       x.fillStyle = (dx + dy < -r * 0.5) ? lite : color; x.fillRect(px, py, 1, 1);
     }
     puffs.set(key, c);
