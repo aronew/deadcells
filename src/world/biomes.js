@@ -117,8 +117,8 @@ export const BIOMES = {
     elite: 'tallow', guardianSigil: 'breaker',
     palette: {
       sky: ['#0a300e', '#2a8216', '#92d82a'], layers: ['#4aa41f', '#226c14', '#12460e'], shaft: '#ccff80', haze: '#9ee84c', kit: 'works',
-      wall: '#103a10', wallHi: '#1b5618', wallLo: '#0a290a', deep: '#041304',
-      stone: '#0b0d12', brick: '#1c212b', rim: '#b6f23e', torch: '#ff8c3c', glow: '#9dff6a', accent: '#9dff6a', motes: 'spores', liquid: '#7fe02a',
+      wall: '#163630', wallHi: '#244a36', wallLo: '#0e2624', deep: '#041214',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#c8e85a', torch: '#e8c860', glow: '#9dff6a', accent: '#9dff6a', motes: 'spores', liquid: '#7fe02a',
     },
     music: { root: 47, scale: 'phrygian', bpm: 78 },
   },
@@ -133,8 +133,8 @@ export const BIOMES = {
     roster: [],
     palette: {
       sky: ['#2e081a', '#a01c2e', '#ff6c3a'], layers: ['#d84a2a', '#8c1c22', '#521018'], shaft: '#ffb070', haze: '#ff7a48', kit: 'forge',
-      wall: '#48101c', wallHi: '#641828', wallLo: '#320b15', deep: '#150508',
-      stone: '#0b0d12', brick: '#1c212b', rim: '#ff9848', torch: '#ffd070', glow: '#ff7a2a', accent: '#ff8a3a', motes: 'embers',
+      wall: '#401424', wallHi: '#5a1c2c', wallLo: '#2c0e1e', deep: '#120612',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#ff9848', torch: '#ffc060', glow: '#ff7a2a', accent: '#ff8a3a', motes: 'embers',
     },
     music: { root: 45, scale: 'phrygian', bpm: 132, boss: true },
   },
@@ -167,9 +167,9 @@ export const BIOMES = {
     ],
     elite: 'thrall',
     palette: {
-      sky: ['#380c0e', '#b22e14', '#ff8e2c'], layers: ['#dc581c', '#8c2412', '#54150e'], shaft: '#ffc878', haze: '#ff8642', kit: 'forge',
-      wall: '#4c1610', wallHi: '#681f15', wallLo: '#360f0c', deep: '#170706',
-      stone: '#0b0d12', brick: '#1c212b', rim: '#ffa642', torch: '#ffd070', glow: '#ff6a1a', accent: '#ff8a3a', motes: 'embers',
+      sky: ['#090c10', '#222a30', '#c8561a'], layers: ['#4a545a', '#2a3238', '#161c22'], shaft: '#ffb070', haze: '#6a747a', kit: 'forge',
+      wall: '#1c272e', wallHi: '#29363e', wallLo: '#131b21', deep: '#05080b',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#ff9a4a', torch: '#ff8a2a', glow: '#ff7a1a', accent: '#ff7a1a', motes: 'embers',
     },
     music: { root: 48, scale: 'harmonic', bpm: 104 },
   },
@@ -201,7 +201,7 @@ export const BIOMES = {
     elite: 'chanter',
     palette: {
       sky: ['#1e0b58', '#6a2cca', '#c46ef2'], layers: ['#9c54e2', '#5c26aa', '#391772'], shaft: '#e6baff', haze: '#ca94ff', kit: 'nave',
-      wall: '#2d1366', wallHi: '#3f1c88', wallLo: '#1f0d4a', deep: '#0c0524',
+      wall: '#2a1e52', wallHi: '#3a2a6e', wallLo: '#1c1440', deep: '#0a0820',
       stone: '#0b0d12', brick: '#1c212b', rim: '#f48ee2', torch: '#ffd27a', glow: '#c08aff', accent: '#c08aff', motes: 'dust',
     },
     music: { root: 49, scale: 'aeolian', bpm: 88 },
@@ -267,7 +267,7 @@ export const BIOMES = {
     ],
     elite: 'lunger',
     palette: {
-      sky: ['#0c0a26', '#3c2a6a', '#9a86c8'], layers: ['#6a5a9a', '#3e3270', '#231c48'], shaft: '#d8d0ff', haze: '#a898d8', kit: 'ruins', orb: '#f0ecff', stars: true,
+      sky: ['#0c0a26', '#342660', '#6a5a92'], layers: ['#54487e', '#2e2658', '#16122e'], shaft: '#d8d0ff', haze: '#6e6290', kit: 'ruins', orb: '#f0ecff', stars: true,
       wall: '#262046', wallHi: '#332a5c', wallLo: '#1a1634', deep: '#0a0818',
       stone: '#0b0d12', brick: '#1c212b', rim: '#c8baff', torch: '#ffc070', glow: '#b8a8ff', accent: '#c8b0ff', motes: 'feathers',
     },
@@ -352,8 +352,8 @@ export const BIOMES = {
     roster: [],
     palette: {
       sky: ['#0a1018', '#2e4a5e', '#8aa8b8'], layers: ['#5a7a8a', '#34505e', '#1e3240'], shaft: '#d0e4f0', haze: '#90b0c0', kit: 'works',
-      wall: '#1a2630', wallHi: '#243440', wallLo: '#121a22', deep: '#06090c',
-      stone: '#0b0d12', brick: '#1c212b', rim: '#c0d8e8', torch: '#ffb860', glow: '#9ec0d8', accent: '#d8b45a', motes: 'dust',
+      wall: '#1e252c', wallHi: '#2a333c', wallLo: '#141a20', deep: '#06090c',
+      stone: '#0b0d12', brick: '#1c212b', rim: '#d0dce6', torch: '#ffc35a', glow: '#9ec0d8', accent: '#d8b45a', motes: 'dust',
     },
     music: { root: 43, scale: 'phrygian', bpm: 128, boss: true },
   },
@@ -475,10 +475,17 @@ for (const [id, v] of Object.entries(VISUALS)) if (BIOMES[id]) BIOMES[id].visual
 //            cross hue so a scene is never one colour: its shadows, mids and highlights sit 80-140 deg
 //            apart. Backdrops take it at `grade`, the back walls and the rock at the kit's playfield /
 //            front-wall 0.4, characters never.
+//   gradePlay how far the back walls are pulled onto the ramp when baked (the kit's playfield 0.4 by
+//            default; more for the biomes whose walls are painted in one hue)
+//   lightGrade / lightGradeHi  how far the light map leans to the ramp at its brightness, in the shadows
+//            and in the brightest pools (lighting.js grade)
+//   ambientLuma the ambient's brightness (lighting.js, 0.21 by default; a boss room's bossAmbient 0.42)
 //   shadow   the hue the ambient leans to (the ramp's dark end), shadowK how far
 //   warm     the colour of the biome's flames, pulled toward the ramp's highlight end
 //   accent   one complementary accent light, a small glowing thing on the walls and floors (props.js
-//            'glim'): its kind and colour
+//            'glim'): its kind and colour, and optionally a bigger pool (r, i) and more a room (cells
+//            of room per accent, max)
+//   outdoorLanterns  a lantern on a post every n cells along the floors out in the open (decor pass)
 //   lamps    the mounts a template's lamp marker tries, in order (hang from a ceiling, on a wall, on the
 //            floor below), and what stands on each: the kit's presets, lantern 200/1.8 (swinging), torch
 //            160/2, candle 115/4, brazier 200/2
@@ -487,23 +494,33 @@ const LIGHTS = {
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
   rookery: { ramp: ['#2a1838', '#5a2a4a', '#a04a5a', '#e08a6a', '#ffd8a0'], grade: 0.6, shadow: '#3a2050', warm: '#ffc070', accent: { kind: 'crystal', color: '#6ae0d8' },
     lamps: { order: ['wall', 'floor', 'hang'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },
-  sump: { ramp: ['#0b1a22', '#15383c', '#2f5a35', '#6b8a3a', '#d8d27a'], grade: 0.8, shadow: '#0b2a36', warm: '#ffb24a', accent: { kind: 'fungus', color: '#ff4ad8' },
+  // teal shadows, moss mids, a sickly yellow where the lanterns hang, and big magenta fungus pools
+  sump: { ramp: ['#0b1a22', '#103a40', '#2f5a35', '#7a8a36', '#d8d27a'], grade: 0.8, gradePlay: 0.55, shadow: '#0a2c3a', warm: '#e8d070',
+    accent: { kind: 'fungus', color: '#ff4ad8', r: 210, i: 2.2, cells: 120, max: 4 },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
-  founder: { ramp: ['#1e0a1e', '#4a1020', '#8a2a1a', '#d0662a', '#ffc070'], grade: 0.7, shadow: '#2a0c2a', warm: '#ffb050', accent: { kind: 'coolant', color: '#3ad8ff' },
+  // plum in the shadows, oxblood, orange, a pale gold at the heart of the fire
+  founder: { ramp: ['#140a1e', '#4a1a22', '#9a3a20', '#e08a3a', '#ffe39a'], grade: 0.7, gradePlay: 0.5, shadow: '#2a1240', warm: '#ffa040',
+    accent: { kind: 'coolant', color: '#3ad8ff' },
     lamps: { order: ['floor', 'wall', 'hang'], hang: 'torch', wall: 'torch', floor: 'brazier' } },
-  foundry: { ramp: ['#2a1424', '#5a1a1a', '#a04a1e', '#e08a2a', '#ffd86a'], grade: 0.7, shadow: '#2e1430', warm: '#ffb040', accent: { kind: 'coolant', color: '#3ae8ff' },
+  // soot and blue-grey iron, lit by slag: orange pools on cold metal
+  foundry: { ramp: ['#0d1318', '#26323a', '#5a6a6e', '#c07a44', '#ffc27a'], grade: 0.7, gradePlay: 0.55, shadow: '#16283a', warm: '#ff7a1a', lightGradeHi: 0.1,
+    accent: { kind: 'coolant', color: '#ff7a1a' },
     lamps: { order: ['floor', 'hang', 'wall'], hang: 'torch', wall: 'torch', floor: 'brazier' } },
-  reliquary: { ramp: ['#121634', '#34245e', '#663a78', '#a87088', '#ecd090'], grade: 0.8, shadow: '#1c1a50', warm: '#ffd27a', accent: { kind: 'crystal', color: '#6af0c8' },
+  // indigo shadows, violet and rose mids, candle gold
+  reliquary: { ramp: ['#101838', '#2c2a64', '#6a3a7a', '#b8708a', '#f0d490'], grade: 0.8, gradePlay: 0.5, shadow: '#141e58', warm: '#ffd27a', accent: { kind: 'crystal', color: '#6af0c8' },
     lamps: { order: ['floor', 'wall', 'hang'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
   chandlery: { ramp: ['#1a1428', '#3e2418', '#7a4a1e', '#c8842e', '#ffe0a0'], grade: 0.8, shadow: '#20203e', warm: '#ffd070', accent: { kind: 'ghost', color: '#7ab0ff' },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
-  gallows: { ramp: ['#0e0c26', '#2a2450', '#4e4478', '#8a7aa8', '#ead2b8'], grade: 0.6, shadow: '#1c1848', warm: '#ffb060', accent: { kind: 'brazier', color: '#ff7a3a' },
-    lamps: { order: ['wall', 'floor', 'hang'], hang: 'lantern', wall: 'torch', floor: 'torch' } },
+  // a storm-dark sky with a value anchor low, warm lanterns on the walk (posts in the open, decor pass)
+  gallows: { ramp: ['#08061a', '#221c44', '#4a3e70', '#8a7898', '#f0c890'], grade: 0.6, shadow: '#141038', warm: '#ffa850', accent: { kind: 'brazier', color: '#ff7a3a' },
+    outdoorLanterns: 12,
+    lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
   weir: { ramp: ['#08182a', '#0e3446', '#1e6a6a', '#5aa890', '#d8ecc0'], grade: 0.8, shadow: '#0a1e3a', warm: '#ffb060', accent: { kind: 'brazier', color: '#ff8a4a' },
     lamps: { order: ['hang', 'floor', 'wall'], hang: 'lantern', wall: 'torch', floor: 'lantern' } },
   scriptorium: { ramp: ['#1c1020', '#3e2014', '#74401e', '#c08048', '#f8e0b0'], grade: 0.8, shadow: '#24183a', warm: '#ffd080', accent: { kind: 'ghost', color: '#5ad0e0' },
     lamps: { order: ['wall', 'floor', 'hang'], hang: 'chandelier', wall: 'candle', floor: 'candle' } },
-  gaol: { ramp: ['#0c1018', '#1e2a36', '#3e4e5a', '#7a8478', '#e0c898'], grade: 0.8, shadow: '#141e30', warm: '#ffa848', accent: { kind: 'brazier', color: '#ff7a30' },
+  // cold slate under sodium-yellow lamps
+  gaol: { ramp: ['#0c1116', '#1c242c', '#3c4854', '#6d7a86', '#ffd98a'], grade: 0.8, gradePlay: 0.55, shadow: '#101c2c', warm: '#ffc35a', accent: { kind: 'brazier', color: '#ff7a30' },
     lamps: { order: ['wall', 'floor', 'hang'], hang: 'torch', wall: 'torch', floor: 'torch' } },
   bellframe: { ramp: ['#0c1028', '#1e2c50', '#3e5478', '#8a8a86', '#f0d8a0'], grade: 0.8, shadow: '#141c44', warm: '#ffc060', accent: { kind: 'brazier', color: '#ff9a40' },
     lamps: { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'brazier' } },

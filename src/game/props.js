@@ -13,6 +13,10 @@ import * as LAMP from '../render/lamps.js';
 // a lamp marker's mounts, tried in order, and the lamp on each (biomes.js `lamps` overrides it)
 const LAMPS = { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch', floor: 'lantern' };
 const TREASURE_LAMPS = { order: ['wall', 'floor', 'hang'], hang: 'torch', wall: 'torch', floor: 'torch' };
+// the boss arena's furnace mouths (decor pass): braziers on its floor at either end
+const FURNACE_LAMPS = { order: ['floor', 'wall', 'hang'], hang: 'brazier', wall: 'brazier', floor: 'brazier' };
+// a lantern on a post out in the open (decor pass, a biome's outdoorLanterns)
+const POST_LAMPS = { order: ['floor'], floor: 'lantern' };
 
 // Small picture of an item, centred on (x, y). Used in the world and on the HUD.
 export function drawItemIcon(ctx, item, x, y, s = 1) {
@@ -175,8 +179,8 @@ const PROP_TYPES = {
     init: (p, s, g) => {
       const L = g.level, V = (L.biomeDef && L.biomeDef.visuals) || {};
       p.color = V.warm || g.palette.torch;
-      p.phase = s.phase ?? (p.x * 0.37 + p.y * 0.11) % TAU; p.flick = s.flicker ?? true; p.seed = (p.x * 0.13 + p.y * 0.07) % 10;
-      const lamps = s.kit === 'treasure' ? TREASURE_LAMPS : (V.lamps || LAMPS);
+      p.phase = s.phase ?? (p.x * 0.37 + p.y * 0.11) % TAU; p.flick = s.flicker ?? true; p.seed = (p.x * 0.13 + p.y * 0.07) % 10; p.dim = s.dim ?? 1;
+      const lamps = s.kit === 'treasure' ? TREASURE_LAMPS : s.kit === 'furnace' ? FURNACE_LAMPS : s.kit === 'post' ? POST_LAMPS : (V.lamps || LAMPS);
       // what the marker could be fixed to
       let ceil = 0, wall = 0, wx = 0, floor = 0;
       for (let k = 1; k <= 8 && !ceil; k++) if (L.solidAtPx(p.x, p.y - k * T)) ceil = (Math.floor((p.y - k * T) / T) + 1) * T;
@@ -237,8 +241,8 @@ const PROP_TYPES = {
       if (f) { p.fx = f.x; p.fy = f.y; }
     },
     light: (p) => {
-      const P = p.preset;
-      return { x: p.fx, y: p.fy, r: P.r, color: p.color, i: p.flick ? flicker(P.i, p.t, p.phase) : P.i, cast: true, flame: true };
+      const P = p.preset;   // (a lamp the decor pass turned down, as in a boss arena, gives dim x its light)
+      return { x: p.fx, y: p.fy, r: P.r, color: p.color, i: (p.flick ? flicker(P.i, p.t, p.phase) : P.i) * p.dim, cast: true, flame: true };
     },
   },
   // Candles at a ladder's foot (the kit: 96 px apart): a few stubs on a dish, 115 px, intensity 4.
@@ -262,7 +266,8 @@ const PROP_TYPES = {
     init: (p, s) => {
       p.sort = s.kind; p.color = s.color; p.up = s.up || 1; p.side = s.side || 0; p.wx = s.wx; p.flick = !!s.flicker;
       p.phase = s.phase ?? 0; p.seed = (p.x * 0.11 + p.y * 0.05) % 10;
-      p.preset = KIT.light.glow;   // an accent, not a lamp: small enough that the lamps keep the room
+      // an accent, not a lamp: small enough that the lamps keep the room (a biome may ask for bigger pools)
+      p.preset = s.r ? { r: s.r, i: s.i ?? KIT.light.glow.i } : KIT.light.glow;
       p.fx = p.x; p.fy = p.y - p.up * 8;
       p.box = [p.x - 30, p.y - 50, 60, 70];
     },
@@ -304,7 +309,9 @@ const PROP_TYPES = {
     },
     light: (p) => {
       const A = KIT.light.boss, B = KIT.light.bossOff, k = p.k;
-      return { x: p.fx, y: p.fy, r: B.r + (A.r - B.r) * k, i: flicker(B.i + (A.i - B.i) * k, p.t, 0) - 0.16, color: p.color, cast: true, flame: true };
+      // a pool rather than a sheet: hot at its heart and falling off from there as (1 - d/r)^2 (the kit lets
+      // a preset name its own decay), so the arena wall away from it sits in the ambient and the furnaces' light
+      return { x: p.fx, y: p.fy, r: B.r + (A.r - B.r) * k, i: flicker(B.i + (A.i - B.i) * k, p.t, 0) - 0.16, color: p.color, cast: true, flame: true, decay: [0, 2] };
     },
   },
   // A black chain hanging into the room, swaying a little, with a hook on the end.

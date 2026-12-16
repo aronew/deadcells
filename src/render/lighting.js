@@ -1,21 +1,32 @@
 // The kit's lighting [m]: a dark scene lit by point lights, with collision edges casting shadows.
 //
-//   light map   = ambient (rgb/255 x ambientScale) and the point lights, each intensity x falloff
-//                 (here: the lamps screen together, then meet the ambient channel by channel, the greater)
+//   light map   = ambient (rgb/255 x ambientScale) plus the point lights, each intensity x falloff, added up
+//                 and then tone-mapped (below), so a crowd of lamps or one great fire never clips
 //   falloff     = 1 out to decayStart (0.5) of the radius, then (1 - t)^decayPower (1) to the edge
 //   depth       = a light sits (layerDepth - lightDepth) x 110 px in front of the layer it lights;
 //                 lights default to depth 0.4, the back walls are 1.0, back props 0.76, props 0.36
 //   shadows     = every collision edge that faces the light; one-ways cast from 0.25 cells down
 //   fog         = layerDepth x fogScale x (1 - lightLuma x n), n a noise drifting at 0.08 px a tick
 //
-// The map is multiplied into each lit layer, and it runs past 1: it is kept at half strength (HALF) so
-// a value up to 2 survives the 8-bit canvas, and the lit layer is doubled after the multiply. A lamp
-// therefore lifts the wall it lights above its painted tone (and tints it), the ambient leaves the
-// rest of the wall well below it, and where a caster cuts a lamp off the wall drops back to the ambient:
-// the shadow reads. (At 1 the map was flat over half the screen: every pool of light saturated into
-// the next one and into the hero's halo, and no shadow could show.) Out in the open the map is held at
-// exactly 1 (the sky is not lit). Front walls stay unlit; characters are toon-lit (renderer).
-// Every static light's mask is cut once and cached; only the hero's own light is cut each frame.
+// Accumulate, then tone-map. The lights are summed on canvases kept at a quarter of their value (so a sum
+// up to 4 survives 8 bits), the ambient on one with the lights that do not bloom (the hero's halo, the
+// cliff glints), the lamps on another. One pass over the (small) map then adds the two and tone-maps
+// them: linear up to 1 (the ambient and the shadows keep their calibrated value), then a shoulder,
+// c' = 1 + (c - 1) / (1 + 0.8 (c - 1)), that rolls toward 2.25 and so never reaches the 2 the map can
+// hold: a torch lifts its wall to about 1.6x the painted tone, a candle or two lamps together to 1.8x,
+// the boss's altar fire to 1.88x, and nothing goes flat. The curve runs on the brightest channel (the
+// light keeps its hue), with 30% of it channel by channel (a hot light whitens a little). (The map had been 'screen' and 'lighten' at half
+// strength, and a 300 / 5 fire pinned it at its 2 over a whole arena: the wall clipped to flat orange.)
+// The same pass grades the light by the biome's ramp: where the map is dark it leans to the ramp's dark
+// stop, through its mids to its highlight where a lamp is brightest, so shadows, mids and pools of light
+// sit in different hues (the painted walls are graded by the same ramp when baked). It also writes the
+// bloom: the lamps' share alone, tone-mapped and squared, drawn over the walls at 20% at most.
+//
+// The map is multiplied into each lit layer at half strength (HALF), so a value up to 2 survives the 8-bit
+// canvas, and the lit layer is doubled after the multiply. Out in the open the map is held at exactly 1
+// (the sky is not lit). Front walls stay unlit; characters are toon-lit (renderer), and a light can be
+// for them alone (wall: 0, an elite's red). Every static light's mask is cut once and cached; only the
+// hero's own light is cut each frame.
 import { T, isSolidTile, isDrawnSolid, isOneWayTile, F_SECRET, F_BACK, F_DARK } from '../world/tiles.js';
 import { hexToRgb, mixHex, hash2 } from '../core/util.js';
 import { makeRamp } from './background.js';
@@ -27,24 +38,51 @@ export const LIGHT = {
   entity: { r: 5 * T, i: 1 }, projectile: { r: 5 * T, i: 1.2 },
   deathFade: 0.97, oneWayDrop: 0.25, celDark: 0.33, fogDrift: 0.08,
   // calibration: the ambient (rgb x ambientScale) is brought to this brightness, low enough that the
-  // back walls sit in shadow and every lamp throws a pool of light on them; a kit intensity (past the
-  // knee, see knee()) gives this share of itself to the map (a torch, 2, lights the wall to about 1.3x
-  // its painted tone, a candle's small pool to 1.8x)
-  ambientLuma: 0.21, gain: 0.75, knee: 1.5, kneeSlope: 0.35,
+  // back walls sit in shadow and every lamp throws a pool of light on them; a kit intensity gives gain x
+  // itself to the map before the tone curve, past the knee on a lower slope (the kit runs 0.5 to 7: a
+  // torch is 2, a candle 4, the boss altar 5, and summed at full slope two of them would flatten a room)
+  ambientLuma: 0.21, gain: 0.95, knee: 1.5, kneeSlope: 0.4,
+  // the sums are kept at 1/store; the tone curve's shoulder past 1; how much of it works channel by
+  // channel (a bright light whitens) rather than on the brightest channel (keeping the light's hue); the
+  // luma of light under which the ambient is gone (a pool is its lamp's colour, not the lamp's and the
+  // ambient's mixed)
+  tone: { store: 4, shoulder: 0.8, white: 0.15, hide: 1 },
+  // the hero's light on the walls: his halo lifts the dark round him at this share of the kit's 250 / 1,
+  // so it does not fill the shadows the lamps cast beside him (it lights him and the mobs in full)
+  heroWall: 0.5,
+  // the boss arena's budget: its ambient is brought to this brightness (the altar fire is a pool over it,
+  // the furnace mouths light its ends)
+  bossAmbient: 0.42,
+  // a boss's shadows (renderer): his silhouette on the wall at castA (by the strength of the light on him),
+  // leaning `lean` from his feet and shifted `shift` px away from it, `grow` times his size; a contact
+  // pool contactW x his width across and contactH px tall at contactA, and a lip of it on the floor's edge
+  bossShadow: { castA: 0.3, lean: 0.35, shift: 10, grow: 1.06, contactW: 0.8, contactH: 9, contactA: 0.6, lip: 4, lipA: 0.45 },
+  // an elite's red (the kit's 240 / 1.8) lights the characters; on the walls it is this pool at its feet
+  elitePool: { r: 3.5 * T, i: 0.7, dy: 10 },
   // Shadows lean cool and lamps glow warm, the contrast the games this one learns from are lit by: the
-  // ambient is pulled this far toward the biome's shadow hue (or a cool blue). The lamps' own map,
-  // squared, is drawn again with 'lighter' at wash (the glow round each lamp, in its colour and cut by
-  // its shadows), and each flame gets a small hot core.
+  // ambient is pulled this far toward the biome's shadow hue (or a cool blue).
   cool: { color: '#5d6f9e', k: 0.2 }, shadowK: 0.75,
   // the fog's colour: the grading ramp read this far up (its dark, cross-hue end)
   fogRamp: 0.3,
-  bloom: { wash: 0.16, core: 12, coreA: 0.45 },
+  // the light's grade: how far each map pixel goes toward the biome's ramp at its brightness, from lo in
+  // the shadows to hi in the brightest pools (a lamp keeps most of its own colour), how much of the
+  // ramp's colour is kept (sat), and the map value that reads the ramp's top stop
+  grade: { lo: 0.45, hi: 0.1, sat: 0.75, top: 1.7 },
+  // the lamps' glow (the tone-mapped lamp map, squared, so at most a quarter of 2.25^2 / 4), laid on by
+  // 'screen' at wash (so it can never clip what it falls on); each flame gets a small hot core
+  bloom: { wash: 0.5, core: 12, coreA: 0.45 },
+  // A lamp's pool takes the lamp's hue: the wall under it is recoloured toward the light's own colour
+  // (its painted value kept) before the map multiplies it, by up to `a` as the light's luma runs from
+  // `from` to `to`. A multiply alone cannot make a blue wall orange (it only darkens the channels the
+  // lamp lacks), so without this a warm pool on a cold wall reads as grey.
+  tint: { from: 0.2, to: 1.3, a: 0.6 },
 };
 // the map is stored at this fraction of its value, so it can run to 1 / HALF
 export const HALF = 0.5;
-// The kit's intensities run 0.5 to 7, but a map that tops out at 2 has used its range by about 1.5: past
-// that a lamp keeps its order (a candle is hotter than a torch, the boss altar hotter still) on a third of
-// the slope, so the big ones light a room instead of blowing it out to one flat colour.
+// The tone curve: linear to 1, then a shoulder toward 1 + 1/shoulder (2.25), so sums of lights roll off
+// instead of clipping (the kit's order holds: a candle is hotter than a torch, the boss altar hotter still).
+export const tone = (c) => (c <= 1 ? c : 1 + (c - 1) / (1 + LIGHT.tone.shoulder * (c - 1)));
+// a kit intensity as it goes on the map
 export const knee = (i) => (i <= LIGHT.knee ? i : LIGHT.knee + (i - LIGHT.knee) * LIGHT.kneeSlope);
 // a light warm enough to bloom: orange to yellow, clearly redder than it is blue
 const warmth = new Map();
@@ -131,6 +169,8 @@ export function lightAt(S, lights, px, py, ambient) {
 
 // ---- the canvas side
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+// a canvas the CPU reads back every frame (the accumulators): kept off the GPU so the read does not stall it
+function readable(w, h) { const c = canvas(w, h); return [c, c.getContext('2d', { willReadFrequently: true })]; }
 
 export class Lighting {
   constructor(w, h, div = 2) {
@@ -139,11 +179,22 @@ export class Lighting {
     this.col = canvas(this.lw, this.lh); this.cc = this.col.getContext('2d');      // colour, at half strength
     this.alpha = canvas(this.lw, this.lh); this.ac = this.alpha.getContext('2d');  // how lit, for the fog
     this.fog = canvas(this.lw, this.lh); this.fc = this.fog.getContext('2d');
-    this.add = canvas(this.lw, this.lh); this.adc = this.add.getContext('2d');     // the lamps alone (map - ambient), for the bloom
-    this.base = canvas(this.lw, this.lh); this.bc = this.base.getContext('2d');   // the ambient alone
+    // the sums: the ambient (at half strength), the lamps that bloom and the lights that do not (at 1/store)
+    [this.ambCv, this.mc] = readable(this.lw, this.lh);
+    [this.add, this.adc] = readable(this.lw, this.lh);
+    [this.base, this.bc] = readable(this.lw, this.lh);
+    this.glowCv = canvas(this.lw, this.lh); this.gc = this.glowCv.getContext('2d');   // the bloom, written by the tone pass
+    this.tintCv = canvas(this.lw, this.lh); this.tic = this.tintCv.getContext('2d');  // the pools' hue, likewise
+    this.outImg = this.cc.createImageData(this.lw, this.lh); this.glowImg = this.gc.createImageData(this.lw, this.lh);
+    this.tintImg = this.tic.createImageData(this.lw, this.lh);
+    for (const im of [this.outImg, this.glowImg]) for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255;
+    // the tone curve by a stored byte (for the bloom), and the ramp's tint by map brightness (setLevel)
+    this.toneLut = new Float32Array(256);
+    for (let i = 0; i < 256; i++) this.toneLut[i] = tone(i / 255 * LIGHT.tone.store);
+    this.gradeLut = new Float32Array(256 * 3).fill(1); this.gradeW = new Float32Array(256); this.gradeK = 0;
     this.tmp = canvas(w, h); this.tc = this.tmp.getContext('2d');
     this.sprites = new Map();
-    this.cache = new Map(); this.late = [];
+    this.cache = new Map();
     this.noise = this.makeNoise();
     this.S = null;
   }
@@ -160,6 +211,19 @@ export class Lighting {
     this.ambientHex = mixHex(v.ambient || mixHex(p.haze, '#9a9a9a', 0.6), v.shadow || LIGHT.cool.color, v.shadow ? (v.shadowK ?? LIGHT.shadowK) : LIGHT.cool.k);
     this.outdoor = v.outdoorAmbient ?? 1;
     this.ramp = v.ramp ? makeRamp(v.ramp) : null;
+    // the light's grade: the ramp (or the biome's own light ramp) as a tint of unit luma, kept at sat, and
+    // how far a pixel of that brightness goes to it (lo in the dark, easing to hi in the brightest pools)
+    {
+      const lr = v.lightRamp ? makeRamp(v.lightRamp) : this.ramp, G = this.gradeLut, K = this.gradeW, sat = v.lightSat ?? LIGHT.grade.sat;
+      const lo = v.lightGrade ?? LIGHT.grade.lo, hi = v.lightGradeHi ?? LIGHT.grade.hi;
+      this.gradeK = lr && (lo > 0 || hi > 0) ? 1 : 0;
+      if (lr) for (let j = 0; j < 256; j++) {
+        const r = lr[j * 3] / 255, g = lr[j * 3 + 1] / 255, b = lr[j * 3 + 2] / 255, l = Math.max(0.02, 0.299 * r + 0.587 * g + 0.114 * b);
+        G[j * 3] = 1 + (r / l - 1) * sat; G[j * 3 + 1] = 1 + (g / l - 1) * sat; G[j * 3 + 2] = 1 + (b / l - 1) * sat;
+        const u = Math.min(1, Math.max(0, (j / 255 * LIGHT.grade.top - 0.3) / 1.1)), e = u * u * (3 - 2 * u);
+        K[j] = lo + (hi - lo) * e;
+      }
+    }
     const rampAt = (k) => { const i = Math.round(k * 255) * 3, r = this.ramp; return '#' + [r[i], r[i + 1], r[i + 2]].map((c) => c.toString(16).padStart(2, '0')).join(''); };
     this.fogHex = v.fog || (this.ramp ? mixHex(rampAt(LIGHT.fogRamp), p.haze, 0.15) : mixHex(p.haze, p.deep, 0.55));
     this.toon = v.toon || mixHex(v.shadow || p.deep, '#000000', 0.25);
@@ -168,9 +232,13 @@ export class Lighting {
     const la = 0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2], want = v.ambientLuma ?? LIGHT.ambientLuma;
     a = a.map((c) => c * want / la);
     this.ambient = a; this.ambientLuma = 0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2];
+    // a boss arena's own, brighter ambient (cells of a boss room)
+    const bk = (v.bossAmbient ?? LIGHT.bossAmbient) / this.ambientLuma, ab = a.map((c) => c * bk), bossRoom = new Set();
+    (L.rooms || []).forEach((r, i) => { if (r.kind === 'boss') bossRoom.add(i); });
+    this.bossRooms = bossRoom; this.bossLuma = this.ambientLuma * bk;
     // One pixel a cell, at half strength: inside a back wall the biome's ambient, out in the open the
-    // sky's (unlit). A second canvas holds only the open cells, laid back over the map once the lights
-    // are in, so no lamp lights the sky.
+    // sky's (unlit). A second canvas holds only the open cells, laid back over the finished map, so no
+    // lamp lights the sky.
     const W = L.w, H = L.h, c = canvas(W, H), x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
     const o2 = canvas(W, H), x2 = o2.getContext('2d'), img2 = x2.createImageData(W, H), d2 = img2.data;
     const half = (k) => Math.min(255, Math.round(k * HALF * 255));
@@ -181,7 +249,8 @@ export class Lighting {
       let indoor = inside(cx, cy);
       if (isSolidTile(L.tiles[i])) for (let k = 0; k < 9 && !indoor; k++) indoor = inside(cx + (k % 3) - 1, cy + ((k / 3) | 0) - 1);
       const dark = L.flags[i] & F_DARK ? 0.6 : 1, o = i * 4;
-      for (let k = 0; k < 3; k++) d[o + k] = half(indoor ? a[k] * dark : this.outdoor);
+      const A = bossRoom.size && L.roomAt && bossRoom.has(L.roomAt[i]) ? ab : a;
+      for (let k = 0; k < 3; k++) d[o + k] = half(indoor ? A[k] * dark : this.outdoor);
       d[o + 3] = 255;
       if (!indoor) { for (let k = 0; k < 3; k++) d2[o + k] = half(this.outdoor); d2[o + 3] = 255; open++; }
     }
@@ -194,7 +263,8 @@ export class Lighting {
   ambientAt(px, py) {
     const L = this.L, cx = Math.floor(px / T), cy = Math.floor(py / T);
     if (cx < 0 || cy < 0 || cx >= L.w || cy >= L.h) return this.ambientLuma;
-    return L.flags[cy * L.w + cx] & F_BACK ? this.ambientLuma : this.outdoor;
+    const i = cy * L.w + cx;
+    return L.flags[i] & F_BACK ? (this.bossRooms.size && L.roomAt && this.bossRooms.has(L.roomAt[i]) ? this.bossLuma : this.ambientLuma) : this.outdoor;
   }
 
   // n = (1 - R.G.B)^2 of three noise samples, baked into one tile that drifts
@@ -216,14 +286,16 @@ export class Lighting {
     return c;
   }
 
-  // a white falloff disc, 128 px across, for a light sitting z/r in front of the wall
-  sprite(zr, color = '#ffffff') {
-    const zb = Math.round(Math.min(zr, 1) * 20), k = zb + color;
+  // a white falloff disc, 128 px across, for a light sitting z/r in front of the wall (a light may name its
+  // own [decayStart, decayPower], as the kit's presets can)
+  sprite(zr, color = '#ffffff', decay = null) {
+    const zb = Math.round(Math.min(zr, 1) * 20), k = zb + color + (decay ? decay.join(',') : '');
     let c = this.sprites.get(k);
     if (!c) {
       c = canvas(128, 128);
       const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64), z = zb / 20, [r, gg, b] = hexToRgb(color);
-      for (let i = 0; i <= 16; i++) { const u = i / 16, a = falloff(Math.hypot(u, z), 1); g.addColorStop(u, `rgba(${r},${gg},${b},${a.toFixed(3)})`); }
+      const ds = decay ? decay[0] : LIGHT.decayStart, dp = decay ? decay[1] : LIGHT.decayPower;
+      for (let i = 0; i <= 16; i++) { const u = i / 16, a = falloff(Math.hypot(u, z), 1, ds, dp); g.addColorStop(u, `rgba(${r},${gg},${b},${a.toFixed(3)})`); }
       x.fillStyle = g; x.fillRect(0, 0, 128, 128);
       this.sprites.set(k, c);
     }
@@ -238,7 +310,7 @@ export class Lighting {
     if (!m) {
       m = { x: l.x, y: l.y, r: l.r, color: l.color, mask: canvas(size, size), col: canvas(size, size) };
       const mx = m.mask.getContext('2d');
-      mx.drawImage(this.sprite(z / l.r), 0, 0, size, size);
+      mx.drawImage(this.sprite(z / l.r, '#ffffff', l.decay), 0, 0, size, size);
       this.cut(mx, l.x, l.y, l.r, l.x - l.r, l.y - l.r, size / (l.r * 2));
       const cx = m.col.getContext('2d');
       cx.drawImage(m.mask, 0, 0); cx.globalCompositeOperation = 'source-in'; cx.fillStyle = l.color; cx.fillRect(0, 0, size, size);
@@ -271,51 +343,43 @@ export class Lighting {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  // Build this frame's maps. lights: { x, y, r, i, color, depth?, cast?, key? }
+  // Build this frame's maps. lights: { x, y, r, i, color, depth?, cast?, key?, bloom?, wall? }
+  // (wall: how much of the light falls on the walls and props, 0 for a light that is the characters' alone)
   build(lights, ox, oy, flash, time) {
     if (this.L.version !== this.ver) { this.ver = this.L.version; this.S = shadowSegments(this.L); this.cache.clear(); }
-    const cc = this.cc, ac = this.ac, s = this.s, lw = this.lw, lh = this.lh;
-    // the ambient under this view
-    const bc = this.bc, a = this.ambient, hb = (k) => Math.min(255, k * HALF * 255) | 0;
-    bc.globalCompositeOperation = 'source-over'; bc.globalAlpha = 1; bc.imageSmoothingEnabled = true;
-    bc.fillStyle = `rgb(${hb(a[0])},${hb(a[1])},${hb(a[2])})`; bc.fillRect(0, 0, lw, lh);
-    bc.drawImage(this.amb, ox / T, oy / T, this.w / T, this.h / T, 0, 0, lw, lh);
-    cc.globalCompositeOperation = 'source-over'; cc.globalAlpha = 1; cc.imageSmoothingEnabled = true;
-    cc.drawImage(this.base, 0, 0);
+    const cc = this.cc, ac = this.ac, s = this.s, lw = this.lw, lh = this.lh, Q = 1 / LIGHT.tone.store;
+    // the ambient under this view, at half strength
+    const mc = this.mc, a = this.ambient, hb = (k) => Math.min(255, Math.round(k * HALF * 255));
+    mc.globalCompositeOperation = 'source-over'; mc.globalAlpha = 1; mc.imageSmoothingEnabled = true;
+    mc.fillStyle = `rgb(${hb(a[0])},${hb(a[1])},${hb(a[2])})`; mc.fillRect(0, 0, lw, lh);
+    mc.drawImage(this.amb, ox / T, oy / T, this.w / T, this.h / T, 0, 0, lw, lh);
     ac.globalCompositeOperation = 'source-over'; ac.globalAlpha = 1; ac.clearRect(0, 0, lw, lh);
-    // The lamps go on a map of their own, on black, and add up there by 'screen' (a + b - ab, at half
-    // strength): one lamp gives what the kit says, overlapping pools roll off toward 2 instead of
-    // flattening into one saturated sheet. That map then meets the ambient by 'lighten', channel by
-    // channel the greater: in a pool the lamp's colour rules, and the ambient's hue (blue, teal) is left
-    // to the shadows instead of mixing in and turning warm light pink and grey. The lamps' map is also
-    // what the bloom draws again (with their shadows). The hero's halo goes in last, by 'lighten' too, so
-    // it lifts the dark round the hero and adds nothing where a lamp already lights.
-    const adc = this.adc;
-    adc.globalCompositeOperation = 'source-over'; adc.globalAlpha = 1; adc.fillStyle = '#000'; adc.fillRect(0, 0, lw, lh);
-    adc.globalCompositeOperation = 'screen'; ac.globalCompositeOperation = 'lighter';
-    const late = this.late; late.length = 0;
-    const one = (l, dc) => {
+    // Every light is added ('lighter') at 1/store, on black: the lamps that bloom on a map of their own,
+    // the rest (the hero's halo, the cliff and overhang glints) on another. The tone pass adds them up.
+    const adc = this.adc, bc = this.bc;
+    for (const c of [adc, bc]) { c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.fillStyle = '#000'; c.fillRect(0, 0, lw, lh); }
+    adc.globalCompositeOperation = 'lighter'; bc.globalCompositeOperation = 'lighter'; ac.globalCompositeOperation = 'lighter';
+    for (const l of lights) {
+      const wk = l.wall ?? 1;
+      if (!(wk > 0) || !(l.i > 0)) continue;
       const x0 = (l.x - l.r - ox) * s, y0 = (l.y - l.r - oy) * s, d = l.r * 2 * s;
-      if (x0 > lw || y0 > lh || x0 + d < 0 || y0 + d < 0 || !(l.i > 0)) return;
+      if (x0 > lw || y0 > lh || x0 + d < 0 || y0 + d < 0) continue;
       const z = zOffset(l.depth ?? LIGHT.depth);
       let mask, col;
       if (l.cast) { const m = this.masked(l, z); mask = m.mask; col = m.col; }
-      else { mask = this.sprite(z / l.r); col = this.sprite(z / l.r, l.color); }
-      const ie = knee(l.i);
-      let v = ie * LIGHT.gain * HALF;
+      else { mask = this.sprite(z / l.r, '#ffffff', l.decay); col = this.sprite(z / l.r, l.color, l.decay); }
+      const e = knee(l.i) * LIGHT.gain * wk, dc = l.bloom === false ? bc : adc;
+      let v = e * Q;
       while (v > 0.002) { dc.globalAlpha = Math.min(1, v); dc.drawImage(col, x0, y0, d, d); v -= 1; }
-      ac.globalAlpha = Math.min(1, ie * LIGHT.gain); ac.drawImage(mask, x0, y0, d, d);
-    };
-    for (const l of lights) { if (l.bloom === false) late.push(l); else one(l, adc); }
-    adc.globalAlpha = 1;
-    cc.globalCompositeOperation = 'lighten'; cc.drawImage(this.add, 0, 0);
+      ac.globalAlpha = Math.min(1, e); ac.drawImage(mask, x0, y0, d, d);
+    }
+    adc.globalAlpha = 1; bc.globalAlpha = 1; bc.globalCompositeOperation = 'source-over'; adc.globalCompositeOperation = 'source-over';
+    this.tonePass();
     // the open sky is held at its own value: lamps light walls and props, not the sky behind them
-    const shut = () => { if (this.open) { cc.globalCompositeOperation = 'source-over'; cc.globalAlpha = 1; cc.drawImage(this.open, ox / T, oy / T, this.w / T, this.h / T, 0, 0, lw, lh); } };
-    shut();
-    // squared, so the glow gathers round the lamps instead of veiling every lit wall alike
-    adc.globalCompositeOperation = 'multiply'; adc.drawImage(this.add, 0, 0);
-    adc.globalCompositeOperation = 'source-over';
-    if (late.length) { cc.globalCompositeOperation = 'lighten'; for (const l of late) one(l, cc); shut(); }
+    if (this.open) {
+      cc.globalCompositeOperation = 'source-over'; cc.globalAlpha = 1; cc.imageSmoothingEnabled = true; cc.drawImage(this.open, ox / T, oy / T, this.w / T, this.h / T, 0, 0, lw, lh);
+      const tic = this.tic; tic.globalCompositeOperation = 'destination-out'; tic.drawImage(this.open, ox / T, oy / T, this.w / T, this.h / T, 0, 0, lw, lh); tic.globalCompositeOperation = 'source-over';
+    }
     // a flash (lightning) is a flat wash over every lit layer, the sky included: the kit's depth -1
     if (flash > 0.01) { cc.globalCompositeOperation = 'lighter'; cc.globalAlpha = Math.min(1, flash * HALF); cc.fillStyle = '#c8d4ff'; cc.fillRect(0, 0, lw, lh); }
     cc.globalCompositeOperation = 'source-over'; cc.globalAlpha = 1;
@@ -333,6 +397,58 @@ export class Lighting {
     fc.globalCompositeOperation = 'source-over';
   }
 
+  // The tone pass, one walk over the map. The lights are summed (L), and the ambient (A) is added where
+  // they are faint, fading out under a pool as L reaches luma `hide`: a pool takes its lamp's colour, the
+  // ambient's hue is left to the shadows and the two mix only in between. Then the tone curve (on the
+  // brightest channel, a share channel by channel), then the grade: the result leaned toward the ramp's
+  // colour at its brightness. Written at half strength. The bloom is the lamps' share alone through the
+  // same curve, squared (so the glow gathers round the lamps rather than veiling every lit wall), at
+  // full scale: bloom() lays it on at its wash.
+  tonePass() {
+    const lw = this.lw, lh = this.lh;
+    const mi = this.mc.getImageData(0, 0, lw, lh).data, bi = this.bc.getImageData(0, 0, lw, lh).data, ai = this.adc.getImageData(0, 0, lw, lh).data;
+    const od = this.outImg.data, gd = this.glowImg.data, td = this.tintImg.data, TN = LIGHT.tint, t0 = TN.from, tk = 1 / (TN.to - TN.from), tA = TN.a * 255, TL = this.toneLut, G = this.gradeLut, K = this.gradeW, graded = this.gradeK, gs = 255 / LIGHT.grade.top;
+    const n = lw * lh * 4, H = 255 * HALF, wt = LIGHT.tone.white, ht = 1 - wt, st = LIGHT.tone.store / 255, sa = 2 / 255, sh = LIGHT.tone.shoulder, hide = 1 / LIGHT.tone.hide;
+    const tc = (c) => (c <= 1 ? c : 1 + (c - 1) / (1 + sh * (c - 1)));
+    for (let p = 0; p < n; p += 4) {
+      const ar = ai[p], ag = ai[p + 1], ab = ai[p + 2];
+      let r = (bi[p] + ar) * st, g = (bi[p + 1] + ag) * st, b = (bi[p + 2] + ab) * st;
+      const ll = 0.299 * r + 0.587 * g + 0.114 * b;
+      // the pool's hue (its brightest channel at full) and how much of the wall it recolours
+      let ta = (ll - t0) * tk;
+      if (ta > 0) {
+        if (ta > 1) ta = 1;
+        const mm = r > g ? (r > b ? r : b) : (g > b ? g : b), q = 255 / mm;
+        td[p] = r * q; td[p + 1] = g * q; td[p + 2] = b * q; td[p + 3] = ta * ta * (3 - 2 * ta) * tA;
+      } else td[p + 3] = 0;
+      let u = 1 - ll * hide; if (u < 0) u = 0;
+      u *= sa; r += mi[p] * u; g += mi[p + 1] * u; b += mi[p + 2] * u;
+      // the brightest channel's curve scales all three (the light keeps its hue), blended with each channel's own
+      const m = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      if (m > 1) {
+        const k = tc(m) / m * ht;
+        r = r * k + tc(r) * wt; g = g * k + tc(g) * wt; b = b * k + tc(b) * wt;
+      }
+      if (graded) {
+        const l = 0.299 * r + 0.587 * g + 0.114 * b;
+        let j = (l * gs) | 0; if (j > 255) j = 255;
+        const w = K[j]; j *= 3;
+        r += (l * G[j] - r) * w; g += (l * G[j + 1] - g) * w; b += (l * G[j + 2] - b) * w;
+      }
+      od[p] = r * H; od[p + 1] = g * H; od[p + 2] = b * H;
+      const br = TL[ar], bg = TL[ag], bb = TL[ab];
+      gd[p] = br * br * 63.75; gd[p + 1] = bg * bg * 63.75; gd[p + 2] = bb * bb * 63.75;
+    }
+    this.cc.putImageData(this.outImg, 0, 0); this.gc.putImageData(this.glowImg, 0, 0); this.tic.putImageData(this.tintImg, 0, 0);
+  }
+
+  // The pools' hue laid on a layer ('color': the light's hue and saturation, the layer's own value), so
+  // the map then lights a wall the lamp's colour rather than only darkening what the lamp lacks.
+  tintOver(ctx, sx, sy, sw, sh, dw, dh) {
+    ctx.globalCompositeOperation = 'color'; ctx.globalAlpha = 1; ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.tintCv, sx, sy, sw, sh, 0, 0, dw, dh);
+  }
+
   // A soft peaked glow of a colour, 128 px across: alpha (1 - u)^2.
   bloomSprite(color) {
     const k = 'bloom' + color;
@@ -348,16 +464,16 @@ export class Lighting {
   }
 
   // The kit's bloom: the light gradients drawn again with 'lighter' over the lit layers, here the lamps'
-  // own share of this frame's map, so it carries their colour onto any wall (a warm lamp warms a blue
-  // wall, which a multiply alone cannot do) and keeps their shadows. Then a small hot core on each warm
+  // own share of this frame's map (tone-mapped, squared, at 20% at most), so it carries their colour onto
+  // any wall (a warm lamp warms a blue wall, which a multiply alone cannot do) and keeps their shadows. Then a small hot core on each warm
   // flame. Over the back wall and props; the rock in front is drawn after, so it stays dark, and the
   // characters after that, so they are not washed out.
   bloom(ctx, lights, ox, oy) {
     const B = LIGHT.bloom;
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.imageSmoothingEnabled = true;
-    ctx.globalAlpha = Math.min(1, (this.bloomK ?? B.wash) / (HALF * HALF));
-    ctx.drawImage(this.add, 0, 0, this.lw * this.div, this.lh * this.div);
-    ctx.globalAlpha = B.coreA;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'screen'; ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = Math.min(1, this.bloomK ?? B.wash);
+    ctx.drawImage(this.glowCv, 0, 0, this.lw * this.div, this.lh * this.div);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = B.coreA;
     for (const l of lights) {
       if (!l.flame || !(l.i > 0) || !l.color || !isWarm(l.color)) continue;
       const x = l.x - ox, y = l.y - oy, R = B.core * Math.min(1.4, 0.6 + l.i * 0.2);
@@ -371,6 +487,7 @@ export class Lighting {
   applyBack(ctx) {
     const W = this.lw * this.div, H = this.lh * this.div;
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
+    this.tintOver(ctx, 0, 0, this.lw, this.lh, W, H);
     ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(this.col, 0, 0, W, H);
     // the map is at half strength: add the result to itself (cheaper than a second upscaled map)
     ctx.imageSmoothingEnabled = false; ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(ctx.canvas, 0, 0);
@@ -389,7 +506,7 @@ export class Lighting {
     const mx = x * s, my = y * s, mw = w * s, mh = h * s;
     t.globalCompositeOperation = 'source-over'; t.globalAlpha = 1; t.clearRect(0, 0, w, h);
     t.drawImage(layer, x, y, w, h, 0, 0, w, h);
-    t.imageSmoothingEnabled = true;
+    this.tintOver(t, mx, my, mw, mh, w, h);
     t.globalCompositeOperation = 'multiply'; t.drawImage(this.col, mx, my, mw, mh, 0, 0, w, h);
     t.imageSmoothingEnabled = false; t.globalCompositeOperation = 'lighter'; t.drawImage(this.tmp, 0, 0, w, h, 0, 0, w, h); t.imageSmoothingEnabled = true;
     t.globalCompositeOperation = 'destination-in'; t.drawImage(layer, x, y, w, h, 0, 0, w, h);

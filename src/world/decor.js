@@ -35,6 +35,10 @@ export const KIT = {
   light: {
     torch: { r: 160, i: 2 }, lantern: { r: 200, i: 1.8 }, candle: { r: 115, i: 4 }, brazier: { r: 200, i: 2 }, fill: { r: 160, i: 0.8 },
     hero: { r: 250, i: 1 }, highlight: { r: 72, i: 0.7, depth: 0.9 }, elite: { r: 240, i: 1.8 }, exit: { r: 140, i: 1.5 },
+    // the glow under a ledge's end (the kit's highlight at every NearCliff cell): bright at the lip and
+    // falling off fast (a preset may name its decay: here from the centre, squared), so it marks the drop
+    // without flooding the wall; kept out of the bloom (renderer)
+    cliff: { r: 120, i: 1.2, depth: 0.9, decay: [0, 2] },
     teleport: { r: 200, i: 0.7 }, teleportOn: { r: 240, i: 4 }, eliteShrine: { r: 160, i: 2 }, shop: { r: 160, i: 0.8 },
     fountain: { r: 250, i: 2 }, fountainEmpty: { r: 200, i: 0.5 }, currency: { r: 100, i: 6 }, rare: { r: 200, i: 7 }, legendary: { r: 160, i: 2.2 },
     itemAltar: { r: 65, i: 2.2 }, boss: { r: 300, i: 5 }, bossOff: { r: 150, i: 3 },
@@ -55,6 +59,8 @@ const FURNITURE = {
   grave: { w: 2, h: 1, space: 4 }, statue: { w: 2, h: 2, space: 7 }, fence: { w: 2, h: 1, space: 2 },
   cage_down: { w: 2, h: 1, space: 6 }, stump: { w: 2, h: 1, space: 5 }, sapling: { w: 2, h: 2, space: 5 },
 };
+// a boss arena's own lamps burn at this share, so the altar's pool and the furnace mouths carry the room
+const BOSS_LAMP_DIM = 0.5;
 const KITS = {
   hall: { furniture: ['grave', 'statue'], floor: ['rubble', 'bones', 'pebbles', 'skull', 'pot'], outdoor: ['rubble', 'pebbles'], ceil: { big: ['roots', 'vines', 'hook'], medium: ['cage', 'moss'], small: ['stalactites', 'moss'] }, foliage: ['grass', 'fern'], wall: ['ring', 'sconce', 'crack', 'shelf', 'niche', 'chains', 'tapestry', 'window'] },
   ruins: { furniture: ['fence', 'stump', 'sapling'], floor: ['rubble', 'pebbles', 'plank'], outdoor: ['rubble', 'pebbles', 'plank'], ceil: { big: ['banner', 'vines'], medium: ['beam', 'moss'], small: ['moss'] }, foliage: ['grass', 'reeds', 'thorns', 'fern'], wall: ['crack', 'window', 'sconce', 'tapestry', 'shield', 'ring', 'plaque', 'bars'] },
@@ -492,7 +498,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     if (!(f(x, y) & K.NearCliff) || (f(x, y) & K.Secret)) continue;
     const d = standOn(x - 1, y + 1) ? 1 : -1;
-    out.lights.push({ x: (x + 0.5 + d * 0.5) * T, y: (y + 1.5) * T, ...lightOf('highlight', pal.rim), why: 'cliff edge' });
+    out.lights.push({ x: (x + 0.5 + d * 0.5) * T, y: (y + 1.5) * T, ...lightOf('cliff', pal.rim), why: 'cliff edge' });
   }
 
   // ---- 10. decor entities: template torches keep 144 px apart and never sit on used wall, rock or
@@ -518,6 +524,26 @@ export function dressLevel(level, biome, seed = level.seed) {
       const sp = { type: 'candle', x: px, y: py, room: level.roomAt[id(cx, y)] };
       level.spawns.push(sp); candleSpawns.push(sp);
       break;
+    }
+  }
+  // ---- 10a. out in the open, where no template hangs a lamp, a biome may stand lanterns on posts along
+  //          its floors (the Gallows Walk: warm lights to anchor a storm-grey scene), n cells apart and
+  //          as far from the other lamps as decor lights keep
+  if (V.outdoorLanterns) {
+    const n = V.outdoorLanterns, bad = K.Door | K.NoDeco | K.Water | K.GroundUsed | K.Ladder | K.LadderTop | K.Secret | K.Spike | K.NearCliff | K.BgWall | K.OneWay | K.Collision;
+    for (let y = 2; y < H - 1; y++) {
+      let run = 0;
+      for (let x = 1; x < W - 1; x++) {
+        const v = f(x, y), r = room(x, y);
+        const ok = (v & K.OnGround) && !(v & bad) && r && r.open && !['treasure', 'secret', 'shop', 'vault', 'cursed'].includes(r.role) && r.kind !== 'boss'
+          && !(f(x, y - 1) & (K.Collision | K.OneWay)) && !(f(x, y - 2) & (K.Collision | K.OneWay)) && !(f(x, y - 3) & (K.Collision | K.OneWay));
+        run = ok ? run + 1 : 0;
+        if (run < Math.ceil(n / 2) || (run - Math.ceil(n / 2)) % n) continue;
+        const px = (x + 0.5) * T, py = (y - 1.5) * T;
+        if (kept.some((k) => Math.hypot(k.x - px, k.y - py) < KIT.decorLightSpacing)) continue;
+        const sp = { type: 'torch', x: px, y: py, room: level.roomAt[id(x, y)], kit: 'post' };
+        kept.push(sp); level.spawns.push(sp); set(x, y, K.GroundUsed);
+      }
     }
   }
   // ---- 10b. the biome's accent light: one complementary colour (green sewer, magenta fungus; brown
@@ -555,12 +581,12 @@ export function dressLevel(level, biome, seed = level.seed) {
           }
         }
       }
-      const want = Math.min(3, Math.max(1, Math.round(r.w * r.h / KIT.accentCells)));
+      const want = Math.min(AC.max ?? 3, Math.max(1, Math.round(r.w * r.h / (AC.cells ?? KIT.accentCells))));
       let n = 0;
       for (const c of ar.shuffle(cands)) {
         const px = (c.x + 0.5) * T, py = c.up === -1 ? c.y * T : c.up === 1 ? (c.y + 1) * T : (c.y + 0.5) * T;
         if (lamps.some((k) => Math.hypot(k.x - px, k.y - py) < KIT.accentSpacing) || glims.some((k) => Math.hypot(k.x - px, k.y - py) < KIT.accentSpacing)) continue;
-        const sp = { type: 'glim', kind: AC.kind, color: AC.color, x: px, y: py, room: r.id, up: c.up || 0, side: c.side || 0, wx: c.side > 0 ? (c.x + 1) * T : c.x * T };
+        const sp = { type: 'glim', kind: AC.kind, color: AC.color, x: px, y: py, room: r.id, up: c.up || 0, side: c.side || 0, wx: c.side > 0 ? (c.x + 1) * T : c.x * T, ...(AC.r ? { r: AC.r, i: AC.i } : {}) };
         glims.push(sp); level.spawns.push(sp); set(c.x, c.y, K.GroundUsed | K.WallUsed);
         if (++n >= want) break;
       }
@@ -574,6 +600,18 @@ export function dressLevel(level, biome, seed = level.seed) {
     let cy = fy; while (cy > fy - 14 && !solid(cx, cy - 1)) cy--;
     const ceil = solid(cx, cy - 1) ? cy * T : 0, ly = ceil ? Math.min((fy - 3) * T, Math.max(ceil + 3.5 * T, (fy - 6) * T)) : (fy - 6) * T;   // low enough to be seen
     level.spawns.push({ type: 'bossFire', x: (cx + 0.5) * T, y: ly, ceil, room: r.id });
+    // and a furnace mouth at either end of the arena floor: braziers, the kit's 200 / 2, flickering, so
+    // the arena is lit from its edges as well as from the altar over it (a pool, not one flat sheet)
+    let xl = cx, xr = cx;
+    while (xl > r.x + 1 && !solid(xl - 1, fy) && solid(xl - 1, fy + 1)) xl--;
+    while (xr < r.x + r.w - 2 && !solid(xr + 1, fy) && solid(xr + 1, fy + 1)) xr++;
+    // the arena's own lamps are turned down, so the altar's pool and the furnace mouths carry it
+    for (const q of level.spawns) if (q.type === 'torch' && !q.kit && q.room === r.id) q.dim = BOSS_LAMP_DIM;
+    for (const x of xr - xl >= 10 ? [xl + 1, xr - 1] : []) {
+      const px = (x + 0.5) * T, py = (fy + 0.5) * T;
+      if (level.spawns.some((q) => q.type === 'torch' && Math.hypot(q.x - px, q.y - py) < KIT.decorLightSpacing)) continue;
+      level.spawns.push({ type: 'torch', x: px, y: py, room: r.id, kit: 'furnace', flicker: true, phase: x });
+    }
   }
   // a quarter of the decor lights flicker; their phase is their index, so neighbours sit 1 radian apart
   out.lights.forEach((l, i) => { l.phase = i; l.flicker = l.flicker ?? (l.why !== 'water' && rng.chance(KIT.flickerShare)); });
@@ -632,7 +670,7 @@ export function dressLevel(level, biome, seed = level.seed) {
   return out;
 }
 
-function lightOf(preset, color) { const P = KIT.light[preset]; return { r: P.r, i: P.i, a: lightAlpha(P.i), color: color || '#ffffff', ...(P.depth ? { depth: P.depth } : {}) }; }
+function lightOf(preset, color) { const P = KIT.light[preset]; return { r: P.r, i: P.i, a: lightAlpha(P.i), color: color || '#ffffff', ...(P.depth ? { depth: P.depth } : {}), ...(P.decay ? { decay: P.decay } : {}) }; }
 
 // Lloyd relaxation in a rectangle: each point moves to the centroid of its Voronoi cell, found on a 4-px grid.
 function lloyd(pts, x0, y0, x1, y1, steps) {

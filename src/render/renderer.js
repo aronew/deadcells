@@ -270,6 +270,7 @@ export class Renderer {
     this.rimLight(ac, cast, LS, ox, oy);
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.bossShadows(ctx, g, LS, ox, oy, vis, false);
     {
       // only the part of the screen the actors cover, with room for their swings
       let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
@@ -326,6 +327,7 @@ export class Renderer {
 
     // ---- the rock in front of it all: coloured when baked, unlit
     this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
+    this.bossShadows(ctx, g, LS, ox, oy, vis, true);
     this.terrain.prewarm(ox, oy, RW, RH);
     // blood lying on the floors, over the rock's top edge
     VFX.drawDecals(ctx, fx, ox, oy, RW, RH);
@@ -391,7 +393,7 @@ export class Renderer {
     for (const pr of g.props) {
       if (pr.dead || pr.x < x0 - 300 || pr.x > x1 + 300 || pr.y < y0 - 300 || pr.y > y1 + 300 || L.hiddenAtPx(pr.x, pr.y - 8)) continue;
       const li = pr.light(g); if (!li) continue;
-      push({ x: li.x, y: li.y, r: li.r, i: li.i ?? 1, color: li.color, cast: !!li.cast, key: li.cast ? pr : undefined, depth: li.depth, flame: !!li.flame });
+      push({ x: li.x, y: li.y, r: li.r, i: li.i ?? 1, color: li.color, cast: !!li.cast, key: li.cast ? pr : undefined, depth: li.depth, flame: !!li.flame, decay: li.decay });
     }
     for (const z of g.zones) if (z.type === 'fire') push({ x: z.x, y: z.y - 6, r: z.w * 1.3, i: 1.4, color: '#ff9a4a', flame: true });
     // the decor lights; a quarter of them flicker by the kit's formula, phases one radian apart
@@ -403,7 +405,7 @@ export class Renderer {
         if (l.elite && !g.enemies.some((e) => e.elite && !e.dead && e.room === l.room)) continue;
         const base = l.i ?? 1, glint = l.why === 'cliff edge' || l.why === 'overhang';
         // the edge highlights are glints for the eye, not lamps: no bloom, no rim on the actors
-        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: l.color, depth: l.depth, cast: true, key: l, ...(glint ? { bloom: false, rim: false } : {}) });
+        push({ x: l.x, y: l.y, r: l.r, i: l.flicker ? flicker(base, time, l.phase) : base, color: l.color, depth: l.depth, decay: l.decay, cast: true, key: l, ...(glint ? { bloom: false, rim: false } : {}) });
       }
     }
     // pickups glow: currency 100 px / 6, gold 11 cells
@@ -413,26 +415,30 @@ export class Renderer {
       else if (c.type === 'gem') push({ x: c.x, y: c.y - 8, r: 11 * T, i: 1, color: '#ffd76a' });
     }
     // lights that ride on actors follow with a speed-scaled lerp and fade x0.97 a frame once it dies
-    const want = (e, x, y, r, i, color, cast, bloom) => {
+    const want = (e, x, y, r, i, color, cast, bloom, wall = 1, pool = null) => {
       let st = this.entLights.get(e);
       if (!st) { st = { x, y, a: 1 }; this.entLights.set(e, st); }
       const k = clamp(0.3 + Math.hypot(e.vx || 0, e.vy || 0) / 400, 0.3, 1);
-      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.bloom = bloom; st.seen = this.frameNo;
+      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.bloom = bloom; st.wall = wall; st.pool = pool; st.seen = this.frameNo;
     };
     this.frameNo = (this.frameNo || 0) + 1;
     for (const e of g.enemies) {
       if (e.dead || !vis(e)) continue;
-      // the kit: elites carry a red light, 240 px, 1.8
-      if (e.elite) want(e, e.x, e.y - e.h / 2, KIT.light.elite.r, KIT.light.elite.i, e.guardian ? '#58d6c9' : '#ff3a2a');
-      else if (e.def.boss) want(e, e.x, e.y - e.h / 2, 150, e.enraged ? 1.6 : 1, e.type === 'founder' ? '#ff8a3a' : e.type === 'gaoler' ? '#ffd27a' : '#9ec0ff');
+      // The kit: elites carry a red light, 240 px, 1.8. It lights the characters (their toon band and rim)
+      // and, on the walls, only a tight low pool round the elite: at full reach three elites turned a
+      // room pink.
+      if (e.elite) want(e, e.x, e.y - e.h / 2, KIT.light.elite.r, KIT.light.elite.i, e.guardian ? '#58d6c9' : '#ff3a2a', false, undefined, 0, LIGHT.elitePool);
+      // the boss's own glow: a warm pool on the floor and wall round him (the altar lights the arena)
+      else if (e.def.boss) want(e, e.x, e.y - e.h / 2, 150, e.enraged ? 1.6 : 1, e.type === 'founder' ? '#ff8a3a' : e.type === 'gaoler' ? '#ffd27a' : '#9ec0ff', false, undefined, 0.45);
       else if (e.type === 'thrall' || e.type === 'tallow') want(e, e.x, e.y - e.h * 0.8, LIGHT.entity.r, LIGHT.entity.i, '#ffb060');
     }
-    // the hero's own light: 250 px, intensity 1, shadows cut every frame
-    // (it lights the walls around him, but is left out of the bloom: no wash follows him about)
-    if (!g.hidePlayer && !p.dead) want(p, p.x, p.y - 20, KIT.light.hero.r, KIT.light.hero.i, mixHex(g.palette.torch, '#ffffff', 0.5), true, false);
+    // the hero's own light: 250 px, intensity 1, shadows cut every frame (it lights him and the mobs in
+    // full; on the walls it is a halo at heroWall, left out of the bloom: no wash follows him about)
+    if (!g.hidePlayer && !p.dead) want(p, p.x, p.y - 20, KIT.light.hero.r, KIT.light.hero.i, mixHex(g.palette.torch, '#ffffff', 0.5), true, false, LIGHT.heroWall);
     for (const [e, st] of this.entLights) {
       if (st.seen !== this.frameNo) { st.a *= LIGHT.deathFade; if (st.a < 0.02) { this.entLights.delete(e); continue; } }
-      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, owner: e });
+      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, wall: st.wall, owner: e });
+      if (st.pool) push({ x: st.x, y: st.y + st.pool.dy, r: st.pool.r, i: st.pool.i * st.a, color: st.color, bloom: false, rim: false, owner: e });
     }
     // shots: 5 cells, 1.2
     for (const s of g.projectiles) if (s.glow && vis(s)) push({ x: s.x, y: s.y, r: LIGHT.projectile.r, i: LIGHT.projectile.i, color: s.color });
@@ -493,6 +499,55 @@ export class Renderer {
       ac.restore();
     }
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
+  }
+
+  // A boss stands in the light rather than pasted on it. Behind him (lip false, before the actors go on):
+  // his silhouette cast faintly on the back wall away from the strongest light on him, leaning from his
+  // feet, and a dark contact pool on the wall where he meets the floor. Over the rock in front (lip
+  // true): the same pool on the floor's top edge.
+  bossShadows(ctx, g, LS, ox, oy, vis, lip) {
+    const B = LIGHT.bossShadow;
+    for (const e of g.enemies) {
+      if (e.dead || !e.def.boss || !vis(e) || !e.onGround) continue;
+      const fx = Math.round(e.x) - ox, fy = Math.round(e.y) - oy, rx = e.w * B.contactW + 6;
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (lip) {
+        ctx.beginPath(); ctx.rect(fx - rx - 2, fy, rx * 2 + 4, B.lip + 2); ctx.clip();
+        ctx.translate(fx, fy); ctx.scale(1, B.lip / rx);
+        const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+        gr.addColorStop(0, `rgba(0,0,0,${B.lipA})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = gr; ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+        ctx.restore(); continue;
+      }
+      // the strongest light on him that is not his own (nor the hero's halo)
+      const cx = e.x, cy = e.y - e.h / 2;
+      let best = null, bv = 0.3;
+      for (const l of LS) {
+        if (l.owner || !(l.wall ?? 1) || l.bloom === false) continue;
+        const d = Math.hypot(l.x - cx, l.y - cy); if (d >= l.r) continue;
+        const v = l.i * falloff(d, l.r); if (v > bv) { bv = v; best = l; }
+      }
+      const spr = e.spr, I = spr && spr.info;
+      if (best && I && I.w > 0) {
+        const dx = cx - best.x, d = Math.hypot(dx, cy - best.y) || 1, lean = clamp(dx / d, -1, 1);
+        let sc = this.shCv, sx = this.shCx;
+        if (!sc || sc.width < I.w || sc.height < I.h) { sc = this.shCv = makeCanvas(Math.max(I.w, 128), Math.max(I.h, 128)); sx = this.shCx = sc.getContext('2d'); }
+        sx.globalCompositeOperation = 'source-over'; sx.clearRect(0, 0, sc.width, sc.height);
+        sx.drawImage(spr.cv, I.x0, I.y0, I.w, I.h, 0, 0, I.w, I.h);
+        sx.globalCompositeOperation = 'source-in'; sx.fillStyle = this.lighting.toon; sx.fillRect(0, 0, I.w, I.h);
+        // feet fixed, the head leaning away from the light, the shape a little larger (the wall is behind him)
+        const ax = Math.round(e.x) - spr.ox + I.x0 - ox, ay = Math.round(e.y) - spr.oy + I.y0 - oy;
+        ctx.translate(fx, fy); ctx.transform(1, 0, -lean * B.lean, 1, lean * B.shift, 0); ctx.scale(B.grow, B.grow); ctx.translate(-fx, -fy);
+        ctx.globalAlpha = clamp(B.castA * Math.min(1, bv / 1.5), 0, B.castA);
+        ctx.drawImage(sc, 0, 0, I.w, I.h, ax, ay, I.w, I.h);
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1;
+      }
+      ctx.translate(fx, fy); ctx.scale(1, B.contactH / rx);
+      const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      gr.addColorStop(0, `rgba(0,0,0,${B.contactA})`); gr.addColorStop(0.6, `rgba(0,0,0,${B.contactA * 0.45})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gr; ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+      ctx.restore();
+    }
   }
 
   // Screens the collected lights over what has been drawn so far, then forgets them.
