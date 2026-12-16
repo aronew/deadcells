@@ -258,7 +258,7 @@ const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7, SPIKE_DARK = 0.95;
 // TOP_SHARE of each room TOP_K darker (the ceilings gather the dark), a slow grime of +-GRIME_K luma at a
 // scale of 6-10 cells (two octaves of value noise), and the shadow a platform throws on the wall under it
 // (PLAT_K, over PLAT_R px below its deck; only on the wall, never on the sky).
-const AO_K = 0.42, AO_R = 2.5 * T, TOP_K = 0.38, TOP_SHARE = 0.32, GRIME_K = 0.24, GRIME_A = 8 * T, GRIME_B = 3.3 * T;
+const AO_K = 0.35, AO_R = 2 * T, TOP_K = 0.3, TOP_SHARE = 0.25, GRIME_K = 0.18, GRIME_A = 8 * T, GRIME_B = 3.3 * T;
 const PLAT_K = 0.34, PLAT_R = 1.6 * T, PLAT_DECK = 8, VP = 4;
 // the pieces of the wall darkened in clusters (up to PIECE_K, noise at PIECE_SCALE px) and one in eight on
 // its own (PIECE_LONE), as they are laid (masonry)
@@ -634,7 +634,7 @@ export class Terrain {
       }
       // grime, two octaves, stretched so its swings reach the full +-GRIME_K
       const g = smooth(wx / GRIME_A, wy / GRIME_A, seed + 301) * 0.65 + smooth(wx / GRIME_B, wy / GRIME_B, seed + 302) * 0.35;
-      f *= 1 + GRIME_K * Math.max(-1, Math.min(1, (g - 0.5) * 3.2));
+      f *= 1 + GRIME_K * Math.max(-1, Math.min(1, (g - 0.5) * 5.5));
       // a platform's shadow on the wall under it: the one-way in this column (this cell or the one above)
       for (const py of [gy, gy - 1]) {
         if (!isOneWayTile(L.tile(gx, py))) continue;
