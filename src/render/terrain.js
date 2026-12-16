@@ -365,6 +365,21 @@ export class Terrain {
     this.topShade = this.roomShade();
     this.findPillars();
     this.planSlag();
+    this.planPatches();
+  }
+
+  // The wall stamps that show exposed brick (plastered walls only): at least 8 cells apart and no more
+  // than 2 in any screen (26.7 x 15 cells); the rest are left alone.
+  planPatches() {
+    const D = this.dec, S = this.wallStyle, ok = this.patchOk = new Set(), acc = [];
+    if (!D || !(S.pattern === 'plaster' || S.pattern === 'halftimber')) return;
+    for (const s of D.stamps) {
+      if ((s.size < 2 && hash2(s.seed, 0, 233) < 0.5) || hash2(s.seed, 1, 233) < 0.35) continue;
+      const cx = s.x + s.size / 2, cy = s.y + s.size / 2;
+      if (acc.some(([x, y]) => Math.hypot(x - cx, y - cy) < 8)) continue;
+      if (acc.filter(([x, y]) => Math.abs(x - cx) < 26.7 && Math.abs(y - cy) < 15).length >= 2) continue;
+      acc.push([cx, cy]); ok.add(s);
+    }
   }
 
   // The slag seams of a foundry's plate wall, planned once for the level. Each is a channel run along the
@@ -1398,7 +1413,6 @@ export class Terrain {
         for (let k = 0; k < 7; k++) F(P[H(k) < 0.5 ? 0 : (tone > 0.5 ? 2 : 1)], x + 7 + ((H(k + 7) * (w - 18)) | 0), y + 7 + ((H(k + 14) * (h - 14)) | 0), 3 + ((H(k + 21) * 9) | 0), 2 + ((H(k + 28) * 3) | 0));
         if (u < 0.45) { b.globalAlpha = 0.3; F(C.mortar, x + 9 + ((H(35) * (w - 24)) | 0), y + 7, 3 + ((H(36) * 6) | 0), 8 + ((H(37) * 30) | 0)); b.globalAlpha = 1; }
         if (H(38) < 0.5) { b.fillStyle = mixHex(P[0], C.mortar, 0.6); let px = x + 12 + ((H(39) * (w - 24)) | 0); for (let py = y + 8; py < y + 8 + 10 + H(40) * 20; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 41) < 0.45) px += hash2(px, py, seed + 42) < 0.5 ? -1 : 1; } }
-        if (H(43) < 0.12) this.brickPatch(b, x + 10 + ((H(44) * (w - 34)) | 0), y + 10 + ((H(45) * (h - 30)) | 0), 16 + ((H(46) * 10) | 0), 12 + ((H(47) * 8) | 0), wx);
         const timber = (a, c, tw, th) => { F(C.woodLo, a, c, tw, th); F(Wd[1], a + 1, c + 1, tw - 2, th - 2); F(Wd[2], a + 1, c + 1, tw > th ? tw - 2 : 1, tw > th ? 1 : th - 2); };
         const flip = ((Math.floor(wx / w) + Math.floor(wy / h)) & 1) === 1;
         if (((Math.floor(wx / w) * 3 + Math.floor(wy / h)) % 2) === 0) this.bar(b, flip ? x + w : x + 7, y + h, flip ? x + 7 : x + w, y + 7, 6, Wd[1], Wd[2], C.woodLo);
@@ -1550,7 +1564,6 @@ export class Terrain {
         b.globalAlpha = 0.45; F(C.mortar, x, y + h - 10, w, 10); b.globalAlpha = 0.25; F(C.mortar, x, y + h - 18, w, 8); b.globalAlpha = 1;
         for (let k = 0; k < 5; k++) { const sx = x + ((H(45 + k) * w) | 0); b.globalAlpha = 0.35; F(C.mortar, sx, y + h - 18 - ((H(50 + k) * 16) | 0), 1 + ((H(55 + k) * 3) | 0), 18); b.globalAlpha = 1; }
         if (H(60) < 0.6) { b.fillStyle = C.lo; let px = x + 10 + ((H(61) * (w - 20)) | 0); for (let py = y + 4 + ((H(62) * 10) | 0), e = py + 14 + H(63) * 30; py < e; py++) { b.fillRect(px, py, 1, 1); if (hash2(px, py, seed + 170) < 0.45) px += hash2(px, py, seed + 171) < 0.5 ? -1 : 1; } }
-        if (H(64) < 0.3) this.brickPatch(b, x + 10 + ((H(65) * (w - 40)) | 0), y + 8 + ((H(66) * (h - 30)) | 0), 20 + ((H(67) * 14) | 0), 14 + ((H(68) * 8) | 0), wx);
         break;
       }
       default: break;
@@ -1589,23 +1602,83 @@ export class Terrain {
       else { b.fillStyle = body; b.fillRect(x, y, th, 1); if (hi) { b.fillStyle = hi; b.fillRect(x, y, 1, 1); } if (lo) { b.fillStyle = lo; b.fillRect(x + th - 1, y, 1, 1); } }
     }
   }
-  // A rough patch of small bricks where a skin of plaster or a facing stone has come away.
+  // A rough patch of small bricks where the skin of plaster has come away, in one of three shapes: a
+  // rounded scar, a ragged-edged square, or a tear slanting down the wall. The plaster's broken edge
+  // shadows the brick under it on the top and the sides.
   brickPatch(b, x, y, w, h, seed) {
     const C = this.wallCols, cx = x + w / 2, cy = y + h / 2, pat = this.wallStyle.pattern, lift = !pat || pat === 'brick' ? 1 : 2;
     const tones = pat === 'halftimber' ? [2, 3, 4].map((i) => mixHex(C.ramp[i], ['#5a2818', '#6e3420', '#824028'][i - 2], 0.4)) : [lift, lift + 1, lift + 2].map((i) => C.ramp[Math.min(4, i)]);
+    const shape = (hash2(seed, 5, 70) * 3) | 0, rows = Math.max(1, Math.ceil(h / 5)), sl = hash2(seed, 6, 70) < 0.5 ? -1 : 1;
+    let last = null;
     for (let r = 0, yy = y; yy < y + h; yy += 5, r++) {
-      const dy = (yy + 2.5 - cy) / (h / 2), hw = (w / 2) * Math.sqrt(Math.max(0, 1 - dy * dy)) * (0.8 + hash2(r, seed, 71) * 0.35);
-      if (hw < 3) continue;
-      const l = Math.round(cx - hw), rr = Math.round(cx + hw);
+      let l, rr;
+      if (shape === 0) {
+        const dy = (yy + 2.5 - cy) / (h / 2), hw = (w / 2) * Math.sqrt(Math.max(0, 1 - dy * dy)) * (0.8 + hash2(r, seed, 71) * 0.35);
+        if (hw < 3) continue;
+        l = Math.round(cx - hw); rr = Math.round(cx + hw);
+      } else if (shape === 1) {
+        l = Math.round(x + hash2(r, seed, 73) * w * 0.22); rr = Math.round(x + w - hash2(r, seed, 74) * w * 0.22);
+        if (r === 0 || r === rows - 1) { l += 4; rr -= 4; }
+      } else {
+        const mid = cx + sl * (r - (rows - 1) / 2) * Math.min(2.5, w / Math.max(2, rows)), hw = w * 0.26 * (0.75 + hash2(r, seed, 75) * 0.5) * (r === 0 || r === rows - 1 ? 0.6 : 1);
+        l = Math.round(mid - hw); rr = Math.round(mid + hw);
+      }
+      if (rr - l < 5) continue;
       b.fillStyle = C.mortar; b.fillRect(l, yy, rr - l, 5);
       for (let bx = l - ((r & 1) * 4); bx < rr; bx += 9) {
         const a = Math.max(l + 1, bx + 1), e = Math.min(rr - 1, bx + 8);
         if (e <= a) continue;
         b.fillStyle = tones[(hash2(bx, yy, seed + 72) * 2.99) | 0]; b.fillRect(a, yy + 1, e - a, 4);
       }
-      if (r === 0) { b.fillStyle = C.inner; b.fillRect(l, yy, rr - l, 1); }
+      // the plaster's edge: in shadow along the top of the scar and down its sides
+      b.fillStyle = C.inner;
+      if (!last) b.fillRect(l, yy, rr - l, 1);
+      else { if (l < last[0]) b.fillRect(l, yy, last[0] - l, 1); if (rr > last[1]) b.fillRect(last[1], yy, rr - last[1], 1); }
+      b.fillRect(l, yy, 1, 5);
+      b.globalAlpha = 0.5; b.fillRect(rr - 1, yy, 1, 5); b.globalAlpha = 1;
+      last = [l, rr, yy];
     }
-    b.fillStyle = C.hi; b.fillRect(Math.round(cx - w * 0.3), y + h - 1, Math.round(w * 0.6), 1);
+    if (last) { b.fillStyle = C.hi; b.fillRect(last[0] + 1, last[2] + 5, Math.max(0, last[1] - last[0] - 2), 1); }
+  }
+  // A spall where the face of the stone has flaked away: a shallow scar a step darker, its upper edge in
+  // shadow and its lower lip catching the light, gritty inside, a crack or two running out of it.
+  spall(b, x, y, w, h, seed) {
+    const C = this.wallCols, m = new Uint8Array(w * h), cx = w / 2, cy = h / 2, v0 = hash2(seed, 1, 301) * 10;
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
+      const dx = (xx + 0.5 - cx) / (w / 2), dy = (yy + 0.5 - cy) / (h / 2), r = Math.sqrt(dx * dx + dy * dy) || 1e-3;
+      const wob = 0.66 + 0.34 * smooth(dx / r * 1.4 + v0, dy / r * 1.4 + 3, seed + 302) + 0.1 * (hash2((xx + x) >> 2, (yy + y) >> 2, seed + 303) - 0.5);
+      if (r < wob) m[yy * w + xx] = 1;
+    }
+    const catAt = (xx, yy) => {
+      const i = yy * w + xx;
+      if (yy === 0 || !m[i - w]) return 1;
+      if (yy === h - 1 || !m[i + w]) return 2;
+      if (yy === 1 || !m[i - 2 * w]) return 3;
+      return 0;
+    };
+    const look = [['#000000', 0.24], [C.inner, 0.8], [C.hi, 0.55], ['#000000', 0.4]];
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w;) {
+      if (!m[yy * w + xx]) { xx++; continue; }
+      const c = catAt(xx, yy);
+      let e = xx + 1; while (e < w && m[yy * w + e] && catAt(e, yy) === c) e++;
+      b.globalAlpha = look[c][1]; b.fillStyle = look[c][0]; b.fillRect(x + xx, y + yy, e - xx, 1);
+      xx = e;
+    }
+    // grit
+    for (let k = 0, nk = Math.round(w * h / 45); k < nk; k++) {
+      const xx = (hash2(seed, k, 304) * w) | 0, yy = (hash2(seed, k, 305) * h) | 0;
+      if (!m[yy * w + xx]) continue;
+      const lit = k & 1; b.globalAlpha = lit ? 0.35 : 0.55; b.fillStyle = lit ? C.hi : C.inner; b.fillRect(x + xx, y + yy, 1, 1);
+    }
+    // cracks out of the scar
+    b.globalAlpha = 0.75; b.fillStyle = C.inner;
+    for (let k = 0, nk = 1 + (hash2(seed, 9, 306) < 0.5 ? 1 : 0); k < nk; k++) {
+      const a = hash2(seed, k, 307) * TAU;
+      let px = cx + Math.cos(a) * w * 0.42, py = cy + Math.sin(a) * h * 0.42;
+      const len = 5 + ((hash2(seed, k, 308) * 9) | 0), ddx = Math.cos(a), ddy = Math.sin(a);
+      for (let t = 0; t < len; t++) { b.fillRect(x + Math.round(px), y + Math.round(py), 1, 1); px += ddx + (hash2(seed + t, k, 309) - 0.5) * 0.9; py += ddy + (hash2(seed + t, k, 310) - 0.5) * 0.9; }
+    }
+    b.globalAlpha = 1;
   }
 
   // A breaker, floor to ceiling (a bookcase stands only on the floor). p: its world box from planBreakers.
@@ -1909,8 +1982,13 @@ export class Terrain {
           if (px + 23 < X || px + 23 >= X + sz || py + 33 < Y || py + 33 >= Y + sz) continue;
           const k = hash2(px, py, s.seed), fx = px + 6 - ox, fy = py + 7 - oy;
           if (k < 0.4) {
-            F(C.inner, fx, fy, 34, 52);
-            for (let t = 0; t < 34; t += 2) { F(Wd[1], fx + t, fy, 2, 1 + ((hash2(px + t, py, 7) * 6) | 0)); F(Wd[1], fx + t, fy + 52 - 1 - ((hash2(px + t, py, 8) * 6) | 0), 2, 7); }
+            // the panel gone: the backing boards behind it, shadowed under the frame, splinters of the panel
+            // left jagged at its top and foot
+            F(C.woodLo, fx, fy, 34, 52);
+            for (let t = 0, q = 0; t < 34; q++) { const bw2 = 6 + ((hash2(px + q, py, 12) * 4) | 0); F(Wd[q & 1 ? 1 : 0], fx + t + 1, fy, Math.min(bw2, 34 - t) - 1, 52); if (hash2(px + q, py, 13) < 0.6) F(C.rivet, fx + t + 3, fy + 26, 1, 1); t += bw2; }
+            F(C.inner, fx, fy, 34, 3); F(C.inner, fx, fy, 2, 52);
+            b.globalAlpha = 0.4; F(C.inner, fx, fy + 3, 34, 5); F(C.inner, fx + 2, fy, 3, 52); b.globalAlpha = 1;
+            for (let t = 0; t < 34; t += 2) { F(Wd[3], fx + t, fy, 2, 1 + ((hash2(px + t, py, 7) * 6) | 0)); F(Wd[3], fx + t, fy + 52 - 1 - ((hash2(px + t, py, 8) * 6) | 0), 2, 7); }
           } else if (k < 0.8) {
             let cx = fx + 8 + ((hash2(px, py, 9) * 18) | 0);
             for (let t = 0; t < 52; t++) { F(C.woodLo, cx, fy + t, 1, 1); F(Wd[4], cx + 1, fy + t, 1, 1); if (hash2(cx, t, 10) < 0.3) cx += hash2(cx, t, 11) < 0.5 ? -1 : 1; }
@@ -1932,8 +2010,16 @@ export class Terrain {
       }
       default: {
         if (H(1) < 0.35) break;
-        const w = Math.min(34, Math.round(sz * (0.6 + H(2) * 0.3))), h = Math.min(24, Math.round(sz * (0.5 + H(3) * 0.35)));
-        this.brickPatch(b, x + Math.round((sz - w) * H(4)), y + Math.round((sz - h) * H(5)), w, h, s.seed);
+        // exposed brick only where there is a skin to lose (plaster, the plaster of a timber frame); a
+        // stone or brick wall spalls instead
+        if (S.pattern === 'plaster' || S.pattern === 'halftimber') {
+          if (!this.patchOk.has(s)) break;
+          const w = Math.min(34, Math.round(sz * (0.6 + H(2) * 0.3))), h = Math.min(24, Math.round(sz * (0.5 + H(3) * 0.35)));
+          this.brickPatch(b, x + Math.round((sz - w) * H(4)), y + Math.round((sz - h) * H(5)), w, h, s.seed);
+        } else {
+          const w = Math.min(46, Math.round(sz * (0.5 + H(2) * 0.35))), h = Math.min(30, Math.round(sz * (0.4 + H(3) * 0.35)));
+          this.spall(b, x + Math.round((sz - w) * H(4)), y + Math.round((sz - h) * H(5)), w, h, s.seed);
+        }
       }
     }
     b.restore();
@@ -2333,13 +2419,16 @@ export class Terrain {
             if (cham && Math.min(t, b2) + Math.min(l, rr) < bev) return 0.04;      // the corner cut off
             if (near < bev) {
               const k = near === 0 ? 1 : 0.5;
-              if (near === t || near === l) v += (near === t ? 0.2 : 0.12) * k; else v -= (cham ? 0.2 : 0.16) * k;
+              if (near === t || near === l) v += (near === t ? (cham ? 0.15 : 0.2) : (cham ? 0.09 : 0.12)) * k; else v -= (cham ? 0.12 : 0.16) * k;
             }
             if (vein && hj < vein) {
-              // a vein across the block: a slow wandering line, a step lighter
+              // a vein across the block: a slow wandering line, a step lighter, with a darker hairline under it
               const a = H(j, r, seed + 21), sl = (H(j, r, seed + 22) - 0.5) * 0.9, y0 = 3 + a * (bh - 6);
-              if (Math.abs(ly - (y0 + sl * lx + Math.sin(lx / 6 + a * 9) * 1.4)) < 0.55) v += 0.08;
+              const dv = ly - (y0 + sl * lx + Math.sin(lx / 6 + a * 9) * 1.4);
+              if (Math.abs(dv) < 0.55) v += 0.12; else if (dv >= 0.55 && dv < 1.55 && H(wx >> 1, r, seed + 23) < 0.6) v -= 0.05;
             }
+            // dressed stone is smooth: half the speckle of rough stone
+            v -= two(wx, wy) * 0.5;
           } else {
             if (ly < m + 1) v += 0.3; else if (ly < m + 2) v += 0.1;          // a lit top
             if (lx < m + 1) v += 0.1;
