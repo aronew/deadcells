@@ -980,6 +980,7 @@ export class Terrain {
         const I = C.iron;
         F(C.mortar, x, y, w, h); F(I[ti], x + 1, y + 1, w - 2, h - 2);
         F(C.hi, x + 1, y + 1, w - 2, 1); F(I[Math.min(4, ti + 1)], x + 1, y + 2, 1, h - 3);
+        if (S.tones) { F(C.hi2, x + 2, y + 1, (w * 0.5) | 0, 1); F(C.inner, x, y + h - 1, w, 1); }
         F(C.lo, x + 1, y + h - 2, w - 2, 1); F(C.lo, x + w - 2, y + 2, 1, h - 3);
         if (u > 0.55 && w > 20 && h > 20) { const px = x + 7, py = y + 8, pw = w - 14, ph = h - 16; F(C.lo, px, py, pw, 1); F(C.lo, px, py, 1, ph); F(C.hi, px + 1, py + ph - 1, pw - 1, 1); F(C.hi, px + pw - 1, py + 1, 1, ph - 1); }
         for (let rx = x + 3; rx <= x + w - 5; rx += 8) { rivet(rx, y + 3, I[4]); rivet(rx, y + h - 5, I[4]); }
@@ -1093,7 +1094,7 @@ export class Terrain {
       case 'flemish': {
         // Flemish bond: a stretcher and a header in each slot, the headers' burnt ends darker, in a pale
         // sandy joint; each brick lit along its top, shadowed at its foot, a fire-flash or a spall on some
-        const tone2 = Math.max(0, ti - 2), hd = mixHex(R5[tone2], C.inner, 0.3), st = R5[Math.max(2, ti)];
+        const tone2 = Math.max(0, ti - 2), hd = mixHex(R5[tone2], C.inner, 0.62), st = R5[ti >= 3 ? 4 : 3];
         F(C.mortar, x, y, w, h);
         const brick = (bx, bw2, col, k) => {
           F(col, bx, y + 1, bw2, h - 1);
