@@ -23,7 +23,13 @@ async function load(file) {
   const imports = [];
   src = src.replace(/^import\s*\{([^}]*)\}\s*from\s*'([^']+)';?[ \t]*$/gm, (all, names, spec) => {
     const dep = resolve(dirname(file), spec);
-    imports.push({ names: names.replace(/\s+/g, ' ').trim(), dep });
+    // `a as b` becomes the destructuring `a: b`
+    imports.push({ names: names.replace(/\s+/g, ' ').trim().replace(/([\w$]+) as ([\w$]+)/g, '$1: $2'), dep });
+    return '';
+  });
+  // a namespace import is the module's whole export object
+  src = src.replace(/^import\s*\*\s*as\s+([A-Za-z_$][\w$]*)\s+from\s*'([^']+)';?[ \t]*$/gm, (all, name, spec) => {
+    imports.push({ ns: name, dep: resolve(dirname(file), spec) });
     return '';
   });
   if (/^import\s/m.test(src)) throw new Error('unsupported import form in ' + file);
@@ -31,7 +37,7 @@ async function load(file) {
   const names = [];
   src = src.replace(/^export\s+(async\s+function|function|class|const|let)\s+([A-Za-z_$][\w$]*)/gm, (all, kind, name) => { names.push(name); return `${kind} ${name}`; });
   if (/^export\s/m.test(src)) throw new Error('unsupported export form in ' + file);
-  const head = imports.map((im) => `const { ${im.names} } = ${mods.get(im.dep).id};`).join('\n');
+  const head = imports.map((im) => im.ns ? `const ${im.ns} = ${mods.get(im.dep).id};` : `const { ${im.names} } = ${mods.get(im.dep).id};`).join('\n');
   m.code = `// ---- ${relative(root, file)}\nconst ${m.id} = (() => {\n${head}\n${src.trim()}\nreturn { ${names.join(', ')} };\n})();\n`;
   order.push(m);
   loading.pop();
