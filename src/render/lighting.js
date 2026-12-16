@@ -13,7 +13,7 @@
 //     two overlapping pools of different hue add warmth and brightness, not a third hue;
 //   - the map is graded by the biome's 5-stop ramp (cool in the shadows, the lamps' colour in the pools; no
 //     stop between hue 90 and 170 outside the Sump), and any green the sum still makes is taken back to grey;
-//   - after the light and the fog, a hue pass ('color', at 0.92) gives the lit wall its colour: in the
+//   - after the light, a hue pass ('color', at 0.92) gives the lit wall its colour: in the
 //     shadows the ambient's and the ramp's, in a pool the lamps' (their chroma brought back from the half
 //     white), mixed between as light mixes (round 4): the two chromas are summed by the lamps' share of the
 //     light, so a pool's rim passes through a low-chroma grey, capped there at saturation 0.25, and never
@@ -128,6 +128,8 @@ export const LIGHT = {
   // how much of a lamp's light cuts through the fog, as a share of its intensity: the fog thins as the light
   // grows rather than vanishing at the pool's rim (which left a dark ring round each pool, then a bright one)
   fogCut: 0.4,
+  // the chroma a lamp gives the fog it lights (of the lamp's own, at the fog's luma)
+  fogLit: 0.7,
   // The rock in front (the front terrain, its lips and the one-ways): lit at the props' depth by the light map,
   // baked x (base + k x the lamps' light), base 1 out in the open (daylight); the light that falls on the air
   // beside the rock carries into it, `decay` a light-map pixel (3 px), so a lip and a wall edge take a lamp's
@@ -315,6 +317,7 @@ export class Lighting {
     [this.base, this.bc] = readable(this.lw, this.lh);
     this.glowCv = canvas(this.lw, this.lh); this.gc = this.glowCv.getContext('2d');   // the bloom, written by the tone pass
     this.tintCv = canvas(this.lw, this.lh); this.tic = this.tintCv.getContext('2d');  // the pools' hue, likewise
+    this.fogImg = this.fc.createImageData(this.lw, this.lh);
     this.outImg = this.cc.createImageData(this.lw, this.lh); this.glowImg = this.gc.createImageData(this.lw, this.lh); this.dodgeImg = this.dgc.createImageData(this.lw, this.lh);
     this.propImg = this.pc.createImageData(this.lw, this.lh); this.tintImg = this.tic.createImageData(this.lw, this.lh);
     // the rock in front: its light (at half strength) and its top edges' highlight colour, and the lamps' light
@@ -584,7 +587,7 @@ export class Lighting {
     ac.save(); ac.translate(nx, ny); ac.fillStyle = this.noisePat; ac.fillRect(-nx, -ny, lw, lh); ac.restore();
     ac.globalCompositeOperation = 'source-over';
     const fc = this.fc;
-    fc.globalCompositeOperation = 'source-over'; fc.fillStyle = this.fogTint; fc.fillRect(0, 0, lw, lh);
+    fc.globalCompositeOperation = 'source-over'; fc.putImageData(this.fogImg, 0, 0);
     fc.globalCompositeOperation = 'destination-out'; fc.drawImage(this.alpha, 0, 0);
     fc.globalCompositeOperation = 'source-over';
   }
@@ -606,6 +609,7 @@ export class Lighting {
     const n = lw * lh * 4, E = this.expo, dd = this.dodgeImg.data, HP = 255 * HALF, HY = 255 * (this.albedo || 0.13) * this.expo, KA = LIGHT.hue.amb, KL = LIGHT.hue.lamp, w0 = LIGHT.hue.share[0], wk = 1 / (LIGHT.hue.share[1] - LIGHT.hue.share[0]), wt = LIGHT.tone.white, ht = 1 - wt, st = LIGHT.tone.store / 255, sa = 2 / 255, sh = LIGHT.tone.shoulder, hide = 1 / LIGHT.tone.hide;
     const guard = this.guard, h0 = LIGHT.hue.band[0], h1 = LIGHT.hue.band[1], hs = LIGHT.hue.soft, CAP = LIGHT.hue.cap, r0 = LIGHT.hue.rose[0], r1 = LIGHT.hue.rose[1], WC = 1 - LIGHT.wallAmbient, GREY = LIGHT.hue.grey;
     const LR = this.lampR, LG = this.lampG, LB = this.lampB, RK = this.rockMask();
+    const fg = this.fogImg.data, [FR, FG, FB] = hexToRgb(this.fogTint), FY = 0.299 * FR + 0.587 * FG + 0.114 * FB;
     const tc = (c) => (c <= 1 ? c : 1 + (c - 1) / (1 + sh * (c - 1)));
     // the hue of a chroma (a colour less its grey), deg, or -1 for none
     const hueOf = (x, y, z) => { const mx = x > y ? (x > z ? x : z) : (y > z ? y : z), mn = x < y ? (x < z ? x : z) : (y < z ? y : z), d = mx - mn; if (d < 1e-3) return -1; const h = mx === x ? (y - z) / d : mx === y ? (z - x) / d + 2 : (x - y) / d + 4; return ((h * 60) + 360) % 360; };
@@ -643,6 +647,12 @@ export class Lighting {
       const y = 0.299 * r + 0.587 * g + 0.114 * b, sh2 = lp / (lp + la + lo + 1e-4);
       let w = (sh2 - w0) * wk; w = w < 0 ? 0 : w > 1 ? 1 : w; w = w * w * (3 - 2 * w);
       const ov = 4 * w * (1 - w);
+      // the fog's colour: its own where the ambient carries, the lamps' (at its luma) where they do, as lit haze
+      // takes its light's colour, and taken toward grey on a pool's rim (a cool fog over a warm rim made it mauve)
+      { const gk = ov * GREY, kf = lp > 1e-4 ? FY * LIGHT.fogLit / lp : 0;
+        let fr = FY + (lr * kf - FY * LIGHT.fogLit), fgg = FY + (lg2 * kf - FY * LIGHT.fogLit), fb = FY + (lb * kf - FY * LIGHT.fogLit);
+        fr = FR + (fr - FR) * w; fgg = FG + (fgg - FG) * w; fb = FB + (fb - FB) * w;
+        fg[p] = fr + (FY - fr) * gk; fg[p + 1] = fgg + (FY - fgg) * gk; fg[p + 2] = fb + (FY - fb) * gk; fg[p + 3] = 255; }
       // the walls' light at exposure, their ambient turned down: to 1 on the multiply map, past it on the dodge map
       { const wa = E * (1 - WC * la / (ll + la + 1e-4)), gk = ov * GREY, gy = y * wa * gk, er = r * wa * (1 - gk) + gy, eg = g * wa * (1 - gk) + gy, eb = b * wa * (1 - gk) + gy;
         od[p] = er < 1 ? er * 255 : 255; od[p + 1] = eg < 1 ? eg * 255 : 255; od[p + 2] = eb < 1 ? eb * 255 : 255;
@@ -862,10 +872,8 @@ export class Lighting {
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true;
     ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(this.col, 0, 0, W, H);
     ctx.globalCompositeOperation = 'color-dodge'; ctx.drawImage(this.dodge, 0, 0, W, H);
-    // (the fog before the hue: a cool fog left over a warm pool's rim mixed with it to mauve; under the hue pass
-    // it is a haze in the pool's own colour)
+    ctx.globalCompositeOperation = 'color'; ctx.drawImage(this.tintCv, 0, 0, W, H);
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = this.fogScale * LIGHT.layer.back * LIGHT.fogBack; ctx.drawImage(this.fog, 0, 0, W, H);
-    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'color'; ctx.drawImage(this.tintCv, 0, 0, W, H);
     ctx.restore();
   }
 
