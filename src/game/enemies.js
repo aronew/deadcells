@@ -17,6 +17,10 @@ import { diffStep } from '../world/world.js';
 import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, figureBox, renderFigure, renderCreature, biomeLook, CREATURES, DARKEN_AT } from '../render/rig.js';
 import { makeSprite, blitSprite, blitAccents, silhouette, sideFill, packHex } from '../render/pixel.js';
 import { dropBrass, dropResonance, dropFood, dropBlueprint } from './entities.js';
+// a hit tints the sprite at most 60% (the rest of its own shading shows through) and keeps its dark outline,
+// so the pose still reads in the white frames
+const FLASH_TINT = 0.6;
+const HIT_OUTLINE = packHex('#0a0a12', 235);
 
 // enemy life and damage follow the kit's tier curves (scaling.js)
 export const hpScale = SCALE.mobLife, dmgScale = SCALE.mobDamage;
@@ -384,15 +388,16 @@ export class Enemy {
       else g.dropItem(g.rollItem(c.level, { group: c.item, legendary: c.legendary }), this.x, this.y);
     }
     if (this.blueprint && !def.boss) dropBlueprint(g, this.x, this.y - this.h / 2, this.blueprint);
-    // the body holds white through the hit-stop, then bursts into pieces with a shock ring (update, fx.gib);
-    // here blood thrown out to land on the floor, and a bright pop where the drops come out
+    // the body holds a capped white for three frames, then bursts into pieces with a shock ring and streaks
+    // in the weapon's colour (fx.kill, fx.gib); here blood thrown out to land on the floor, and the pop of
+    // the currency coming out (the coins carry the kit's pickup light themselves)
     const col = def.blood || '#9de8d8', my = this.y - this.h / 2;
     this.diedFrame = g.fx.frame;
+    g.fx.kill(this, g, this.killTint);
     g.fx.blood(this.x, my, -Math.PI / 2, this.elite || def.boss ? 14 : 8, col, { spread: 2.6, speed: 230 });
     if (brass > 0 || this.currency) {
       g.fx.light(this.x, my, { r: 44, color: '#ffd76a', life: 0.1, a: 0.6 });
-      g.fx.sparks(this.x, my - 4, -Math.PI / 2, 6, '#ffd76a', { spread: 2.4, head: '#fff6d0', speed: 0.8 });
-      if (this.currency) g.fx.sparks(this.x, my - 4, -Math.PI / 2, 4, '#58d6c9', { spread: 2, head: '#d8fff8', speed: 0.7 });
+      g.fx.coinPop(this.x, my, brass > 0, !!this.currency);
     }
     g.audio.play(this.elite ? 'killBig' : 'kill');
     if (h.src !== 'dot') g.fx.stop(this.elite ? 0.12 : 0.05);
@@ -570,8 +575,7 @@ export class Enemy {
     if (this.invuln > 0) this.invuln -= dt;
     if (this.alertShow > 0) this.alertShow -= dt;
     if (this.dead) {
-      // held white for a few frames (the kill's hit-stop), then burst apart: no body is left to fade
-      if (this.diedFrame !== undefined && !this.shattered && g.fx.frame - this.diedFrame >= 3) { this.shattered = true; g.fx.gib(this, g); }
+      // held white for three frames, then burst apart by fx (counted in frames, hit-stop included): no body is left to fade
       this.deadT += dt; this.vy += 900 * dt; this.x += this.vx * dt; this.y += this.vy * dt; return;
     }
     const st = this.st;
@@ -712,7 +716,8 @@ export class Enemy {
     const frozen = this.st.frozen > 0;
     const A = this.atk, tele = A && A.a.tele !== 'none';
     // a blow: white for two frames, then red for two; damage over time tints it faintly. A dying mob holds
-    // white until it bursts; the snapshot fx.gib takes for the pieces is drawn in its own colours.
+    // white until it bursts; the snapshot fx.gib takes for the pieces is drawn in its own colours. Every
+    // tint is capped at 60%, so 40% of the sprite's own shading always shows through and the pose reads.
     const hitAge = g.fx.frame - (this.hitFrame ?? -99);
     let flash = frozen ? 0.8 : this.flash > 0.05 && hitAge > 8 ? 0.2 : 0, flashColor = frozen ? '#9adfff' : '#ff5a4a', flashAmt;
     if (hold || hitAge <= 2) { flash = 1; flashColor = '#ffffff'; }
@@ -728,6 +733,8 @@ export class Enemy {
     if (!flash && released) outline = packHex('#ffffff');
     if (!flash && this.guardFlash > 0.14) { flash = 0.2; flashColor = '#dfe8f4'; }   // the shield itself flashes (shieldFlash)
     if (!flash && this.st.root > 0) { flash = 0.3; flashColor = '#dfe8f4'; }
+    flashAmt = Math.min(FLASH_TINT, flashAmt ?? (flash > 0 ? Math.min(1, ((flash * 4) | 0) / 4 + 0.25) : 0));
+    if (flash > 0.5 && !outline) outline = HIT_OUTLINE;
     const big = def.boss ? 1.6 : 1;
     // an elite: a 1-px red outline (pulsing), a dark ring outside it so it reads in the elite's own red light, and
     // a red rim light on its inner edge

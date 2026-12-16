@@ -94,8 +94,9 @@ function rgb(h) {
   return v;
 }
 
-// A string as a canvas at 1 px per font pixel: the fill (one colour, or [top, bottom] blended down the
-// rows), a 1 px outline all round (diagonals too), and optionally a second dark row under it for weight.
+// A string as a canvas at 1 px per font pixel: the fill (one colour, [top, bottom] blended down the rows, or
+// three or more colours laid in hard bands from the top, the way a pixel artist shades a title), a 1 px
+// outline all round (diagonals too), and optionally a second dark row under it for weight.
 const cache = new Map();
 const MAX_CACHE = 600;
 export function bake(str, fill = '#ffffff', outline = '#0b0710', shadow = true, spacing = 1) {
@@ -115,9 +116,11 @@ export function bake(str, fill = '#ffffff', outline = '#0b0710', shadow = true, 
   c.width = W; c.height = Hh;
   const ctx = c.getContext('2d'), img = ctx.createImageData(W, Hh), d = img.data;
   const top = rgb(Array.isArray(fill) ? fill[0] : fill), bot = rgb(Array.isArray(fill) ? fill[1] : fill), ol = outline ? rgb(outline) : null;
+  const bands = Array.isArray(fill) && fill.length >= 3 ? fill.map(rgb) : null;
   for (let y = 0; y < Hh; y++) for (let xx = 0; xx < W; xx++) {
     const i = y * W + xx, o = i * 4;
     if (mask[i]) {
+      if (bands) { const b = bands[Math.min(bands.length - 1, Math.floor(clamp01((y - pad) / FONT_H) * bands.length))]; d[o] = b[0]; d[o + 1] = b[1]; d[o + 2] = b[2]; d[o + 3] = 255; continue; }
       const k = clamp01((y - pad) / (FONT_H - 1));
       d[o] = top[0] + (bot[0] - top[0]) * k; d[o + 1] = top[1] + (bot[1] - top[1]) * k; d[o + 2] = top[2] + (bot[2] - top[2]) * k; d[o + 3] = 255;
       continue;

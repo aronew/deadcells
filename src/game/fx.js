@@ -1,28 +1,48 @@
-// Transient effects: particles, weapon smears, impact flashes, rings, floating numbers, blood on the
-// floor, the chunks a killed enemy bursts into, camera shake, hit-stop, and the air of a biome.
+// Transient effects: particles, weapon smears, impact flashes, rings, floating numbers and status chips,
+// blood on the floor, the chunks a killed enemy bursts into, camera shake, hit-stop, and the air of a biome.
 import { TAU, rnd, rndSign, clamp, mixHex } from '../core/util.js';
 import { T, isSolidTile, isOneWayTile, F_BACK } from '../world/tiles.js';
 import { makeCanvas } from '../render/art.js';
-import { textWidth } from '../ui/pixelfont.js';
+import { textWidth, FONT_H } from '../ui/pixelfont.js';
+import { chipBox, barBox } from '../render/vfx.js';
 
 const MAX_PARTICLES = 900;
 const MAX_DECALS = 140;      // drops of blood lying on the floor
 const MAX_GIBS = 8;          // enemies in pieces at once (each holds a small canvas)
 const GRAVITY = 900;
+const GIB_GRAVITY = 1260;    // the kit: 0.35 px a frame squared
 // a flash or glow on a hit never passes 60% and is gone in six frames, so both fighters stay readable
 const FLASH_CAP = { a: 0.6, life: 0.1 };
+
+// Status words become icon chips over the target's health bar. prio: a stronger status may take over a
+// chip inside its 400 ms; a weaker one waits.
+const STATUS = {
+  BLOCKED: { id: 'block', icon: 'shield', color: '#dfe8f4', prio: 1 },
+  'GUARD BROKEN': { id: 'broken', icon: 'broken', color: '#ffd76a', prio: 3 },
+  STAGGERED: { id: 'daze', icon: 'daze', color: '#ffd76a', prio: 2 },
+  STUNNED: { id: 'daze', icon: 'daze', color: '#ffd76a', prio: 2 },
+  'BREACH!': { id: 'breach', icon: 'breach', color: '#ffb04a', prio: 3 },
+  ENRAGED: { id: 'rage', icon: 'rage', color: '#ff7a6a', prio: 3 },
+  'PARRY!': { id: 'parry', icon: 'parry', color: '#fff2c0', prio: 3 },
+  DODGED: { id: 'dodge', icon: 'dodge', color: '#bff5ee', prio: 2 },
+  EMPTY: { id: 'empty', icon: 'empty', color: '#c8d2e0', prio: 1 },
+  'SECOND WIND': { id: 'wind', icon: 'heart', color: '#58d6c9', prio: 4 },
+};
+const statusOf = (s) => STATUS[s.replace(/[^\x20-\x7e]/g, '').trim().toUpperCase()] || null;
+const CHIP_GAP = 0.4;        // at most one chip per target per 400 ms
 
 export class Fx {
   constructor() {
     this.parts = []; this.slashes = []; this.rings = []; this.texts = []; this.flashes = []; this.lights = []; this.beams = [];
-    this.trails = []; this.impacts = []; this.time = 0; this.anchors = new Map();
+    this.trails = []; this.impacts = []; this.time = 0; this.anchors = new Map(); this.rects = [];
     this.shake = 0; this.shakeX = 0; this.shakeY = 0; this.kickX = 0; this.kickY = 0;
     this.hitstop = 0; this.slowmo = 0; this.slowScale = 1;
     this.screenFlash = 0; this.screenFlashColor = '#ffffff';
-    this.zoom = 0;
-    this.frame = 0; this.hurt = 0; this.decals = []; this.gibs = []; this.airs = []; this.gibPool = [];
+    // uiRects: world boxes the HUD draws over the play (an interaction prompt), kept clear like chips
+    this.zoom = 0; this.uiScale = 2; this.uiRects = [];
+    this.frame = 0; this.hurt = 0; this.sparedFrame = -1e9; this.decals = []; this.gibs = []; this.airs = []; this.gibPool = []; this.dying = [];
   }
-  clear() { this.parts.length = 0; this.slashes.length = 0; this.rings.length = 0; this.texts.length = 0; this.lights.length = 0; this.beams.length = 0; this.trails.length = 0; this.impacts.length = 0; this.anchors.clear(); }
+  clear() { this.parts.length = 0; this.slashes.length = 0; this.rings.length = 0; this.texts.length = 0; this.lights.length = 0; this.beams.length = 0; this.trails.length = 0; this.impacts.length = 0; this.anchors.clear(); this.dying.length = 0; }
 
   // ---- camera feel
   addShake(amount) { this.shake = Math.min(14, Math.max(this.shake, amount)); }
@@ -31,8 +51,11 @@ export class Fx {
   slow(seconds, scale = 0.3) { this.slowmo = Math.max(this.slowmo, seconds); this.slowScale = scale; }
   // a full-screen flash: capped at 60 %, and it fades in real frames (see update), so slow-mo can't hold a white screen
   flash(color = '#ffffff', a = 0.5) { this.screenFlash = Math.min(a, FLASH_CAP.a); this.screenFlashColor = color; }
-  // taking a hit: a red edge to the view (alpha 0.35 fading over 0.3 s), never a tint over the play
+  // taking a hit: a red ring round the edge of the view (alpha 0.35 fading over 0.3 s), never a tint over the play or the HUD
   hurtFlash() { this.hurt = 1; }
+  // a blow that should have killed was survived (the mercy rule): a few hard heartbeats in the edge, and the HUD's heart
+  spared() { this.sparedFrame = this.frame; }
+  get sparedAge() { return (this.frame - this.sparedFrame) / 60; }
   bump(z = 0.03) { this.zoom = Math.max(this.zoom, z); }
 
   // ---- emitters
@@ -61,15 +84,29 @@ export class Fx {
       this.part({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life, max: life, size: Math.random() < 0.35 ? 2 : 1.4, color, gravity: GRAVITY, drag: 1.1, collide: true, drop: true, shrink: false });
     }
   }
-  // soft dust that swells and fades; vx, vy its drift
+  // dust that swells and thins out (drawn dithered, render/vfx.js); vx, vy its drift
   puff(x, y, vx, vy, o = {}) {
     const life = o.life ?? rnd(0.28, 0.4);
-    this.part({ x, y, vx, vy, life, max: life, size: o.size ?? 2, grow: o.grow ?? 3, color: o.color ?? '#c4cad4', alpha: o.alpha ?? 0.42, gravity: o.gravity ?? -30, drag: o.drag ?? 4, puff: true });
+    this.part({ x, y, vx, vy, life, max: life, size: o.size ?? 2, grow: o.grow ?? 3, color: o.color ?? '#c4cad4', alpha: o.alpha ?? 0.55, gravity: o.gravity ?? -30, drag: o.drag ?? 4, puff: true });
   }
-  // the double jump: two wing-shaped puffs of air (three stages of two frames) and four dust puffs
+  // the double jump: two wing-shaped wisps of air (a three-frame pixel sprite, render/vfx.js) and four
+  // one-pixel motes thrown out and down from the feet
   airBurst(x, y) {
     this.airs.push({ x, y, born: this.frame });
-    for (const s of [-1, 1]) for (const k of [0, 1]) this.puff(x + s * (3 + k * 5), y + 2, s * rnd(50, 90) * (k ? 1.2 : 0.7), rnd(30, 60), { size: 1 + k, grow: 3, color: '#d8e6ec', alpha: 0.38, gravity: -90, life: rnd(0.2, 0.28) });
+    for (const s of [-1, 1]) for (const k of [0, 1]) {
+      const life = rnd(0.2, 0.3);
+      this.part({ x: x + s * (3 + k * 5), y: y + 2 + k, vx: s * rnd(50, 90) * (k ? 1.25 : 0.75), vy: rnd(25, 60), life, max: life, size: 1, color: k ? '#cfeef4' : '#ffffff', gravity: -60, drag: 3.5, shrink: false, mote: true });
+    }
+  }
+  // a gold glint that swells and shrinks: the cross of light a coin gives off
+  twinkle(x, y, color = '#ffd76a', o = {}) {
+    const life = o.life ?? rnd(0.24, 0.34);
+    this.part({ x, y, vx: o.vx ?? rnd(-30, 30), vy: o.vy ?? -rnd(30, 80), life, max: life, size: 1, color, gravity: 60, drag: 3, twinkle: true, delay: o.delay ?? 0 });
+  }
+  // the pop of currency coming out of a body: glints and a few gold streaks (the coins carry their own light)
+  coinPop(x, y, brass, res) {
+    if (brass) { for (let i = 0; i < 5; i++) this.twinkle(x + rnd(-8, 8), y + rnd(-8, 4), '#ffd76a', { delay: i * 0.03 }); this.sparks(x, y - 4, -Math.PI / 2, 6, '#ffd76a', { spread: 2.4, head: '#fff6d0', speed: 0.8 }); }
+    if (res) { for (let i = 0; i < 3; i++) this.twinkle(x + rnd(-6, 6), y + rnd(-6, 2), '#7af0e2', { delay: 0.05 + i * 0.04 }); this.sparks(x, y - 4, -Math.PI / 2, 4, '#58d6c9', { spread: 2, head: '#d8fff8', speed: 0.7 }); }
   }
   // a landing kicks dust out to both sides along the floor
   landDust(x, y, hard) {
@@ -89,38 +126,77 @@ export class Fx {
   slash(o) { this.slashes.push({ life: o.life ?? 0.14, max: o.life ?? 0.14, ...o }); }
   // The flash where a blow lands: a star for a frame and a cut along `ang` (the way the blade was moving).
   impact(x, y, o = {}) { this.impacts.push({ x, y, ang: o.ang ?? 0, life: 0.12, max: 0.12, born: this.frame, size: o.size ?? 1, color: o.color ?? '#9fd8ff', crit: !!o.crit }); }
-  ring(x, y, o = {}) { this.rings.push({ x, y, r: o.r0 ?? 4, r1: o.r ?? 40, life: o.life ?? 0.3, max: o.life ?? 0.3, color: o.color ?? '#ffffff', width: o.width ?? 2, fill: !!o.fill }); }
-  // ---- floating combat text. Everything shown is rounded. Text belongs to whoever it is about
-  // (o.target, or the nearest group already showing text) and floats in two lanes over their head:
-  // a band of words (BLOCKED, STAGGERED...) right above it and the numbers above that, so the two never
-  // overlap. Hits on one target within MERGE seconds add into one running total that pops each time it
-  // grows; numbers still showing stack upward. o.channel keeps kinds apart (hit, crit, dot, hurt, heal).
+  // a ring, drawn pixel-crisp (render/vfx.js drawRings)
+  // (o.real: it runs in real frames, through hit-stop and slow motion)
+  ring(x, y, o = {}) { this.rings.push({ x, y, r: o.r0 ?? 4, r1: o.r ?? 40, life: o.life ?? 0.3, max: o.life ?? 0.3, color: o.color ?? '#ffffff', width: o.width ?? 2, fill: !!o.fill, ease: o.ease ?? 3, real: !!o.real }); }
+
+  // ---- floating combat text. Everything shown is rounded and belongs to whoever it is about (o.target,
+  // or the group already showing text nearby). Three kinds:
+  //  - numbers: one stream per target for hits and crits together (a crit carries the running total on in
+  //    crit style); damage over time, hurts, heals and blocks are streams of their own. Hits inside MERGE
+  //    seconds add into the total, which pops each time it grows. A new number pushes the older ones of its
+  //    target up 10 px, takes a +-6 px jitter, and is nudged up by its own height until its box is clear of
+  //    every live text. Every frame after, any number that would touch another is pushed up clear of it.
+  //  - chips: a status (BLOCKED, STAGGERED, PARRY!...) is a small icon chip just above the health bar,
+  //    at most one per target per 400 ms (a stronger status may take the chip over).
+  //  - words: anything else (rare: the curse, a mimic) sits over the head, one per target at a time.
   text(x, y, str, o = {}) {
     const s = typeof str === 'number' ? String(Math.round(str)) : String(str).replace(/\d+\.\d+/g, (m) => String(Math.round(Number(m))));
-    const numeric = /^[+-]?\d+$/.test(s), lane = o.lane || (numeric ? 'num' : 'word');
+    const numeric = /^[+-]?\d+$/.test(s);
+    if (!numeric) {
+      if (/SPARED/i.test(s)) { this.spared(); return null; }
+      const st = statusOf(s);
+      if (st) return this.chip(o.target || this.nearGroup(x, y), st, x, y);
+    }
+    const lane = numeric ? 'num' : 'word';
     const target = o.target || (lane === 'word' ? this.nearGroup(x, y) : null);
     const crit = !!o.crit, channel = o.channel || (crit ? 'crit' : s[0] === '+' ? 'gain' : 'hit');
-    if (lane === 'num' && numeric && target) {
+    const stream = channel === 'crit' ? 'hit' : channel;
+    if (lane === 'num' && target) {
       const v = parseInt(s, 10);
       for (const t of this.texts) {
-        if (t.target !== target || t.lane !== 'num' || t.channel !== channel || this.time - t.last > (MERGE[channel] ?? 0.25) || t.life < 0.2) continue;
+        if (t.target !== target || t.lane !== 'num' || t.stream !== stream || this.time - t.last > (MERGE[stream] ?? 0.25) || t.life < 0.2) continue;
         t.value += v; t.str = (t.plus ? '+' : '') + t.value; t.last = this.time; t.pop = 0; t.hits++;
+        // a crit joining a running total turns the whole number into a crit
+        if (crit && !t.crit) { t.crit = true; t.channel = 'crit'; t.u = 1.5; t.rot = rndSign() * rnd(0.09, 0.14); t.max = Math.max(t.max, 1.0); }
         t.life = t.max;
         return t;
       }
     }
-    // the same word again over the same head (a second blocked blow): it pops again rather than doubling
-    if (lane === 'word' && target) for (const t of this.texts) if (t.target === target && t.lane === 'word' && t.str === s && t.life > 0.25) { t.pop = 0; t.hits++; t.life = t.max; return t; }
+    if (lane === 'word' && target) for (const t of this.texts) {
+      if (t.target !== target || t.lane !== 'word') continue;
+      // the same word again over the same head pops again rather than doubling; another one replaces it
+      if (t.str === s && t.life > 0.25) { t.pop = 0; t.hits++; t.life = t.max; return t; }
+      t.life = Math.min(t.life, 0.1);
+    }
     // size, in view units per font pixel: crits 1.5, ticks of damage over time 0.75, the rest 1
-    const big = lane === 'num' ? (crit ? 1.5 : channel === 'dot' ? 0.75 : 1) : 1;
+    const u = o.u ?? (lane === 'num' ? (crit ? 1.5 : channel === 'dot' ? 0.75 : 1) : 1);
     const max = o.life ?? (lane === 'word' ? 1.0 : crit ? 1.0 : 0.8);
-    const t = { x, y, str: s, value: numeric ? parseInt(s, 10) : 0, plus: s[0] === '+', lane, channel, target, crit, u: o.u ?? big, color: o.color ?? '#ffffff',
-      ox: lane === 'num' && !crit ? rnd(-6, 6) : 0, rot: crit ? rndSign() * rnd(0.09, 0.14) : 0, born: this.time, last: this.time, pop: 0, hits: 1,
-      life: max, max, slot: -1, wx: x, wy: y };
+    const t = { x, y, str: s, value: numeric ? parseInt(s, 10) : 0, plus: s[0] === '+', lane, channel, stream, target, crit, u, color: o.color ?? '#ffffff',
+      ox: lane === 'num' ? Math.round(rnd(-6, 6)) : 0, rot: crit ? rndSign() * rnd(0.09, 0.14) : 0, born: this.time, last: this.time, pop: 0, hits: 1,
+      life: max, max, push: 0, pushT: 0, nudge: 0, popCap: 1.6, wx: x, wy: y, box: null };
+    if (lane === 'num') {
+      // the older numbers over this target move up to make room for it
+      if (target) for (const q of this.texts) if (q.target === target && q.lane === 'num') q.pushT += 10;
+      this.settle(t);
+    }
     this.texts.push(t);
     return t;
   }
-  // a word said next to someone (a pickup, a boss being stunned) joins the lanes of whoever is there
+  // a status chip over a target (or, with none, where it was said)
+  chip(target, st, x, y) {
+    for (const t of this.texts) {
+      if (t.lane !== 'chip' || t.target !== target || (!target && (Math.abs(t.x - x) > 24 || Math.abs(t.y - y) > 24))) continue;
+      if (t.id === st.id) { t.pop = 0; t.popF = this.frame; t.hits++; t.life = t.max; return t; }
+      if (this.time - t.born < CHIP_GAP && st.prio <= t.prio) return t;
+      t.id = st.id; t.icon = st.icon; t.color = st.color; t.prio = st.prio; t.born = this.time; t.pop = 0; t.popF = this.frame; t.hits++; t.life = t.max;
+      return t;
+    }
+    const t = { lane: 'chip', target, x, y, wx: x, wy: y, str: '', id: st.id, icon: st.icon, color: st.color, prio: st.prio, born: this.time, popF: this.frame, pop: 0, hits: 1, life: 0.9, max: 0.9, box: null };
+    this.texts.push(t);
+    return t;
+  }
+  // a word said next to someone (a pickup, a boss being stunned) joins whoever is there
   nearGroup(x, y) {
     let best = null, bd = 1e9;
     for (const t of this.texts) {
@@ -131,109 +207,199 @@ export class Fx {
     }
     return best;
   }
-  // Lays the text out: each target's group follows its head; words stack up from just above it,
-  // numbers stack up above the words, newest lowest. Groups side by side (two mobs in one swing) are
-  // pushed apart so their numbers never print over each other. Positions end up in t.wx / t.wy (world).
+  // where a target's numbers start: just above its health bar (or where one would be)
+  anchorOf(e) {
+    let a = this.anchors.get(e);
+    if (!a) { const h = headOf(e); a = { x: h.x, y: h.y }; this.anchors.set(e, a); }
+    return a;
+  }
+  // the box a text covers (world units), with a margin so two never touch
+  boxOf(t, out) {
+    const b = out || {};
+    if (t.lane === 'chip') {
+      const c = t.target ? chipBox(t.target) : { x: Math.round(t.x) - 5, y: Math.round(t.y) - 11, w: 11, h: 11 };
+      b.x0 = c.x - 1; b.y0 = c.y - 1; b.x1 = c.x + c.w + 1; b.y1 = c.y + c.h + 1;
+      return b;
+    }
+    // the HUD draws a font pixel as a whole number of device pixels
+    const S = this.uiScale || 2, uu = Math.max(1, Math.round(t.u * S)) / S;
+    const w = (textWidth(t.str) + 2) * uu, top = (FONT_H + 1) * uu, bot = 2 * uu, h = top + bot;
+    const sx = Math.abs(Math.sin(t.rot || 0)), ex = sx * h / 2 + 2, ey = sx * w / 2 + 1;
+    b.x0 = t.wx - w / 2 - ex; b.x1 = t.wx + w / 2 + ex; b.y0 = t.wy - top - ey; b.y1 = t.wy + bot + ey;
+    return b;
+  }
+  // a new number: where it starts, nudged up by its own height until its box is clear of every live text
+  // (its own target's older numbers make way for it instead: they are pushed up, here and in layoutTexts,
+  // so the newest of a target is always the lowest)
+  settle(t) {
+    const a = t.target ? this.anchorOf(t.target) : { x: t.x, y: t.y };
+    t.wx = a.x + t.ox; t.wy = a.y;
+    const b = this.boxOf(t, {}), hgt = b.y1 - b.y0;
+    for (let it = 0; it < 12; it++) {
+      let hit = false;
+      for (const q of this.texts) {
+        const r = q.box;
+        if (!r || q.life <= 0 || (t.target && q.target === t.target && q.lane === 'num')) continue;
+        if (b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0) { hit = true; break; }
+      }
+      if (!hit) for (const r of this.uiRects) if (b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0) { hit = true; break; }
+      if (!hit) break;
+      t.nudge += hgt; b.y0 -= hgt; b.y1 -= hgt;
+    }
+    t.wy = a.y - t.nudge; t.box = b;
+  }
+  // Lays the text out each frame (positions end up in t.wx / t.wy, world units; boxes in t.box). Chips and
+  // words hold their places; numbers are placed newest first, each pushed up just clear of what is placed.
   layoutTexts(dt) {
-    const groups = new Map(), k = Math.min(1, dt * 14), up = Math.max(k, 0.5);
+    const k = Math.min(1, dt * 20), up = Math.min(1, dt * 24);
+    const live = new Set();
+    for (const t of this.texts) if (t.target) live.add(t.target);
+    for (const e of live) {
+      const a = this.anchorOf(e);
+      if (!e.dead && !e.removed) { const h = headOf(e); a.x += (h.x - a.x) * k; a.y += (h.y - a.y) * k; }
+    }
+    for (const e of this.anchors.keys()) if (!live.has(e)) this.anchors.delete(e);
+    const placed = this.rects; placed.length = 0;
+    const nums = [];
     for (const t of this.texts) {
-      const key = t.target || t;
-      let gr = groups.get(key); if (!gr) { gr = { key, words: [], nums: [], solo: !t.target, half: 0, a: null }; groups.set(key, gr); }
-      (t.lane === 'word' ? gr.words : gr.nums).push(t);
-      // half its width at the top of its pop (numbers swell to 1.6x, words to 1.2x)
-      // (the HUD snaps sizes to whole device pixels, which rounds 0.75 up to 1 on a 2x screen)
-      gr.half = Math.max(gr.half, (textWidth(t.str) + 2) * Math.max(1, t.u) * (t.lane === 'num' ? 0.8 : 0.6) + Math.abs(t.ox));
+      if (t.lane === 'num') { nums.push(t); continue; }
+      if (t.lane === 'word') { const a = t.target ? this.anchors.get(t.target) : { x: t.x, y: t.y }; t.wx = a.x; t.wy = a.y - rise(t, this.time, 4); }
+      t.box = this.boxOf(t, t.box || {});
+      placed.push(t.box);
     }
-    const side = [];
-    for (const gr of groups.values()) {
-      if (gr.solo) { gr.ax = gr.key.x; gr.ay = gr.key.y; continue; }        // on its own: where it was said
-      const e = gr.key, head = e.y - (e.h || 30) - 14;                         // clear of the health bar and pips
-      let a = this.anchors.get(e);
-      if (!a) { a = { x: e.x, y: head, wordsH: 0, sx: 0 }; this.anchors.set(e, a); }
-      if (!e.dead && !e.removed) { a.x += (e.x - a.x) * k; a.y += (head - a.y) * k; }
-      gr.a = a; gr.ax = a.x; gr.ay = a.y; gr.want = 0; side.push(gr);
+    for (const r of this.uiRects) placed.push(r);
+    nums.sort((p, q) => q.born - p.born);
+    for (const t of nums) {
+      t.push += (t.pushT - t.push) * up;
+      const a = t.target ? this.anchors.get(t.target) : { x: t.x, y: t.y };
+      t.wx = a.x + t.ox; t.wy = a.y - t.push - rise(t, this.time, 14) - t.nudge;
+      const b = t.box = this.boxOf(t, t.box || {});
+      for (let it = 0; it < 12; it++) {
+        let hit = null;
+        for (const r of placed) if (b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0) { hit = r; break; }
+        if (!hit) break;
+        const d = b.y1 - hit.y0 + 0.5;
+        t.nudge += d; t.wy -= d; b.y0 -= d; b.y1 -= d;
+      }
+      placed.push(b);
     }
-    side.sort((p, q) => p.ax - q.ax);
-    for (let pass = 0; pass < 2; pass++) for (let i = 1; i < side.length; i++) {
-      const p = side[i - 1], q = side[i];
-      if (Math.abs(p.ay - q.ay) > 44) continue;
-      const need = p.half + q.half + 4 - ((q.ax + q.want) - (p.ax + p.want));
-      if (need > 0) { p.want -= need / 2; q.want += need / 2; }
+    // how far each number may swell when it pops (1.6x at most) without reaching another, or its own
+    // target's health bar
+    const bar = this.barRect || (this.barRect = {});
+    for (const t of nums) {
+      const b = t.box, w = b.x1 - b.x0, h = b.y1 - b.y0, e = t.target;
+      let cap = 1.6, hasBar = false;
+      if (e && e.def && !e.def.boss && !e.dead) { const bb = barBox(e); bar.x0 = bb.x; bar.x1 = bb.x + bb.w; bar.y0 = bb.y - 1; bar.y1 = bb.y + 4; hasBar = true; }
+      const room = (r) => {
+        const gx = Math.max(r.x0 - b.x1, b.x0 - r.x1), gy = Math.max(r.y0 - b.y1, b.y0 - r.y1);
+        if (gx > w * 0.3 || gy > h * 0.3) return;
+        cap = Math.min(cap, Math.max(1 + 2 * Math.max(0, gx) / w, 1 + 2 * Math.max(0, gy) / h));
+      };
+      for (const r of placed) if (r !== b) room(r);
+      if (hasBar) room(bar);
+      t.popCap = cap;
     }
-    for (const gr of side) { const a = gr.a; a.sx += (gr.want - a.sx) * (Math.abs(gr.want) > Math.abs(a.sx) ? up : k); gr.ax += a.sx; }
-    for (const gr of groups.values()) {
-      // newest first; a group shows at most two words at once
-      gr.words.sort((p, q) => q.born - p.born); gr.nums.sort((p, q) => q.born - p.born);
-      for (let i = 2; i < gr.words.length; i++) gr.words[i].life = Math.min(gr.words[i].life, 0.12);
-      let off = 0;
-      for (const t of gr.words) { place(t, off, k, up); off += (FONT_ROW + 2) * t.u + 2; }
-      // the numbers clear the words at once when one appears, and settle back down slowly
-      let base = off ? off + 3 : 0;
-      if (gr.a) { gr.a.wordsH = base > gr.a.wordsH ? base : gr.a.wordsH + (base - gr.a.wordsH) * k; base = gr.a.wordsH; }
-      off = 0;
-      for (const t of gr.nums) { place(t, off, k, up); off += (FONT_ROW + 2) * t.u * (t.crit ? 1.15 : 1) + 2; }
-      for (const t of gr.words) { t.wx = gr.ax; t.wy = gr.ay - t.slot - rise(t, this.time, 5); }
-      for (const t of gr.nums) { t.wx = gr.ax + t.ox; t.wy = gr.ay - base - t.slot - rise(t, this.time, 14); }
-    }
-    for (const e of this.anchors.keys()) if (!groups.has(e)) this.anchors.delete(e);
   }
   light(x, y, o = {}) { const life = Math.min(FLASH_CAP.life, o.life ?? 0.1); this.lights.push({ x, y, r: o.r ?? 60, color: o.color ?? '#ffffff', life, max: life, a: Math.min(FLASH_CAP.a, o.a ?? 1) }); }
   beam(o) { this.beams.push({ life: o.life ?? 0.2, max: o.life ?? 0.2, width: 2, color: '#ffffff', ...o }); }
 
-  // ---- a killed enemy bursts apart: drawn once (its own draw()) into a small canvas, cut into 6-12
-  // pieces that fly with spin and gravity, bounce once and fade by 0.6 s
-  gib(e, g) {
+  // ---- a kill: the body holds a capped white for three frames (it keeps drawing itself: enemies.js), then
+  // bursts (gib). Counted in frames, hit-stop included, so the hold is three frames whatever the stop.
+  kill(e, g, tint) { this.dying.push({ e, g, tint, frame: this.frame }); }
+  // The burst: the body drawn once in its own colours (its draw() with snap set) into a scratch canvas, cut
+  // on a grid into 6-12 pieces of at least 4x4 px, each with its own dark outline, that fly with spin
+  // (up to 0.3 rad a frame) and gravity, bounce once, lie still and shrink away by 0.6 s; a 2 px shock ring
+  // that grows from 8 to 40 px; and spark streaks in the colour of the weapon that did it.
+  gib(e, g, tint) {
     const sc = e.scale || 1, W = Math.min(256, Math.ceil(Math.max(48, e.w * 3.2) * sc)), H = Math.min(256, Math.ceil((e.h * 1.7 + 24) * sc));
     const x0 = Math.round(e.x - W / 2), y0 = Math.round(e.y - H + 10);
-    // the scratch canvas is read back once to find the pieces that hold something
     if (!this.scratch || this.scratch.width < W || this.scratch.height < H) { this.scratch = makeCanvas(Math.max(W, 160), Math.max(H, 160)); this.sctx = this.scratch.getContext('2d', { willReadFrequently: true }); }
     const sx = this.sctx;
     sx.setTransform(1, 0, 0, 1, 0, 0); sx.clearRect(0, 0, W, H); sx.imageSmoothingEnabled = false;
     sx.translate(-x0, -y0);
     e.snap = true; try { e.draw(sx, g); } finally { e.snap = false; }
     sx.setTransform(1, 0, 0, 1, 0, 0);
-    const D = sx.getImageData(0, 0, W, H).data;
+    const D = sx.getImageData(0, 0, W, H).data, on = (x, y) => D[(y * W + x) * 4 + 3] > 40;
     let bx0 = W, by0 = H, bx1 = -1, by1 = -1;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (D[(y * W + x) * 4 + 3] > 40) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (on(x, y)) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
     if (bx1 < 0) return;
-    // a canvas from the pool (the oldest burst gives its own up when they are all in use)
+    const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1, big = !!(e.def.boss || e.elite);
+    // the grid: about nine pieces, finer or coarser until 6 to 12 of its cells hold something
+    const cellsFor = (cols, rows) => {
+      const cw = Math.ceil(bw / cols), ch = Math.ceil(bh / rows), out = [];
+      for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
+        const csx = bx0 + q * cw, csy = by0 + r * ch, csw = Math.min(cw, bx1 + 1 - csx), csh = Math.min(ch, by1 + 1 - csy);
+        if (csw < 4 || csh < 4) continue;
+        let n = 0, ax0 = 1e9, ay0 = 1e9, ax1 = -1, ay1 = -1;
+        for (let y = csy; y < csy + csh; y++) for (let x = csx; x < csx + csw; x++) if (on(x, y)) { n++; if (x < ax0) ax0 = x; if (x > ax1) ax1 = x; if (y < ay0) ay0 = y; if (y > ay1) ay1 = y; }
+        // a piece must be at least 4x4 px of body
+        if (n < 16 || ax1 - ax0 < 3 || ay1 - ay0 < 3) continue;
+        out.push({ q, r, sx: ax0, sy: ay0, sw: ax1 - ax0 + 1, sh: ay1 - ay0 + 1, n });
+      }
+      return out;
+    };
+    let cs = Math.max(5, Math.sqrt(bw * bh / 9)), cells = null;
+    for (let tries = 0; tries < 6; tries++) {
+      const cols = clamp(Math.round(bw / cs), 2, 5), rows = clamp(Math.round(bh / cs), 2, 6);
+      const c = cellsFor(cols, rows);
+      if (!cells || Math.abs(c.length - 9) < Math.abs(cells.length - 9)) cells = c;
+      if (c.length >= 6 && c.length <= 12) { cells = c; break; }
+      cs = c.length < 6 ? Math.max(5, cs * 0.8) : cs * 1.2;
+    }
+    if (cells.length > 12) cells = cells.sort((p, q) => q.n - p.n).slice(0, 12);
+    if (!cells.length) return;
+    // the pieces go into an atlas, two pixels apart, each with a dark outline all round; a second, hot copy
+    // (60% white) is shown for the first two frames of the burst
+    let AW = 2, AH = 0, rowH = 0;
+    for (const c of cells) { if (AW + c.sw + 3 > 250) { AW = 2; AH += rowH + 3; rowH = 0; } c.ax = AW; c.ay = AH + 1; AW += c.sw + 3; rowH = Math.max(rowH, c.sh); }
+    const AWm = 252, AHm = AH + rowH + 3;
     if (this.gibs.length >= MAX_GIBS) this.gibPool.push(this.gibs.shift());
     let G = null;
-    for (let i = 0; i < this.gibPool.length; i++) if (this.gibPool[i].cv.width >= W && this.gibPool[i].cv.height >= H) { G = this.gibPool.splice(i, 1)[0]; break; }
-    if (!G) { const s = Math.max(W, H, 96); G = { cv: makeCanvas(s, s), wcv: makeCanvas(s, s) }; }
-    const c = G.cv.getContext('2d'), w = G.wcv.getContext('2d');
-    c.clearRect(0, 0, G.cv.width, G.cv.height); c.drawImage(this.scratch, 0, 0, W, H, 0, 0, W, H);
-    w.globalCompositeOperation = 'source-over'; w.clearRect(0, 0, G.wcv.width, G.wcv.height); w.drawImage(G.cv, 0, 0);
-    w.globalCompositeOperation = 'source-in'; w.fillStyle = '#ffffff'; w.fillRect(0, 0, W, H); w.globalCompositeOperation = 'source-over';
-    // a grid over what was drawn: 2-3 across, 3-4 down, empty cells left out
-    const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1, big = e.def.boss || e.elite;
-    const cols = bw > 26 || big ? 3 : 2, rows = bh > 40 || big ? 4 : 3, cw = Math.ceil(bw / cols), ch = Math.ceil(bh / rows);
-    const mx = x0 + bx0 + bw / 2, my = y0 + by0 + bh / 2, dir = Math.sign(e.vx) || -e.facing || 1;
-    G.chunks = []; G.t = 0;
-    for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
-      const csx = bx0 + q * cw, csy = by0 + r * ch, csw = Math.min(cw, bx1 + 1 - csx), csh = Math.min(ch, by1 + 1 - csy);
-      let n = 0;
-      for (let y = csy; y < csy + csh; y += 2) for (let x = csx; x < csx + csw; x += 2) if (D[(y * W + x) * 4 + 3] > 40) n++;
-      if (n < 4) continue;
-      const cx = x0 + csx + csw / 2, cy = y0 + csy + csh / 2, ux = (cx - mx) / (bw / 2 || 1), uy = (cy - my) / (bh / 2 || 1);
-      const p = big ? 1.25 : 1;
-      G.chunks.push({ sx: csx, sy: csy, sw: csw, sh: csh, x: cx, y: cy, vx: (ux * rnd(80, 150) + dir * rnd(40, 140)) * p, vy: (-rnd(110, 230) + uy * 70) * p,
-        rot: 0, spin: rnd(6, 15) * (Math.random() < 0.5 ? -1 : 1), t: 0, bounced: false, rest: false, bleed: rnd(0, 0.05) });
+    for (let i = 0; i < this.gibPool.length; i++) if (this.gibPool[i].cv.height >= AHm) { G = this.gibPool.splice(i, 1)[0]; break; }
+    if (!G) { const s = Math.max(AHm, 96); G = { cv: makeCanvas(AWm, s), hot: makeCanvas(AWm, s) }; }
+    const A = G.cv.getContext('2d'), Hc = G.hot.getContext('2d'), AWc = G.cv.width, AHc = G.cv.height;
+    const img = A.createImageData(AWc, AHc), hot = Hc.createImageData(AWc, AHc), P = img.data, Q = hot.data;
+    for (const c of cells) {
+      for (let y = 0; y < c.sh; y++) for (let x = 0; x < c.sw; x++) {
+        const si = ((c.sy + y) * W + c.sx + x) * 4, di = ((c.ay + y) * AWc + c.ax + x) * 4;
+        if (D[si + 3] <= 40) continue;
+        P[di] = D[si]; P[di + 1] = D[si + 1]; P[di + 2] = D[si + 2]; P[di + 3] = 255;
+        Q[di] = D[si] + (255 - D[si]) * 0.6; Q[di + 1] = D[si + 1] + (255 - D[si + 1]) * 0.6; Q[di + 2] = D[si + 2] + (255 - D[si + 2]) * 0.6; Q[di + 3] = 255;
+      }
+      for (let y = -1; y <= c.sh; y++) for (let x = -1; x <= c.sw; x++) {
+        const di = ((c.ay + y) * AWc + c.ax + x) * 4;
+        if (P[di + 3]) continue;
+        const nb = (xx, yy) => xx >= 0 && yy >= 0 && xx < c.sw && yy < c.sh && P[((c.ay + yy) * AWc + c.ax + xx) * 4 + 3] === 255;
+        if (nb(x - 1, y) || nb(x + 1, y) || nb(x, y - 1) || nb(x, y + 1)) { P[di] = Q[di] = 10; P[di + 1] = Q[di + 1] = 10; P[di + 2] = Q[di + 2] = 18; P[di + 3] = Q[di + 3] = 240; }
+      }
     }
-    if (!G.chunks.length) { this.gibPool.push(G); return; }
+    A.clearRect(0, 0, AWc, AHc); A.putImageData(img, 0, 0); Hc.clearRect(0, 0, AWc, AHc); Hc.putImageData(hot, 0, 0);
+    const mx = x0 + bx0 + bw / 2, my = y0 + by0 + bh / 2, dir = Math.sign(e.vx) || -e.facing || 1, p = big ? 1.25 : 1;
+    G.chunks = []; G.t = 0; G.born = this.frame;
+    for (const c of cells) {
+      const cx = x0 + c.sx + c.sw / 2, cy = y0 + c.sy + c.sh / 2, ux = (cx - mx) / (bw / 2 || 1), uy = (cy - my) / (bh / 2 || 1);
+      G.chunks.push({ ax: c.ax, ay: c.ay, sw: c.sw, sh: c.sh, x: cx, y: cy, vx: (ux * rnd(80, 150) + dir * rnd(40, 140)) * p, vy: (-rnd(170, 290) + uy * 70) * p,
+        rot: 0, spin: rnd(0.12, 0.3) * 60 * rndSign(), t: 0, bounced: false, rest: false, bleed: rnd(0, 0.05) });
+    }
     G.blood = e.def.blood || '#9de8d8';
     this.gibs.push(G);
-    // the shock of it: a white ring and one of its blood, a burst of streaks
-    this.ring(mx, my, { r: big ? 60 : 32, r0: 6, color: '#ffffff', life: 0.18, width: 3 });
-    this.ring(mx, my, { r: big ? 80 : 44, r0: 10, color: G.blood, life: 0.26, width: 2 });
-    this.sparks(mx, my, -Math.PI / 2, big ? 12 : 8, G.blood, { spread: 4, speed: 1.1 });
+    // the shock of it: one crisp 2 px ring, and streaks in the colour of what did it
+    this.ring(mx, my, { r0: big ? 12 : 8, r: big ? 64 : 40, color: '#ffffff', life: 0.1, width: 2, ease: 2, real: true });
+    this.sparks(mx, my, -Math.PI / 2, big ? 10 : 8, tint || G.blood, { spread: 5, speed: 1.15 });
   }
 
   update(dt, level) {
     this.time += dt;
     this.frame++;
     // a new level: what lay on the old floor goes
-    if (level !== this.level) { this.level = level; this.decals.length = 0; this.gibPool.push(...this.gibs); this.gibs.length = 0; this.airs.length = 0; }
+    if (level !== this.level) { this.level = level; this.decals.length = 0; this.gibPool.push(...this.gibs); this.gibs.length = 0; this.airs.length = 0; this.dying.length = 0; }
+    // the killed burst three frames after the blow
+    for (let i = this.dying.length - 1; i >= 0; i--) {
+      const d = this.dying[i];
+      if (this.frame - d.frame < 3) continue;
+      this.dying.splice(i, 1);
+      if (!d.e.shattered) { d.e.shattered = true; this.gib(d.e, d.g, d.tint); }
+    }
     if (this.shake > 0) {
       this.shakeX = rndSign() * Math.random() * this.shake; this.shakeY = rndSign() * Math.random() * this.shake;
       // x0.8 a frame, so a 2 px shake is gone in a handful of frames
@@ -241,11 +407,13 @@ export class Fx {
     } else { this.shakeX = 0; this.shakeY = 0; }
     this.kickX *= Math.pow(0.0005, dt); this.kickY *= Math.pow(0.0005, dt);
     if (this.screenFlash > 0) this.screenFlash = Math.max(0, this.screenFlash - 3.2 / 60);
-    if (this.hurt > 0) this.hurt = Math.max(0, this.hurt - dt / 0.3);
+    // the red edge of a hit fades over 0.3 s of real frames
+    if (this.hurt > 0) this.hurt = Math.max(0, this.hurt - 1 / 60 / 0.3);
     if (this.zoom > 0) this.zoom = Math.max(0, this.zoom - dt * 0.25);
     const ps = this.parts;
     for (let i = ps.length - 1; i >= 0; i--) {
       const p = ps[i];
+      if (p.delay > 0) { p.delay -= dt; continue; }
       p.life -= dt;
       if (p.life <= 0) { ps[i] = ps[ps.length - 1]; ps.pop(); continue; }
       p.vy += p.gravity * dt;
@@ -261,20 +429,22 @@ export class Fx {
       } else { p.x = nx; p.y = ny; }
     }
     const age = (arr, d = dt) => { for (let i = arr.length - 1; i >= 0; i--) { arr[i].life -= d; if (arr[i].life <= 0) arr.splice(i, 1); } };
-    age(this.rings); age(this.beams); age(this.impacts); age(this.decals);
+    for (let i = this.rings.length - 1; i >= 0; i--) { const r = this.rings[i]; r.life -= r.real ? 1 / 60 : dt; if (r.life <= 0) this.rings.splice(i, 1); }
+    age(this.beams); age(this.impacts); age(this.decals);
     // smears play out in real frames, at half pace through a hit-stop (so the arc hangs in the freeze without
     // hiding the one struck) and untouched by slow motion; flashes of light run in real frames, six at most
     age(this.slashes, this.hitstop > 0 ? 0.5 / 60 : 1 / 60); age(this.lights, 1 / 60);
     for (let i = this.airs.length - 1; i >= 0; i--) if (this.frame - this.airs[i].born > 8) this.airs.splice(i, 1);
-    // the pieces of the killed: spin, fall, bounce once off the floor, then lie still and fade
+    // the pieces of the killed: spin, fall, bounce once off the floor, then lie still and shrink away. They fly
+    // in real frames (one update is one tick), so a burst never hangs in the hit-stop as a body in pieces
     for (let i = this.gibs.length - 1; i >= 0; i--) {
-      const G = this.gibs[i];
+      const G = this.gibs[i], dt = 1 / 60;
       G.t += dt;
       if (G.t > 0.62) { this.gibPool.push(this.gibs.splice(i, 1)[0]); continue; }
       for (const c of G.chunks) {
         c.t += dt;
         if (c.rest) continue;
-        c.vy += GRAVITY * dt; c.vx *= Math.max(0, 1 - 0.8 * dt);
+        c.vy += GIB_GRAVITY * dt; c.vx *= Math.max(0, 1 - 0.8 * dt);
         const hh = c.sh / 2, nx = c.x + c.vx * dt, ny = c.y + c.vy * dt;
         if (level && isSolidTile(level.tileAtPx(nx + Math.sign(c.vx) * c.sw * 0.4, c.y))) c.vx *= -0.4;
         const foot = ny + hh * 0.7, tile = level ? level.tileAtPx(c.x, foot) : 0;
@@ -298,11 +468,14 @@ export class Fx {
   }
 }
 
-// merge windows (s) per kind of number: damage over time ticks into one slowly growing total
-const MERGE = { hit: 0.25, crit: 0.25, dot: 0.7, hurt: 0.25, heal: 0.4, block: 0.25, gain: 0.4 };
-const FONT_ROW = 9;     // the display face's capital height, in font pixels (ui/pixelfont.js)
-// slot: how far up the lane a text sits; it slides there rather than jumping
-function place(t, off, k, up) { t.slot = t.slot < 0 ? off : t.slot + (off - t.slot) * (off > t.slot ? up : k); }
+// merge windows (s) per stream of numbers: damage over time ticks into one slowly growing total
+const MERGE = { hit: 0.25, dot: 0.7, hurt: 0.25, heal: 0.4, block: 0.25, gain: 0.4 };
+// where a target's numbers start (the baseline): just above its health bar, or where one would be
+function headOf(e) {
+  if (!e.def || e.def.boss) return { x: e.x, y: e.y - (e.h || 30) - 12 };
+  const b = barBox(e);
+  return { x: e.x, y: b.y - 6 };
+}
 // numbers leap up and settle in the first 0.3 s, then drift
 function rise(t, now, h) { const a = now - t.born, q = Math.min(1, a / 0.3); return h * (1 - (1 - q) * (1 - q)) + Math.min(8, Math.max(0, a - 0.3) * 9); }
 
