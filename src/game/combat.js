@@ -139,10 +139,12 @@ export function hitEnemy(g, e, h) {
   let killed = false;
   if (e.hp <= 0) {
     killed = true; e.killTint = h.pal ? h.pal.body : tint; e.die(h, item);
-    // a killing blow holds a little longer and rings out
+    // a killing blow holds longer than a hit and rings out: two frames of hit-stop on top of the blow's own
+    // (four for an elite), one tick's kills counted once
     // (the enemy holds a capped white for three frames, then bursts apart with streaks in the weapon's colour: fx.gib)
     if (h.src !== 'dot') {
-      fx.stop(e.def.boss ? 0.2 : FRAMES(h.finisher && h.src === 'melee' ? 6 : 3)); fx.bump(e.def.boss ? 0.05 : 0.018); g.audio.play('slay');
+      if (e.def.boss) fx.stop(0.2); else fx.stopMore(FRAMES(e.elite ? 4 : 2));
+      fx.bump(e.def.boss ? 0.05 : 0.018); g.audio.play('slay');
     }
   }
   return { blocked: false, dmg, killed, crit };

@@ -325,6 +325,8 @@ export function dropResonance(g, x, y, amount) {
   for (let i = 0; i < amount; i++) g.pickups.push({ type: 'res', x: x + rnd(-6, 6), y: y - 14 + rnd(-6, 6), vx: rnd(-120, 120), vy: rnd(-200, -60), amount: 1, t: -i * 0.04, ph: rnd(0, 6) });
 }
 
+// brass paid into the purse: the HUD rolls its count up to it and shows a "+N" (ui/hud.js gain)
+const gainBrass = (g, n) => { if (g.hud.gain) g.hud.gain('brass', n); else g.hud.pulse('brass'); };
 export function updatePickups(g, dt) {
   const p = g.player, L = g.level;
   for (let i = g.pickups.length - 1; i >= 0; i--) {
@@ -350,7 +352,7 @@ export function updatePickups(g, dt) {
       take = !p.dead && d < 13 && c.t > 0.2;
       if (take) {
         if (c.type === 'brass') {
-          p.brass += c.amount; g.run.brass += c.amount; g.hud.pulse('brass');
+          p.brass += c.amount; g.run.brass += c.amount; gainBrass(g, c.amount);
           if (c.gem) { g.audio.play('gem', 0.6, 1 + Math.random() * 0.2); g.fx.text(c.x, c.y - 10, '+' + c.amount, { color: '#ffd76a', size: 8 }); }
           else g.audio.play('brass', 0.5, 1 + Math.random() * 0.4);
         }
@@ -358,7 +360,7 @@ export function updatePickups(g, dt) {
       }
     } else if (c.type === 'gem') {
       take = !p.dead && d < 18;
-      if (take) { p.brass += c.amount; g.run.brass += c.amount; g.audio.play('gem'); g.fx.burst(c.x, c.y, 14, { color: '#ffd76a', speed: 110, life: 0.5, glow: true, gravity: 100 }); g.fx.text(c.x, c.y - 14, '+' + c.amount, { color: '#ffd76a', size: 9 }); g.hud.pulse('brass'); }
+      if (take) { p.brass += c.amount; g.run.brass += c.amount; g.audio.play('gem'); g.fx.burst(c.x, c.y, 14, { color: '#ffd76a', speed: 110, life: 0.5, glow: true, gravity: 100 }); g.fx.text(c.x, c.y - 14, '+' + c.amount, { color: '#ffd76a', size: 9 }); gainBrass(g, c.amount); }
     } else if (c.type === 'pile') {
       take = !p.dead && d < 18;
       if (take) { dropBrass(g, c.x, c.y, c.amount); }

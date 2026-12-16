@@ -30,8 +30,32 @@ export class Hud {
     this.cv = canvas; this.ctx = canvas.getContext('2d'); this.s = 2;
     this.pulses = {}; this.mini = null; this.miniT = 0; this.miniLevel = null; this.hpLag = 1; this.bossLag = 1;
     this.bannerSeen = new WeakMap(); this.hint = null; this.hintUsed = {};
+    this.counts = {}; this.rolling = {}; this.plus = {}; this.bumps = {};
   }
   pulse(k) { this.pulses[k] = 1; }
+  // Currency paid in (a gold fleck reaching the hero, a coin or gem picked up): the purse's count rolls up to
+  // the new sum over 0.25 s, a "+N" rises beside it (the gains of one stream add up in it) and the coin icon
+  // swells 1.0 -> 1.4 -> 1.0 over 0.2 s. Nothing pulses without a change in the count.
+  gain(k, n) {
+    if (!(n > 0)) return;
+    this.pulses[k] = 1; this.rolling[k] = true;
+    const pl = this.plus[k];
+    if (pl && pl.age < 0.4) { pl.n += n; pl.age = Math.min(pl.age, 0.12); } else this.plus[k] = { n, age: 0 };
+    if (!(this.bumps[k] < 0.1)) this.bumps[k] = 0;
+  }
+  // the count shown for a purse: it rolls up after a gain, and follows any other change (spending) at once
+  shownCount(k, target, dt) {
+    let c = this.counts[k];
+    if (!c) c = this.counts[k] = { v: target, from: target, to: target, t: 1 };
+    if (target !== c.to) {
+      if (target > c.to && this.rolling[k]) { c.from = c.v; c.to = target; c.t = 0; }
+      else { c.v = c.from = c.to = target; c.t = 1; }
+    }
+    this.rolling[k] = false;
+    c.t = Math.min(1, c.t + dt / 0.25);
+    c.v = c.from + (c.to - c.from) * easeOut(c.t);
+    return Math.round(c.v);
+  }
 
   // ---- primitives (coordinates in 640x360 view units)
   // the display face: u view units per font pixel, snapped to whole device pixels so it stays crisp
@@ -134,6 +158,8 @@ export class Hud {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.cv.width, this.cv.height);
     for (const k in this.pulses) this.pulses[k] = Math.max(0, this.pulses[k] - dt * 3);
+    for (const k in this.plus) if (this.plus[k] && (this.plus[k].age += dt) > 0.5) this.plus[k] = null;
+    for (const k in this.bumps) this.bumps[k] += dt;
     const playing = g.state === 'play' || g.state === 'dying';
     g.fx.uiScale = this.s; g.fx.uiRects.length = 0;
     // the map takes the whole screen: no HUD under it
@@ -169,7 +195,8 @@ export class Hud {
       if (!st || st.hits !== t.hits) { st = { hits: t.hits, age: 0 }; pops.set(t, st); } else st.age += this.dt || 0;
       const [x, y] = R.toScreen(t.wx, t.wy), age = st.age;
       // an older number of a target that has a newer one is shown at half strength while it goes
-      let k = 1, rot = 0, a = clamp(t.life / 0.22, 0, 1) * (t.old ? 0.55 : 1);
+      // numbers hold full strength, then fade over their last 0.25 s (fx.js NUM_LIFE)
+      let k = 1, rot = 0, a = clamp(t.life / (t.lane === 'num' ? 0.25 : 0.22), 0, 1) * (t.old ? 0.55 : 1);
       if (t.lane === 'num') {
         const up = 0.034, hold = t.crit ? 0.067 : 0, down = 0.066;
         const pk = age < up ? age / up : age < up + hold ? 1 : Math.max(0, 1 - (age - up - hold) / down);
@@ -217,7 +244,9 @@ export class Hud {
       this.rect(fx0, y - 1, 9, 11, '#05070b', 0.9); this.rect(fx0 + 3, y - 3, 3, 3, '#05070b', 0.9);
       this.rect(fx0 + 1, y, 7, 9, full ? TEAL : '#1c2630'); if (full) this.rect(fx0 + 2, y + 1, 2, 3, '#c8fff6');
     }
-    this.display(promptFor(g.input, 'heal'), fx + p.flaskMax * 13 + 2, y + 8, 0.5, ['#a8b4c6', '#7a869a']);
+    const hk = promptFor(g.input, 'heal');
+    this.display(hk, fx + p.flaskMax * 13 + 2, y + 8, 0.5, ['#a8b4c6', '#7a869a']);
+    this.vitalsR = fx + p.flaskMax * 13 + 2 + this.dwidth(hk, 0.5);   // where the top-left cluster ends
     // scrolls read
     let sx = x, sy = framed ? y + 24 : y + 15;
     for (const id of ['fervor', 'cunning', 'resolve']) {
@@ -266,13 +295,22 @@ export class Hud {
 
   purse(g) {
     const p = g.player, x = VIEW_W - 10, y = art('ui/mapframe') ? 112 : 92;
-    const b = this.pulses.brass || 0, r = this.pulses.res || 0;
-    // the counts in the display face; a pickup makes them jump a size for a moment
-    const bu = b > 0.5 ? 1.5 : 1, ru = r > 0.5 ? 1.5 : 1;
-    const brass = String(Math.round(p.brass)), res = String(Math.round(p.resonance));
-    const bw = this.dwidth(brass, bu), rw = this.dwidth(res, ru);
-    this.display(brass, x, y, bu, ['#fff0b0', '#e0a83a'], 'right');
-    if (!this.img('icon/brass', x - bw - 12 - b, y - 8 - b / 2, 9 + b, 9.4 + b)) this.rect(x - bw - 9, y - 6, 5, 5, '#e0a83a');
+    const r = this.pulses.res || 0;
+    // the counts in the display face. Brass rolls up as it is paid in (gain), brighter while it counts, with the
+    // coin swelling and a "+N" rising by it; resonance jumps a size for a moment
+    const ru = r > 0.5 ? 1.5 : 1, c = this.counts.brass;
+    const brass = String(this.shownCount('brass', Math.round(p.brass), this.dt || 0)), res = String(Math.round(p.resonance));
+    const bw = this.dwidth(brass, 1), rw = this.dwidth(res, ru);
+    this.display(brass, x, y, 1, c && c.t < 1 ? ['#ffffff', '#ffd25a'] : ['#fff0b0', '#e0a83a'], 'right');
+    const ba = this.bumps.brass, sc = ba !== undefined && ba < 0.2 ? 1 + 0.4 * Math.sin(Math.PI * ba / 0.2) : 1;
+    const iw = 9 * sc, ih = 9.4 * sc, icx = x - bw - 7.5, icy = y - 3.3;
+    if (!this.img('icon/brass', icx - iw / 2, icy - ih / 2, iw, ih)) this.rect(icx - 2.5 * sc, icy - 2.5 * sc, 5 * sc, 5 * sc, '#e0a83a');
+    const pl = this.plus.brass;
+    if (pl) {
+      // "+N" in Tally with a dark outline, rising 8 px over 0.5 s and gone over its last 0.2 s
+      const k = clamp(pl.age / 0.5, 0, 1), rise = 8 * (1 - (1 - k) * (1 - k)), a = clamp((0.5 - pl.age) / 0.2, 0, 1), S = this.s;
+      drawBodyText(this.ctx, '+' + pl.n, Math.round((icx - 9 * 0.7 - 3) * S), Math.round((y - 1 - rise) * S), this.px(1), { fill: ['#fff4c0', '#ffd25a'], outline: OUTLINE, shadow: false, align: 'right', alpha: a });
+    }
     this.display(res, x, y + 13, ru, ['#c8fff6', TEAL], 'right');
     if (!this.img('icon/res', x - rw - 10 - r, y + 3.5 - r / 2, 6 + r, 10 + r)) this.rect(x - rw - 9, y + 7, 5, 5, TEAL);
     if (g.meta.resonance > 0) this.display(`BANKED ${Math.round(g.meta.resonance)}`, x, y + 24, 0.5, ['#a8b4c6', '#7a869a'], 'right');
@@ -358,10 +396,11 @@ export class Hud {
     const framed = !!art('ui/bossbar'), bh = framed ? 9 : 6;
     const b = g.boss, w = 300, x = (VIEW_W - w) / 2, y = VIEW_H - (framed ? 30 : 26), frac = clamp(b.hp / b.maxHp, 0, 1);
     this.bossLag = Math.max(frac, lerp(this.bossLag, frac, 1 - Math.exp(-dt * 2.5)));
-    // the name sits on the bar only once the title card has gone, fading in after it
+    // the name sits under the bar (clear of its frame, which ends 15 px below the bar's top, and of the floor
+    // the fight is on), only once the title card has gone, fading in after it
     const q = g.banner ? this.bannerAge(g.banner, g) : null;
     const la = q && q.isCard ? clamp((q.age - q.life) / 0.35, 0, 1) : 1;
-    if (la > 0) this.display(b.def.name, VIEW_W / 2, framed ? y - 27 : y - 5, 1, ['#f8eedc', '#c8a878'], 'center', la, { spacing: 2 });
+    if (la > 0) this.display(b.def.name, VIEW_W / 2, framed ? y + bh + 17 : y + bh + 12, 1, ['#f8eedc', '#c8a878'], 'center', la, { spacing: 2 });
     if (!framed) this.rect(x - 2, y - 2, w + 4, 10, '#05070b', 0.92);
     this.rect(x, y, w, bh, '#1a1216'); this.rect(x, y, w * this.bossLag, bh, '#f0e2b8'); this.rect(x, y, w * frac, bh, b.enraged ? '#ff7a2a' : '#c8402e'); this.rect(x, y, w * frac, 1.5, '#ff9a8a', 0.7);
     const marks = b.type === 'founder' ? [0.55] : [0.66, 0.33];
@@ -370,7 +409,8 @@ export class Hud {
     if (!b.stun && pz > 0.02) this.rect(x, y + bh - 1.5, w * pz, 1.5, GOLD, 0.9);
     // the frame's slot is source x 59..782, y 73..112; it is drawn so the slot wraps the bar
     if (framed) { const k = (bh + 4) / 39; this.hslice('ui/bossbar', x - 59 * k, y - 2 - 73 * k, w + (59 + 58) * k, k, [72, 345, 495, 768]); }
-    if (b.stun > 0) this.display('STAGGERED', VIEW_W / 2, y + (framed ? 24 : 16), 0.5, GOLD, 'center', 0.75 + Math.sin(g.realTime * 10) * 0.25);
+    // staggered: the word blinks on the bar itself
+    if (b.stun > 0) this.display('STAGGERED', VIEW_W / 2, y + bh / 2 + 2.25, 0.5, GOLD, 'center', 0.75 + Math.sin(g.realTime * 10) * 0.25);
   }
 
   // In a fight: an aggroed enemy within 200 px of the hero, or a blow dealt or taken (g.clashT, combat.js) in
@@ -441,9 +481,10 @@ export class Hud {
 
   toasts(g) {
     this.trackHint(g);
-    g.toasts.forEach((t, i) => {
-      const a = clamp(Math.min(t.t, t.max - t.t) * 3, 0, 1), y = VIEW_H - 62 - (g.toasts.length - 1 - i) * 16;
-      if (t.controls) { this.controlsHint(g, t, y, a); return; }
+    const list = g.toasts.filter((t) => !t.controls);
+    for (const t of g.toasts) if (t.controls) this.controlsHint(g, t, 22, clamp(Math.min(t.t, t.max - t.t) * 3, 0, 1));
+    list.forEach((t, i) => {
+      const a = clamp(Math.min(t.t, t.max - t.t) * 3, 0, 1), y = VIEW_H - 62 - (list.length - 1 - i) * 16;
       const w = Math.round(this.width(t.text, 7) + 18), x = Math.round((VIEW_W - w) / 2);
       this.rect(x, y - 10, w, 14, '#05070b', 0.74 * a);
       this.rect(x + 3, y - 10, w - 6, 1, GOLD, 0.35 * a);
@@ -472,7 +513,8 @@ export class Hud {
     const stale = this.hintLast !== null && g.realTime - this.hintLast > 20;
     if (done || stale || g.realTime - this.hintBorn > 45) t.t = Math.min(t.t, 0.5);
     else t.t = Math.max(t.t, 1);
-    const fight = this.inCombat(g);
+    // it hides in a fight, and whenever any enemy is within 200 px
+    const fight = this.inCombat(g) || g.enemies.some((e) => !e.dead && Math.hypot(e.x - p.x, e.y - p.y) < 200);
     this.hintDuck = clamp(this.hintDuck + (fight ? 1 : -1) * (this.dt || 1 / 60) * 5, 0, 1);
   }
   controlsHint(g, t, y, a) {
@@ -486,10 +528,13 @@ export class Hud {
       return { id, keys, label, kw, w: (kw + 4 + lw) * easeOut(f[id]), k: f[id] };
     }).filter((q) => q.k > 0.01);
     if (!parts.length) return;
+    // the strip sits at the top of the view (baseline y 22, level with the health bar), centred, but kept
+    // clear of the health bar's cluster on the left and the minimap on the right
     const total = parts.reduce((s, q) => s + q.w, 0) + gap * (parts.length - 1) + 16;
-    this.rect(Math.round((VIEW_W - total) / 2), y - 11, Math.round(total), 15, '#05070b', 0.74 * a);
-    this.rect(Math.round((VIEW_W - total) / 2) + 3, y - 11, Math.round(total) - 6, 1, GOLD, 0.35 * a);
-    let x = (VIEW_W - total) / 2 + 8;
+    const right = VIEW_W - 112 - 22, x0 = Math.round(clamp((VIEW_W - total) / 2, (this.vitalsR || 0) + 10, Math.max((this.vitalsR || 0) + 10, right - total)));
+    this.rect(x0, y - 11, Math.round(total), 15, '#05070b', 0.74 * a);
+    this.rect(x0 + 3, y - 11, Math.round(total) - 6, 1, GOLD, 0.35 * a);
+    let x = x0 + 8;
     for (const q of parts) {
       const qa = a * q.k * q.k;
       let kx = x;
@@ -683,8 +728,8 @@ export class Hud {
   }
 
   // The title screen is drawn at game resolution (640x360, one view unit a pixel) into its own canvas and put
-  // on screen with nearest-neighbour scaling, so it is pixels like the game: the key art cut to a palette and
-  // dithered, the logo built from the display face, the controls in the body face on the gold-filigree panel.
+  // on screen with nearest-neighbour scaling, so it is pixels like the game: the key art as 320x180 pixel art
+  // in 32 colours, the logo built from the display face, the controls in the body face on the gold-filigree panel.
   title(g) {
     const t = g.realTime, S = this.s;
     const cv = this.titleCv || (this.titleCv = makeCanvas(VIEW_W, VIEW_H)), tc = cv.getContext('2d');
@@ -693,10 +738,9 @@ export class Hud {
     try {
       tc.setTransform(1, 0, 0, 1, 0, 0); tc.globalAlpha = 1; tc.globalCompositeOperation = 'source-over';
       tc.fillStyle = '#05070b'; tc.fillRect(0, 0, VIEW_W, VIEW_H);
-      const key = pixelKeyArt();
+      // the key art as 320x180 pixel art, darkened where the text sits (pixelKeyArt)
+      const key = pixelKeyArt(true);
       if (key) tc.drawImage(key, 0, 0);
-      // darkened where the text sits, in hard dithered steps rather than a smooth wash
-      tc.drawImage(titleShade(), 0, 0);
       const lg = pixelLogo(4);
       if (lg) {
         const ly = 14 + Math.round(Math.sin(t * 0.8) * 1), lx = Math.round((VIEW_W - lg.width) / 2);
@@ -783,64 +827,63 @@ export class Hud {
 }
 
 // ------------------------------------------------------------------ the title's pixel art
-// The key art cut down to the game's resolution and to a palette of 40 of its own colours (median cut), with a
-// 4x4 ordered dither between them: a painting turned into pixels, made once.
-let keyPix = null;
-export function pixelKeyArt() {
-  if (keyPix) return keyPix;
+// The key art made pixel art: the painting brought down to 320x180 (one of its pixels is two of the game's),
+// for the title with the shade laid into it (dark behind the logo and the controls, clear between), cut to a
+// palette of 32 of its own colours (median cut, biased to keep the few bright accents) with no dither at all,
+// specks of a single pixel folded into what is round them, then doubled nearest-neighbour. Made once.
+const keyPix = {};
+export function pixelKeyArt(shaded = false) {
+  const key = shaded ? 'shaded' : 'plain';
+  if (keyPix[key]) return keyPix[key];
   const im = art('ui/keyart');
   if (!im || typeof document === 'undefined') return null;
-  const W = VIEW_W, H = VIEW_H, c = makeCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true });
+  const W = VIEW_W / 2, H = VIEW_H / 2, src = makeCanvas(W, H), x = src.getContext('2d', { willReadFrequently: true });
   const k = Math.max(W / im.width, H / im.height), w = im.width * k, h = im.height * k;
   x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(im, (W - w) / 2, (H - h) / 2, w, h);
   const img = x.getImageData(0, 0, W, H), d = img.data;
-  // the palette: boxes of sampled colours split at the median of their widest channel
+  if (shaded) for (let y = 0; y < H; y++) {
+    const a = shadeAt((y + 0.5) / H) * 0.92;
+    for (let q = 0; q < W; q++) { const i = (y * W + q) * 4; d[i] += (3 - d[i]) * a; d[i + 1] += (5 - d[i + 1]) * a; d[i + 2] += (9 - d[i + 2]) * a; }
+  }
+  // the palette: boxes of colours split at the median of their widest channel (wide, full boxes first)
   const pts = [];
-  for (let i = 0; i < d.length; i += 4 * 3) pts.push([d[i], d[i + 1], d[i + 2]]);
+  for (let i = 0; i < d.length; i += 4) pts.push([d[i], d[i + 1], d[i + 2]]);
   let boxes = [pts];
-  while (boxes.length < 64) {
+  while (boxes.length < 32) {
     let bi = -1, br = -1, bc = 0;
     boxes.forEach((b, i) => { if (b.length < 2) return; for (let ch = 0; ch < 3; ch++) { let lo = 255, hi = 0; for (const p of b) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; } const r = (hi - lo) * Math.sqrt(b.length); if (r > br) { br = r; bi = i; bc = ch; } } });
     if (bi < 0) break;
     const b = boxes[bi].sort((p, q) => p[bc] - q[bc]), m = b.length >> 1;
     boxes.splice(bi, 1, b.slice(0, m), b.slice(m));
   }
-  const pal = boxes.map((b) => { const s = [0, 0, 0]; for (const p of b) { s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; } return s.map((v) => v / b.length); });
-  const lut = new Int16Array(32768).fill(-1);
+  const pal = boxes.map((b) => { const s = [0, 0, 0]; for (const p of b) { s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; } return s.map((v) => Math.round(v / b.length)); });
+  const lut = new Int16Array(32768).fill(-1), idx = new Uint8Array(W * H);
   const near = (r, g, b) => {
     const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
     let v = lut[key];
     if (v < 0) { let bd = 1e9; pal.forEach((p, i) => { const dd = (p[0] - r) ** 2 * 0.3 + (p[1] - g) ** 2 * 0.59 + (p[2] - b) ** 2 * 0.11; if (dd < bd) { bd = dd; v = i; } }); lut[key] = v; }
-    return pal[v];
+    return v;
   };
-  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  for (let i = 0; i < W * H; i++) idx[i] = near(d[i * 4] | 0, d[i * 4 + 1] | 0, d[i * 4 + 2] | 0);
+  // a pixel whose four neighbours (three at the edge of the frame) all share another colour takes it
+  const out = idx.slice();
   for (let y = 0; y < H; y++) for (let q = 0; q < W; q++) {
-    const i = (y * W + q) * 4, o = (BAYER[(y & 3) * 4 + (q & 3)] / 16 - 0.47) * 9;
-    const p = near(clamp(d[i] + o, 0, 255) | 0, clamp(d[i + 1] + o, 0, 255) | 0, clamp(d[i + 2] + o, 0, 255) | 0);
-    d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
+    const i = y * W + q, v = idx[i], nb = [];
+    if (q > 0) nb.push(idx[i - 1]); if (q < W - 1) nb.push(idx[i + 1]); if (y > 0) nb.push(idx[i - W]); if (y < H - 1) nb.push(idx[i + W]);
+    if (nb.every((c) => c === nb[0]) && nb[0] !== v) out[i] = nb[0];
   }
+  for (let i = 0; i < W * H; i++) { const p = pal[out[i]]; d[i * 4] = p[0]; d[i * 4 + 1] = p[1]; d[i * 4 + 2] = p[2]; d[i * 4 + 3] = 255; }
   x.putImageData(img, 0, 0);
-  keyPix = c;
+  const c = makeCanvas(VIEW_W, VIEW_H), cx = c.getContext('2d');
+  cx.imageSmoothingEnabled = false; cx.drawImage(src, 0, 0, VIEW_W, VIEW_H);
+  keyPix[key] = c;
   return c;
 }
-// the title's shade: dark at the top (behind the logo) and the bottom (behind the controls), clear between,
-// in eight steps with a 4x4 dither between them, so it stays pixels
-let shadeCv = null;
-function titleShade() {
-  if (shadeCv) return shadeCv;
-  const W = VIEW_W, H = VIEW_H, c = shadeCv = makeCanvas(W, H), x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
-  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-  const at = (v) => { const k = [[0, 0.66], [0.18, 0.4], [0.31, 0.38], [0.42, 0.06], [0.52, 0.22], [0.64, 0.72], [1, 0.9]]; for (let i = 1; i < k.length; i++) if (v <= k[i][0]) { const u = (v - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u; } return 0.9; };
-  for (let y = 0; y < H; y++) {
-    const a = at(y / H);
-    for (let q = 0; q < W; q++) {
-      // eight levels of shade, the step between two picked by the dither
-      const lv = a * 8, lo = Math.floor(lv), f = lv - lo, th = (BAYER[(y & 3) * 4 + (q & 3)] + 0.5) / 16, s = Math.min(8, lo + (f > th ? 1 : 0)) / 8;
-      const i = (y * W + q) * 4; d[i] = 3; d[i + 1] = 5; d[i + 2] = 9; d[i + 3] = Math.round(255 * s * 0.92);
-    }
-  }
-  x.putImageData(img, 0, 0);
-  return c;
+// the title's shade down the frame (0 at the top, 1 at the bottom): dark behind the logo and the controls
+function shadeAt(v) {
+  const k = [[0, 0.66], [0.18, 0.4], [0.31, 0.38], [0.42, 0.06], [0.52, 0.22], [0.64, 0.72], [1, 0.9]];
+  for (let i = 1; i < k.length; i++) if (v <= k[i][0]) { const u = (v - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u; }
+  return 0.9;
 }
 // The logo: the display face blown up k times, then worked at one game pixel: stone faces in four hard bands
 // with a lit top row, a gold rim (pale on the top and left edges, deep on the bottom and right), teal cracks

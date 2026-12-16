@@ -16,7 +16,7 @@ import { SCALE, BREACH } from './scaling.js';
 import { diffStep } from '../world/world.js';
 import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, figureBox, renderFigure, renderCreature, biomeLook, CREATURES, DARKEN_AT } from '../render/rig.js';
 import { makeSprite, blitSprite, blitAccents, blitOutline, silhouette, sideFill, packHex } from '../render/pixel.js';
-import { dropBrass, dropResonance, dropFood, dropBlueprint } from './entities.js';
+import { dropResonance, dropFood, dropBlueprint } from './entities.js';
 // a hit tints the sprite at most 60% (the rest of its own shading shows through) and keeps its dark outline,
 // so the pose still reads in the white frames
 const FLASH_TINT = 0.6;
@@ -385,11 +385,13 @@ export class Enemy {
     g.run.kills++; g.run.noHitKills++;
     p.onKill(this, item, h.src);
     // what it holds was set when the level was built (world/loot.js): its share of the gold budget,
-    // resonance, carried items and food, and maybe a blueprint; bosses pay out in onBossDeath
+    // resonance, carried items and food, and maybe a blueprint; bosses pay out in onBossDeath. The gold
+    // is not dropped as coins: it bursts out with the body as gold flecks that fly to the hero and pay
+    // into the purse as they reach him (fx.kill, fx.goldBurst)
     let brass = this.gold;
     if (p.perks.has('scavenger')) brass *= 1.35;
     if (hasAffix(item, 'gilded')) brass *= 1.5;
-    dropBrass(g, this.x, this.y - this.h / 2, Math.round(brass));
+    brass = Math.round(brass);
     if (this.currency && !def.boss) dropResonance(g, this.x, this.y - this.h / 2, this.currency);
     for (const c of this.carry) {
       if (c.food) dropFood(g, this.x, this.y, c.food);
@@ -401,14 +403,13 @@ export class Enemy {
     // the currency coming out (the coins carry the kit's pickup light themselves)
     const col = def.blood || '#9de8d8', my = this.y - this.h / 2;
     this.diedFrame = g.fx.frame;
-    g.fx.kill(this, g, this.killTint);
+    g.fx.kill(this, g, this.killTint, brass);
     g.fx.blood(this.x, my, -Math.PI / 2, this.elite || def.boss ? 14 : 8, col, { spread: 2.6, speed: 230 });
     if (brass > 0 || this.currency) {
       g.fx.light(this.x, my, { r: 44, color: '#ffd76a', life: 0.1, a: 0.6 });
       g.fx.coinPop(this.x, my, brass > 0, !!this.currency);
     }
     g.audio.play(this.elite ? 'killBig' : 'kill');
-    if (h.src !== 'dot') g.fx.stop(this.elite ? 0.12 : 0.05);
     if (def.onDeath) def.onDeath(this, g);
     if (hasAffix(item, 'shatter')) blast(g, this.x, this.y - this.h / 2, 44, this.maxHp * 0.22, { color: col, src: 'skill', kb: 120, shake: 2 });
     if (p.perks.has('bloodletter') && this.st.bleed > 0) for (const o of g.enemies) if (o !== this && !o.dead && Math.hypot(o.x - this.x, o.y - this.y) < 70) applyStatus(o, { bleed: 2 }, 1 + 0.2 * this.tier);

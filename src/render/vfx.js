@@ -392,24 +392,29 @@ export function drawGibs(ctx, fx) {
   ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = sm;
 }
-// The gold flecks of a kill (fx.flecks): 2x2 px of #ffd25a, added onto the scene, with a 1-px tail along their
-// flight once they home on the hero.
+// The gold flecks of a kill (fx.flecks), each carrying its share of the gold: a 3x3 coin of light (gold, deeper
+// gold at the corners, a white pixel at its heart) with a 3-px trail behind it along its flight, and for its first
+// two frames a 5-px cross that twinkles on it. Drawn solid, so it reads on a lit wall as well as in the dark, over a
+// faint added halo.
 export function drawFlecks(ctx, fx) {
-  // each a 4x4 amber diamond round a pale 2x2 core, with a short streak behind it once it flies fast (drawn
-  // in the additive pass, so it burns through the dark like a struck coin)
+  const op = ctx.globalCompositeOperation;
   for (const f of fx.flecks) {
     if (f.t < 0) continue;
     const x = Math.round(f.x), y = Math.round(f.y), sp = Math.hypot(f.vx, f.vy);
-    ctx.fillStyle = '#e89a2a';
-    if (sp > 1.5) {
-      const ux = f.vx / sp, uy = f.vy / sp, L = Math.min(9, sp * 1.2);
-      for (let k = 1; k <= 3; k++) { ctx.globalAlpha = 0.6 - k * 0.15; const d = (L * k) / 3; ctx.fillRect(Math.round(x - ux * d) - 1, Math.round(y - uy * d) - 1, 2, 2); }
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.3; ctx.fillStyle = '#ff9a2a';
+    ctx.fillRect(x - 2, y - 1, 5, 3); ctx.fillRect(x - 1, y - 2, 3, 5);
+    ctx.globalCompositeOperation = 'source-over';
+    if (sp > 0.8) {
+      const ux = f.vx / sp, uy = f.vy / sp;
+      for (let k = 1; k <= 3; k++) { ctx.globalAlpha = 0.9 - k * 0.22; ctx.fillStyle = k === 1 ? '#ffd25a' : '#e8902a'; ctx.fillRect(Math.round(x - ux * (k + 1)), Math.round(y - uy * (k + 1)), 1, 1); }
     }
-    ctx.globalAlpha = f.t < 0.04 ? 0.7 : 1;
-    ctx.fillRect(x - 1, y - 2, 2, 4); ctx.fillRect(x - 2, y - 1, 4, 2);
-    ctx.fillStyle = '#fff0b0'; ctx.fillRect(x - 1, y - 1, 2, 2);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#e8902a'; ctx.fillRect(x - 1, y - 1, 3, 3);
+    ctx.fillStyle = '#ffd25a'; ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3);
+    if (f.age <= 2) { ctx.fillStyle = '#fff6d8'; ctx.fillRect(x - 2, y, 5, 1); ctx.fillRect(x, y - 2, 1, 5); }
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y, 1, 1);
   }
-  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = op; ctx.globalAlpha = 1;
 }
 
 // ------------------------------------------------------------------ status chips
