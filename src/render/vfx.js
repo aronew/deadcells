@@ -11,7 +11,8 @@ import { makeCanvas } from './art.js';
 // pixel outside. The status pips sit in a row on top of it, from the left.
 export function barBox(e) {
   const w = Math.round(clamp(e.w * 1.4, 18, 34)) + (e.elite ? 6 : 0);
-  const y = Math.round(e.def && e.def.brain === 'ceiling' ? e.y + 6 : e.y - e.h - 8);
+  // over the head as drawn (a heavy is drawn well over its hitbox: drawH, set by its draw())
+  const y = Math.round(e.def && e.def.brain === 'ceiling' ? e.y + 6 : e.y - (e.drawH || e.h) - 8);
   return { x: Math.round(e.x - w / 2), y, w };
 }
 export function pipCount(e) {
