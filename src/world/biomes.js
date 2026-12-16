@@ -547,7 +547,10 @@ for (const [id, v] of Object.entries(LIGHTS)) if (BIOMES[id]) BIOMES[id].visuals
 //   wall  the back wall: pattern (the rows of pieces: brick, ashlar, granite, claybrick, plates, wetashlar,
 //         sewer, rampart, flint, timberframe, halftimber, plaster, panels), what breaks it up every 8-12
 //         cells (breaker) and what spans two breakers (span), and its tones [dark, light] (else from the
-//         palette). slag: glowing slag runs in its seams; gilt: a gilt line in its bands; iron: iron straps.
+//         palette). slag: glowing slag runs in some joints of a plate wall (no more than three seams to a
+//         screen, each carrying a light: level.slagLights); gilt: a gilt line in its bands; iron: iron
+//         straps. Its damage stamps go in its own material: stone and brick spall, and only a plastered
+//         wall shows the brick under it (two patches to a screen at most).
 //   rock  the solid rock in front of the play: its face (hewn stones, courses of blocks bw x bh with a
 //         mortar of `mortar` px, strata, cobbles, plates, rubble or timber), how rough the blocks are,
 //         wet (drip streaks and a sheen line), a bevel or a chamfer round each block (px), veins (the
