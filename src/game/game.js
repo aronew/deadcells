@@ -107,7 +107,7 @@ export class Game {
   rollItem(level, opts = {}) { return rollLoot(new RNG((Math.random() * 1e9) | 0), this.lootPool(), level, { forge: this.forgeChances(), ...opts }); }
 
   // ------------------------------------------------------------ run flow
-  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0, shopStreak: 0, altarMisses: 0, pairBias: LOOT.pairBias.slice(), difficulty: 0, levelStart: null, lastLevelTime: -1 }; }
+  blankRun() { return { seed: (Math.random() * 2 ** 31) | 0, tier: 1, stage: 0, kills: 0, brass: 0, hitsTaken: 0, noHitKills: 0, time: 0, secrets: 0, path: [], pending: null, forged: 0, shopStreak: 0, altarMisses: 0, pairBias: LOOT.pairBias.slice(), difficulty: 0, levelStart: null, lastLevelTime: -1, seen: {} }; }
   startRun() {
     const up = this.meta.upgrades;
     this.run = this.blankRun();
@@ -139,7 +139,9 @@ export class Game {
     if (!biome.rest) { run.tier = biome.tier; run.stage = biome.depth + 1; run.path.push(id); this.meta.stats.best = Math.max(this.meta.stats.best, run.stage); }
     const seed = (run.seed + run.path.length * 9973 + (biome.rest ? 7 : 0)) >>> 0;
     const prevDepth = Math.max(0, run.stage - 1);
-    const data = generateLevel(biome, seed, { sigils: this.meta.sigils, found: this.meta.found, altarMisses: run.altarMisses, difficulty: run.difficulty || 0, restMinutes: restMinutes(prevDepth), restDepth: prevDepth });
+    const data = generateLevel(biome, seed, { sigils: this.meta.sigils, found: this.meta.found, altarMisses: run.altarMisses, difficulty: run.difficulty || 0, restMinutes: restMinutes(prevDepth), restDepth: prevDepth, seen: run.seen });
+    // the run's template history: later biomes lean away from rooms already met (levelgen CROSS_PENALTY)
+    if (!biome.rest) { run.seen ||= {}; for (const [k, n] of Object.entries(data.templates || {})) run.seen[k] = (run.seen[k] || 0) + n; }
     const L = this.level = new Level(data, biome);
     if (!biome.rest && !biome.boss) run.altarMisses = data.loot.altar ? 0 : run.altarMisses + 1;
     this.palette = biome.palette; this.biome = biome;
