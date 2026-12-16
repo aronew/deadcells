@@ -561,7 +561,7 @@ const SURFACES = {
     rock: { face: 'strata', tones: ['#26141f', '#8e5658'], lip: 'capstone' }, deck: 'plank' },
   sump: { wall: { pattern: 'sewer', breaker: 'buttress', span: 'arch' },
     rock: { face: 'courses', bw: 14, bh: 7, mortar: 1, wet: 1, tones: ['#14281f', '#4a6c4a'], lip: 'wet' }, deck: 'slimy' },
-  founder: { wall: { pattern: 'claybrick', breaker: 'mould', span: 'arch', vary: 0.9, tones: ['#3a1218', '#a8442a'], mortarTone: '#8e6650' },
+  founder: { wall: { pattern: 'claybrick', breaker: 'mould', span: 'arch', vary: 0.9, tones: ['#3a1218', '#a8442a'] },
     rock: { face: 'courses', bw: 24, bh: 12, mortar: 1, bond: 'flemish', tones: ['#2e1014', '#8a3420'], lip: 'soldier' }, deck: 'brickcorbel' },
   foundry: { wall: { pattern: 'plates', small: true, slag: true, vary: 0.9, breaker: 'girder', span: 'bracing', tones: ['#161c22', '#6a7682'] },
     rock: { face: 'plates', bw: 44, bh: 30, slag: true, tones: ['#10161b', '#4c5862'], lip: 'iron' }, deck: 'girder' },
