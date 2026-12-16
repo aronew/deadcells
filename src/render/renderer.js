@@ -15,6 +15,7 @@ import { WindowLight } from './windows.js';
 import { Foreground } from './foreground.js';
 import { KIT, flicker } from '../world/decor.js';
 import { Lighting, LIGHT, lightAt, luma } from './lighting.js';
+import * as VFX from './vfx.js';
 
 export const VIEW_W = 640;
 export const VIEW_H = 360;
@@ -214,25 +215,15 @@ export class Renderer {
       for (const m of this.motes.p) { ctx.globalAlpha = m.a * 0.7; ctx.fillRect(Math.round(m.x - this.cam.x * m.z), Math.round(m.y - this.cam.y * m.z), Math.ceil(m.size), Math.ceil(m.size)); }
       ctx.globalAlpha = 1;
     }
-    // ---- effects
+    // ---- effects: the pieces of the killed, dust and sparks, then the smears in front of everyone
     ctx.save(); ctx.translate(-ox, -oy);
-    for (const q of fx.parts) {
-      if (q.glow) continue;
-      const k = q.life / q.max, sz = q.shrink ? q.size * (0.35 + 0.65 * k) : q.size;
-      ctx.globalAlpha = q.shrink ? 1 : clamp(k * 3, 0, 1); ctx.fillStyle = q.color;
-      ctx.fillRect(Math.round(q.x - sz / 2), Math.round(q.y - sz / 2), Math.max(1, Math.round(sz)), Math.max(1, Math.round(sz)));
-    }
-    ctx.globalAlpha = 1;
+    VFX.drawGibs(ctx, fx);
+    VFX.drawParts(ctx, fx, false);
+    VFX.drawAirBursts(ctx, fx);
     this.drawSlashes(ctx, fx);
-    this.drawTrails(ctx, fx);
     this.drawImpacts(ctx, fx);
     ctx.globalCompositeOperation = 'lighter';
-    for (const q of fx.parts) {
-      if (!q.glow) continue;
-      const k = clamp(q.life / q.max, 0, 1), sz = q.shrink ? q.size * (0.3 + 0.7 * k) : q.size;
-      ctx.globalAlpha = 0.5 + 0.5 * k; ctx.fillStyle = q.color;
-      ctx.fillRect(Math.round(q.x - sz / 2), Math.round(q.y - sz / 2), Math.max(1, Math.round(sz)), Math.max(1, Math.round(sz)));
-    }
+    VFX.drawParts(ctx, fx, true);
     for (const b of fx.beams) {
       const k = b.life / b.max;
       ctx.globalAlpha = k; ctx.strokeStyle = b.color; ctx.lineWidth = Math.max(1, b.width * k); ctx.lineCap = 'round';
@@ -262,6 +253,8 @@ export class Renderer {
     // ---- the rock in front of it all: coloured when baked, unlit
     this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
     this.terrain.prewarm(ox, oy, RW, RH);
+    // blood lying on the floors, over the rock's top edge
+    VFX.drawDecals(ctx, fx, ox, oy, RW, RH);
     this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
     // ---- the foreground: silhouettes on a nearer plane, sliding past in front of it all
     this.fg.draw(ctx, ox, oy, RW, RH, g.hidePlayer ? null : p);
@@ -281,6 +274,7 @@ export class Renderer {
 
     // ---- vignette, flashes
     ctx.drawImage(this.vignette, 0, 0);
+    VFX.drawHurtVignette(ctx, fx, RW, RH);
     // a mob about to strike from off screen shows its "!" at the screen edge
     for (const e of g.enemies) {
       if (e.dead || !e.telegraphing || !e.telegraphing()) continue;
@@ -431,99 +425,7 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
-  drawSlashes(ctx, fx) {
-    for (const s of fx.slashes) {
-      const k = 1 - s.life / s.max, f = s.facing;
-      const cx = s.follow ? s.follow.x : s.x, cy = (s.follow ? s.follow.y : s.y) + (s.oy || 0);
-      if (s.thrust) {
-        // a spear of light: a soft glow, the coloured body and a white core, with a few speed lines
-        const len = s.len * easeOut(clamp(k * 2.4, 0, 1)), fade = 1 - k, w = (s.thin ? 2 : 3.4) * fade + 0.6;
-        const tip = cx + f * len, back = cx + f * 6;
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.35 * fade; ctx.fillStyle = s.color;
-        ctx.beginPath(); ctx.moveTo(back, cy - w * 2.2); ctx.lineTo(tip + f * 4, cy); ctx.lineTo(back, cy + w * 2.2); ctx.closePath(); ctx.fill();
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = 0.9 * fade;
-        ctx.beginPath(); ctx.moveTo(back, cy - w); ctx.lineTo(tip, cy); ctx.lineTo(back, cy + w); ctx.closePath(); ctx.fill();
-        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = fade; ctx.fillStyle = '#ffffff';
-        ctx.fillRect(Math.round(Math.min(back, tip)), Math.round(cy - 0.5), Math.round(Math.abs(tip - back) * 0.9), 1);
-        if (!s.thin) for (const dy of [-6, 5]) { ctx.globalAlpha = 0.5 * fade; ctx.fillRect(Math.round(cx + f * len * 0.3 - (f < 0 ? len * 0.5 : 0)), Math.round(cy + dy), Math.round(len * 0.5), 1); }
-        ctx.globalCompositeOperation = 'source-over';
-        continue;
-      }
-      // a crescent that sweeps from a0 to a1 and thins out behind the blade: glow, body, bright edge
-      const head = lerp(s.a0, s.a1, easeOut3(clamp(k * 1.7, 0, 1))), tail = lerp(s.a0, s.a1, easeOut3(clamp(k * 1.7 - 0.45, 0, 1)));
-      const n = 12, R = s.r, wide = (s.wide || 1) * 7, fade = 1 - k * k;
-      const band = (r0, r1) => {
-        ctx.beginPath();
-        for (let i = 0; i <= n; i++) { const a = lerp(tail, head, i / n); ctx.lineTo(cx + f * Math.cos(a) * r0, cy + Math.sin(a) * r0); }
-        for (let i = n; i >= 0; i--) { const u = i / n, a = lerp(tail, head, u), r2 = r0 - (r0 - r1) * u * (1 - k * 0.5); ctx.lineTo(cx + f * Math.cos(a) * r2, cy + Math.sin(a) * r2); }
-        ctx.closePath(); ctx.fill();
-      };
-      ctx.fillStyle = s.color;
-      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.3 * fade; band(R + 3, R - wide - 3);
-      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.85 * fade; band(R, R - wide);
-      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.9 * fade; ctx.fillStyle = '#ffffff'; band(R - 0.5, R - wide * 0.3);
-      ctx.globalCompositeOperation = 'source-over';
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  // Blade trails: one quad between each pair of samples (each sample split into a few steps along the
-  // arc), widest and brightest where the blade is now, thinning and fading behind it.
-  drawTrails(ctx, fx) {
-    const STEPS = 5;
-    for (const tr of fx.trails) {
-      const S = tr.samples; if (S.length < 2) continue;
-      const cx = tr.follow.x, cy = tr.follow.y + tr.oy, f = tr.facing, R = tr.R;
-      const fresh = (q) => clamp(1 - (fx.time - q.t) / tr.fade, 0, 1);
-      const pts = [];
-      for (let i = 0; i < S.length - 1; i++) {
-        const a0 = S[i].a, a1 = S[i + 1].a, k0 = fresh(S[i]), k1 = fresh(S[i + 1]);
-        for (let j = 0; j < STEPS; j++) { const u = j / STEPS; pts.push(lerp(a0, a1, u), lerp(k0, k1, u)); }
-      }
-      pts.push(S[S.length - 1].a, fresh(S[S.length - 1]));
-      const P = (a, r) => [cx + f * Math.cos(a) * r, cy + Math.sin(a) * r];
-      const quad = (a0, a1, o0, i0, o1, i1) => {
-        const p0 = P(a0, o0), p1 = P(a1, o1), q1 = P(a1, i1), q0 = P(a0, i0);
-        ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(q1[0], q1[1]); ctx.lineTo(q0[0], q0[1]); ctx.closePath(); ctx.fill();
-      };
-      const layer = (mode, color, alpha, outer, inner) => {
-        ctx.globalCompositeOperation = mode; ctx.fillStyle = color;
-        for (let i = 0; i + 3 < pts.length; i += 2) {
-          const a0 = pts[i], k0 = pts[i + 1], a1 = pts[i + 2], k1 = pts[i + 3];
-          if (k0 <= 0 && k1 <= 0) continue;
-          ctx.globalAlpha = alpha * (k0 + k1) * 0.5;
-          quad(a0, a1, outer(k0), inner(k0), outer(k1), inner(k1));
-        }
-      };
-      const w = tr.w;
-      layer('lighter', tr.glow || tr.color, 0.28, (k) => R + 3, (k) => R - w * k - 4);
-      layer('source-over', tr.color, 0.92, (k) => R, (k) => R - w * k * k);
-      layer('lighter', '#ffffff', 1, (k) => R - 0.5, (k) => R - 0.5 - w * 0.38 * k * k);
-    }
-    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-  }
-
-  // Where a blow lands: a long bright cut along the blade's path, a short cross-cut and a burst.
-  drawImpacts(ctx, fx) {
-    ctx.globalCompositeOperation = 'lighter';
-    for (const im of fx.impacts) {
-      const k = 1 - im.life / im.max, fade = 1 - k, s = im.size;
-      const spike = (ang, len, wid, color, a) => {
-        const c = Math.cos(ang), n = Math.sin(ang);
-        ctx.globalAlpha = a; ctx.fillStyle = color; ctx.beginPath();
-        ctx.moveTo(im.x - c * len, im.y - n * len); ctx.lineTo(im.x - n * wid, im.y + c * wid);
-        ctx.lineTo(im.x + c * len, im.y + n * len); ctx.lineTo(im.x + n * wid, im.y - c * wid); ctx.closePath(); ctx.fill();
-      };
-      const grow = easeOut(clamp(k * 3, 0, 1));
-      const len = (im.crit ? 34 : 24) * s * (0.55 + grow * 0.45);
-      spike(im.ang, len + 4, 4 * s * fade, im.color, 0.55 * fade);
-      spike(im.ang, len, 1.6 * s * fade + 0.4, '#ffffff', fade);
-      spike(im.ang + Math.PI / 2 + im.spin, len * 0.42, 2.2 * s * fade, im.color, 0.6 * fade);
-      if (im.crit) { spike(im.ang + 0.8, len * 0.5, 1.8 * s * fade, '#ffe9a8', 0.8 * fade); spike(im.ang - 0.8, len * 0.5, 1.8 * s * fade, '#ffe9a8', 0.8 * fade); }
-      if (k < 0.45) { const r = (6 + k * 10) * s; ctx.globalAlpha = 1 - k / 0.45; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(im.x, im.y, r * (1 - k), 0, TAU); ctx.fill(); }
-    }
-    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-  }
+  // weapon smears, thrusts and enemy arcs; the star, cut and capped glow where blows land (render/vfx.js)
+  drawSlashes(ctx, fx) { VFX.drawSlashes(ctx, fx); }
+  drawImpacts(ctx, fx) { VFX.drawImpacts(ctx, fx); }
 }

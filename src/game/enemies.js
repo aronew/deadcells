@@ -383,10 +383,16 @@ export class Enemy {
       else g.dropItem(g.rollItem(c.level, { group: c.item, legendary: c.legendary }), this.x, this.y);
     }
     if (this.blueprint && !def.boss) dropBlueprint(g, this.x, this.y - this.h / 2, this.blueprint);
-    const col = def.blood || '#9de8d8';
-    g.fx.burst(this.x, this.y - this.h / 2, this.elite ? 30 : 16, { color: col, speed: 220, life: 0.6, size: 2.6, gravity: 700, collide: true });
-    g.fx.burst(this.x, this.y - this.h / 2, 8, { color: '#ffffff', speed: 120, life: 0.25, glow: true, gravity: 0 });
-    g.fx.ring(this.x, this.y - this.h / 2, { r: this.elite ? 50 : 26, color: col, life: 0.22, width: 2 });
+    // the body holds white through the hit-stop, then bursts into pieces with a shock ring (update, fx.gib);
+    // here blood thrown out to land on the floor, and a bright pop where the drops come out
+    const col = def.blood || '#9de8d8', my = this.y - this.h / 2;
+    this.diedFrame = g.fx.frame;
+    g.fx.blood(this.x, my, -Math.PI / 2, this.elite || def.boss ? 14 : 8, col, { spread: 2.6, speed: 230 });
+    if (brass > 0 || this.currency) {
+      g.fx.light(this.x, my, { r: 44, color: '#ffd76a', life: 0.1, a: 0.6 });
+      g.fx.sparks(this.x, my - 4, -Math.PI / 2, 6, '#ffd76a', { spread: 2.4, head: '#fff6d0', speed: 0.8 });
+      if (this.currency) g.fx.sparks(this.x, my - 4, -Math.PI / 2, 4, '#58d6c9', { spread: 2, head: '#d8fff8', speed: 0.7 });
+    }
     g.audio.play(this.elite ? 'killBig' : 'kill');
     if (h.src !== 'dot') g.fx.stop(this.elite ? 0.12 : 0.05);
     if (def.onDeath) def.onDeath(this, g);
@@ -562,7 +568,11 @@ export class Enemy {
     if (this.guardFlash > 0) this.guardFlash -= dt;
     if (this.invuln > 0) this.invuln -= dt;
     if (this.alertShow > 0) this.alertShow -= dt;
-    if (this.dead) { this.deadT += dt; this.vy += 900 * dt; this.x += this.vx * dt; this.y += this.vy * dt; return; }
+    if (this.dead) {
+      // held white for a few frames (the kill's hit-stop), then burst apart: no body is left to fade
+      if (this.diedFrame !== undefined && !this.shattered && g.fx.frame - this.diedFrame >= 3) { this.shattered = true; g.fx.gib(this, g); }
+      this.deadT += dt; this.vy += 900 * dt; this.x += this.vx * dt; this.y += this.vy * dt; return;
+    }
     const st = this.st;
     const dot = tickStatus(this, dt, g);
     if (dot > 0) {
@@ -672,16 +682,22 @@ export class Enemy {
   }
   draw(ctx, g) {
     const def = this.def;
-    const alpha = this.dead ? clamp(1 - this.deadT / 0.4, 0, 1) : 1;
-    if (alpha <= 0) return;
+    // dead: white until it bursts (fx.gib draws it once more, in its own colours, with snap set)
+    if (this.dead && (this.shattered || this.diedFrame === undefined) && !this.snap) return;
+    const alpha = 1, hold = this.dead && !this.snap;
     const frozen = this.st.frozen > 0;
     const A = this.atk;
-    let flash = frozen ? 0.8 : this.flash > 0.05 ? this.flash : 0, flashColor = frozen ? '#9adfff' : '#ffffff';
+    // a blow: white for two frames, then red for two; damage over time tints it faintly
+    const hitAge = g.fx.frame - (this.hitFrame ?? -99);
+    let flash = frozen ? 0.8 : this.flash > 0.05 && hitAge > 8 ? 0.2 : 0, flashColor = frozen ? '#9adfff' : '#ff5a4a';
+    if (hold || hitAge <= 2) { flash = 1; flashColor = '#ffffff'; }
+    else if (hitAge <= 4) { flash = 0.45; flashColor = '#ff4a3a'; }
+    if (this.snap) { flash = 0; }
     if (!flash && A && A.t < A.a.windup && A.a.tele !== 'none') {
       const left = A.a.windup - A.t;
       if (left < 0.16 && A.a.tele !== 'none') { flash = 0.7; flashColor = A.a.tele === 'r' ? '#ff5a4a' : '#ffe066'; }
     }
-    if (!flash && this.guardFlash > 0) { flash = 0.5; flashColor = '#dfe8f4'; }
+    if (!flash && this.guardFlash > 0.14) { flash = 0.2; flashColor = '#dfe8f4'; }   // the shield itself flashes (shieldFlash)
     if (!flash && this.st.root > 0) { flash = 0.3; flashColor = '#dfe8f4'; }
     let head = null;
     if (def.brain === 'flyer') {
@@ -694,7 +710,6 @@ export class Enemy {
       const L = LOOKS[def.look];
       const pz = this.pose(L);
       this.lastPose = pz;
-      if (this.dead) { pz.rot = -this.deadT * 5 * Math.sign(this.vx || 1) * this.facing; pz.pivotY = -this.h * 0.4; }
       const f = { x: this.x, y: this.y, facing: this.facing, look: L, pose: pz, flash, flashColor, alpha, weapon: def.weapon, offhand: def.offhand, shield: this.shieldGone ? null : def.shield, t: this.t, vx: this.vx, vy: this.vy, scale: this.scale, hot: this.enraged,
         shieldColor: '#6f7986', shieldFlash: this.guardFlash > 0 ? 0.7 : 0 };
       if (def.shield && !this.dead) { pz.shieldUp = this.blocks(null, -this.facing) ? 1 : 0; if (pz.shieldUp) { pz.handB = [8, 2]; pz.off = 0; } }

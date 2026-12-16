@@ -86,14 +86,14 @@ export function heroAnim(p) {
   return { name, i: clamp(i, 0, d.n - 1) };
 }
 
-// A white copy of each strip, for the hit flash.
+// A flat copy of each strip in the flash colour (white for a parry, red for a hit taken).
 const white = new Map();
-function whiteOf(name, img) {
-  let c = white.get(name);
+function whiteOf(name, img, color = '#ffffff') {
+  let c = white.get(name + color);
   if (!c) {
     c = makeCanvas(img.width, img.height); const x = c.getContext('2d');
-    x.drawImage(img, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#ffffff'; x.fillRect(0, 0, img.width, img.height);
-    white.set(name, c);
+    x.drawImage(img, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = color; x.fillRect(0, 0, img.width, img.height);
+    white.set(name + color, c);
   }
   return c;
 }
@@ -116,7 +116,7 @@ export function drawHero(ctx, p, f) {
   ctx.drawImage(img, sx, 0, SIZE, SIZE, -d.ax, -d.ay, SIZE, SIZE);
   if (f.flash > 0) {
     const a = ctx.globalAlpha; ctx.globalAlpha = a * Math.min(1, f.flash);
-    ctx.drawImage(whiteOf(A.name, img), sx, 0, SIZE, SIZE, -d.ax, -d.ay, SIZE, SIZE);
+    ctx.drawImage(whiteOf(A.name, img, f.flashColor), sx, 0, SIZE, SIZE, -d.ax, -d.ay, SIZE, SIZE);
     ctx.globalAlpha = a;
   }
   // the weapon goes where the marker was
