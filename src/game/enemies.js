@@ -20,6 +20,8 @@ import { dropBrass, dropResonance, dropFood, dropBlueprint } from './entities.js
 // a hit tints the sprite at most 60% (the rest of its own shading shows through) and keeps its dark outline,
 // so the pose still reads in the white frames
 const FLASH_TINT = 0.6;
+// the white of a blow, frame by frame: small mobs, large sprites (1.5x the hero's height and up), bosses
+const HIT_CURVE = { mob: [0.85, 0.5, 0.25], large: [0.5, 0.5, 0.25], boss: [0.7, 0.5, 0.25] };
 const HIT_OUTLINE = packHex('#0a0a12', 235);
 
 // enemy life and damage follow the kit's tier curves (scaling.js)
@@ -715,14 +717,19 @@ export class Enemy {
     const alpha = 1, hold = this.dead && !this.snap;
     const frozen = this.st.frozen > 0;
     const A = this.atk, tele = A && A.a.tele !== 'none';
-    // a blow: white for two frames, then red for two; damage over time tints it faintly. A dying mob holds
-    // white until it bursts; the snapshot fx.gib takes for the pieces is drawn in its own colours. Every
-    // tint is capped at 60%, so 40% of the sprite's own shading always shows through and the pose reads.
+    // a blow: white laid over the sprite's own shading (pixel.js mixes it in per tone, so the outline and both
+    // cel bands stay), 85% / 50% / 25% over three frames; a large sprite (a heavy, 1.5x the hero's height and up)
+    // 50 / 50 / 25, a boss 70 / 50 / 25. A dying mob holds the first step, then 70%, until it bursts; the
+    // snapshot fx.gib takes for the pieces is drawn in its own colours. Damage over time and the other tints
+    // stay capped at 60%.
     const hitAge = g.fx.frame - (this.hitFrame ?? -99);
     let flash = frozen ? 0.8 : this.flash > 0.05 && hitAge > 8 ? 0.2 : 0, flashColor = frozen ? '#9adfff' : '#ff5a4a', flashAmt;
-    if (hold || hitAge <= 2) { flash = 1; flashColor = '#ffffff'; }
-    else if (hitAge <= 4) { flash = 0.45; flashColor = '#ff4a3a'; }
-    if (this.snap) flash = 0;
+    const curve = def.boss ? HIT_CURVE.boss : (this.drawH || this.h) >= 48 ? HIT_CURVE.large : HIT_CURVE.mob;
+    let hitK = 0;
+    if (hold) hitK = g.fx.frame - (this.diedFrame ?? g.fx.frame) <= 1 ? curve[0] : Math.min(curve[0], 0.7);
+    else if (hitAge >= 0 && hitAge <= 3) hitK = curve[Math.max(0, hitAge - 1)];
+    if (hitK > 0) { flash = hitK; flashColor = '#ffffff'; }
+    if (this.snap) { flash = 0; hitK = 0; }
     let outline;
     // the wind-up: a glow over the weapon from nothing to full; the last 0.16 s rims the mob in the tell's colour
     // (yellow: parry it, red: dodge it), and the instant of release flashes a white outline
@@ -733,7 +740,7 @@ export class Enemy {
     if (!flash && released) outline = packHex('#ffffff');
     if (!flash && this.guardFlash > 0.14) { flash = 0.2; flashColor = '#dfe8f4'; }   // the shield itself flashes (shieldFlash)
     if (!flash && this.st.root > 0) { flash = 0.3; flashColor = '#dfe8f4'; }
-    flashAmt = Math.min(FLASH_TINT, flashAmt ?? (flash > 0 ? Math.min(1, ((flash * 4) | 0) / 4 + 0.25) : 0));
+    flashAmt = hitK > 0 ? hitK : Math.min(FLASH_TINT, flashAmt ?? (flash > 0 ? Math.min(1, ((flash * 4) | 0) / 4 + 0.25) : 0));
     if (flash > 0.5 && !outline) outline = HIT_OUTLINE;
     const big = def.boss ? 1.6 : 1;
     // an elite: a 1-px red outline (pulsing), a dark ring outside it so it reads in the elite's own red light, and

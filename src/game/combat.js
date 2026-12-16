@@ -48,6 +48,7 @@ export function hitEnemy(g, e, h) {
   const item = h.item || null;
   const dir = h.dir || Math.sign(e.x - p.x) || 1;
   const cx = h.x ?? e.x, cy = h.y ?? (e.y - e.h * 0.55);
+  if (h.src !== 'dot') g.clashT = g.realTime;   // the HUD keeps its prompts down for a moment after any exchange
   // ---- shields
   if (e.blocks && e.blocks(h, dir) && !h.ignoreShield) {
     if (h.breach) { e.guard = 0; e.stunFor(1.8); fx.text(e.x, e.y - e.h - 8, 'GUARD BROKEN', { color: '#ffd76a', size: 9, target: e }); g.audio.play('break'); }
@@ -171,6 +172,7 @@ export function blast(g, x, y, r, dmg, o = {}) {
 export function hurtPlayer(g, h) {
   const p = g.player, fx = g.fx;
   if (p.dead || g.frozen) return false;
+  if (h.src !== 'dot' && h.src !== 'hazard') g.clashT = g.realTime;
   if (p.invuln > 0) {
     if (p.state === 'roll' && !p.perfectDodged && p.stateT <= MOVE.perfectDodge && h.src !== 'hazard' && h.src !== 'dot') {   // [m] 0.25 s window
       p.perfectDodged = true;

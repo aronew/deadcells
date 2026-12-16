@@ -327,6 +327,7 @@ export class Renderer {
     this.drawImpacts(ctx, fx);
     ctx.globalCompositeOperation = 'lighter';
     VFX.drawParts(ctx, fx, true);
+    VFX.drawFlecks(ctx, fx);
     // beams in whole-pixel steps: the colour, then a white core
     for (const b of fx.beams) {
       const k = b.life / b.max;
@@ -365,10 +366,14 @@ export class Renderer {
     ctx.save(); ctx.translate(-ox, -oy);
     // health bars, once a mob is hurt (elites always): a dark frame round a deep red well, the red
     // fill with a lit top row, and a pale trail of the damage just taken that holds for a moment and
-    // then drains down to the fill over 0.4 s
+    // then drains down to the fill over 0.4 s. They float a few pixels clear of the head as drawn, and
+    // two bars never overlap (vfx.js layoutBars)
     const trails = this.hpTrails || (this.hpTrails = new WeakMap());
-    for (const e of g.enemies) {
-      if (e.dead || e.def.boss || !vis(e) || (e.hp >= e.maxHp && !e.elite)) continue;
+    const barred = this.barred || (this.barred = []);
+    barred.length = 0;
+    for (const e of g.enemies) if (!(e.dead || e.def.boss || !vis(e) || (e.hp >= e.maxHp && !e.elite))) barred.push(e);
+    VFX.layoutBars(barred);
+    for (const e of barred) {
       const frac = clamp(e.hp / e.maxHp, 0, 1);
       let tr = trails.get(e);
       if (!tr) { tr = { v: 1, from: 1, last: 1, t: time }; trails.set(e, tr); }
@@ -395,8 +400,8 @@ export class Renderer {
 
     // ---- vignette, flashes
     ctx.drawImage(this.vignette, 0, 0);
-    // the red edge of a hit and the low-life heartbeat: after the world, before the HUD, never under its panels
-    VFX.drawEdges(ctx, g, RW, RH, g.hud && !g.mapOpen ? g.hud.keep : null);
+    // the red edge of a hit and the low-life heartbeat: over the whole frame, after the world, before the HUD
+    VFX.drawEdges(ctx, g, RW, RH);
     // a mob about to strike from off screen shows its "!" at the screen edge
     for (const e of g.enemies) {
       if (e.dead || !e.telegraphing || !e.telegraphing()) continue;

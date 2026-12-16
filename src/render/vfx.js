@@ -8,12 +8,37 @@ import { makeCanvas } from './art.js';
 
 // ------------------------------------------------------------------ health bar and status chip geometry
 // A mob's health bar (renderer.js draws it): x, y the top-left of its fill, w its width; the frame is one
-// pixel outside. The status pips sit in a row on top of it, from the left.
+// pixel outside. The status pips sit in a row on top of it, from the left. It floats clear of the head as
+// drawn (a heavy is drawn well over its hitbox: drawH, set by its draw()): BAR_GAP clear pixels between the
+// bottom of its frame and the top of the head (two more for an elite's ring), lifted by barDY when another
+// bar would overlap it (layoutBars).
+export const BAR_GAP = 6;
 export function barBox(e) {
   const w = Math.round(clamp(e.w * 1.4, 18, 34)) + (e.elite ? 6 : 0);
-  // over the head as drawn (a heavy is drawn well over its hitbox: drawH, set by its draw())
-  const y = Math.round(e.def && e.def.brain === 'ceiling' ? e.y + 6 : e.y - (e.drawH || e.h) - 8);
+  const y = Math.round(e.def && e.def.brain === 'ceiling' ? e.y + 6 : e.y - (e.drawH || e.h) - BAR_GAP - 5 - (e.elite ? 2 : 0) - (e.barDY || 0));
   return { x: Math.round(e.x - w / 2), y, w };
+}
+// Bars of different mobs never overlap: each frame the bars are placed from the lowest up, and one that
+// would come within 8 px of a bar already placed (and overlaps it across) is lifted above it. The lift eases
+// in so a bar does not jump between two places.
+export function layoutBars(list) {
+  const placed = [];
+  list.sort((a, b) => (b.y - (b.drawH || b.h)) - (a.y - (a.drawH || a.h)));
+  for (const e of list) {
+    const want = e.barDY || 0;
+    e.barDY = 0;
+    const b = barBox(e);
+    let lift = 0;
+    for (let it = 0; it < 6; it++) {
+      const y = b.y - lift;
+      // frames 8 px apart at least: fill tops 13 px apart
+      const hit = placed.find((r) => b.x - 2 < r.x1 && b.x + b.w + 2 > r.x0 && y > r.y - 13 && y < r.y + 13);
+      if (!hit) break;
+      lift = b.y - (hit.y - 13);
+    }
+    e.barDY = lift >= want ? lift : Math.max(lift, want - 2);
+    placed.push({ x0: b.x - 1, x1: b.x + b.w + 1, y: b.y - e.barDY });
+  }
 }
 export function pipCount(e) {
   const s = e.st;
@@ -348,23 +373,42 @@ export function drawDecals(ctx, fx, ox, oy, RW, RH) {
 }
 
 // ------------------------------------------------------------------ a killed enemy, in pieces
-// Each piece is cut from the burst's atlas with its own dark outline. For two frames they show the hot
-// copy (60% white); they spin with nearest-neighbour rotation, so they stay pixels; at the end they shrink
-// away rather than fading, so nothing is ever see-through.
+// Each piece is cut from the burst's atlas with its own dark outline. For the first frame they show the hot
+// copy (45% white); they spin with nearest-neighbour rotation, so they stay pixels; once a piece lies on the
+// floor it fades out there over 0.4 s.
 export function drawGibs(ctx, fx) {
-  const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = 1;
+  const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false;
   for (const G of fx.gibs) {
-    const src = fx.frame - G.born < 2 ? G.hot : G.cv;
+    const src = fx.frame - G.born < 1 ? G.hot : G.cv;
     for (const c of G.chunks) {
-      const s = c.t < 0.44 ? 1 : 1 - (c.t - 0.44) / 0.16;
-      if (s <= 0.22) continue;
+      const a = c.rest ? 1 - c.restT / 0.4 : 1;
+      if (a <= 0.02) continue;
+      ctx.globalAlpha = a;
       ctx.save(); ctx.translate(Math.round(c.x), Math.round(c.y)); ctx.rotate(c.rot);
-      if (s < 1) { const q = Math.max(0.25, Math.round(s * Math.max(c.sw, c.sh)) / Math.max(c.sw, c.sh)); ctx.scale(q, q); }
       ctx.drawImage(src, c.ax - 1, c.ay - 1, c.sw + 2, c.sh + 2, Math.round(-c.sw / 2) - 1, Math.round(-c.sh / 2) - 1, c.sw + 2, c.sh + 2);
       ctx.restore();
     }
   }
+  ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = sm;
+}
+// The gold flecks of a kill (fx.flecks): 2x2 px of #ffd25a, added onto the scene, with a 1-px tail along their
+// flight once they home on the hero.
+export function drawFlecks(ctx, fx) {
+  for (const f of fx.flecks) {
+    if (f.t < 0) continue;
+    const x = Math.round(f.x), y = Math.round(f.y);
+    ctx.globalAlpha = f.t < 0.05 ? 0.7 : 1; ctx.fillStyle = '#ffd25a';
+    ctx.fillRect(x - 1, y - 1, 2, 2);
+    const sp = Math.hypot(f.vx, f.vy);
+    if (sp > 1.5) {
+      const ux = f.vx / sp, uy = f.vy / sp;
+      ctx.globalAlpha = 0.55; ctx.fillRect(Math.round(x - ux * 2) - 1, Math.round(y - uy * 2) - 1, 1, 1);
+      ctx.globalAlpha = 0.3; ctx.fillRect(Math.round(x - ux * 4) - 1, Math.round(y - uy * 4) - 1, 1, 1);
+    }
+    ctx.globalAlpha = 0.5; ctx.fillStyle = '#fff6d0'; ctx.fillRect(x - 1, y - 1, 1, 1);
+  }
+  ctx.globalAlpha = 1;
 }
 
 // ------------------------------------------------------------------ status chips
@@ -418,8 +462,8 @@ export function heartChip() { return chipSprite('heart', '#ff5a5a', false); }
 // ------------------------------------------------------------------ the edges of the view
 // Taking a hit: a ring in #b0182a from 0.62 to 1.0 of the half-diagonal, alpha 0.35 fading to nothing
 // over 0.3 s. Low on life (under 30%): a heartbeat in the outer 12% of the frame, 0.12 -> 0.22 at 1.1 Hz.
-// A blow survived by the mercy rule: a few hard beats there instead. Drawn last in the world, before the
-// HUD, and cut away under the HUD's panels (keep: their boxes, in view units), so the HUD is never tinted.
+// A blow survived by the mercy rule: a few hard beats there instead. Drawn over the whole frame, last in the
+// world and before the HUD, with no cut-outs: the HUD's frames simply draw on top of it.
 let ringCv = null, bandCv = null, edgeCv = null;
 function edgeArt(RW, RH) {
   if (ringCv && ringCv.width === RW && ringCv.height === RH) return;
@@ -439,7 +483,7 @@ function edgeArt(RW, RH) {
 }
 // a heartbeat: lub (full) and dub (60%) within each beat; ph in 0..1
 function thump(ph) { const bump = (c, w) => Math.exp(-(((ph - c) / w) ** 2)); return Math.max(bump(0.06, 0.05), 0.6 * bump(0.26, 0.05), bump(1.06, 0.05)); }
-export function drawEdges(ctx, g, RW, RH, keep) {
+export function drawEdges(ctx, g, RW, RH) {
   const fx = g.fx, p = g.player;
   const hurtA = 0.35 * clamp(fx.hurt, 0, 1);
   let beatA = 0;
@@ -453,6 +497,5 @@ export function drawEdges(ctx, g, RW, RH, keep) {
   if (hurtA >= 0.004) { x.globalAlpha = hurtA; x.drawImage(ringCv, 0, 0); }
   if (beatA >= 0.004) { x.globalAlpha = beatA; x.drawImage(bandCv, 0, 0); }
   x.globalAlpha = 1;
-  if (keep && keep.length) { x.globalCompositeOperation = 'destination-out'; for (const r of keep) x.fillRect(Math.floor(r[0]) - 1, Math.floor(r[1]) - 1, Math.ceil(r[2]) + 3, Math.ceil(r[3]) + 3); x.globalCompositeOperation = 'source-over'; }
   ctx.globalAlpha = 1; ctx.drawImage(edgeCv, 0, 0);
 }

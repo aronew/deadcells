@@ -321,7 +321,7 @@ export function finishSprite(spr, P, o = {}) {
       const i = b + x, p = part[i];
       if (!p) { out[ob + x] = 0; continue; }
       const ci = primCol[p], gr = primGrp[p], E = pal[ci];
-      let c;
+      let c, fk = flash;
       if (gr & G_EMIT) {
         c = E.lit; ne++;
         let s = em.get(ci); if (!s) { s = [0, 0, 0]; em.set(ci, s); } s[0] += x; s[1] += y; s[2]++;
@@ -351,10 +351,12 @@ export function finishSprite(spr, P, o = {}) {
             || (fw > p && !(primGrp[fw] & G_EMIT) && Math.abs(pal[primCol[fw]].luma - l) < 0.12)) tone = 3;
         }
         c = tone === 0 ? E.hi : tone === 1 ? E.lit : tone === 2 ? E.sh : E.deep;
+        // a flash keeps the cel bands: the shadow tones take less of it
+        if (tone >= 2) fk = flash * (tone === 2 ? 0.6 : 0.45);
         if (gr & G_WEAPON) { wx += x; wy += y; wn++; if (wk > 0) c = mixP(c, wc[0], wc[1], wc[2], wk * 0.62); }
         if (ri && (!part[i - 1] || !part[i + 1] || !part[i - SW] || !part[i + SW])) c = mixP(c, ri[0], ri[1], ri[2], ri[3]);
       }
-      if (flash > 0) c = mixP(c, fr[0], fr[1], fr[2], flash);
+      if (flash > 0) c = mixP(c, fr[0], fr[1], fr[2], fk);
       out[ob + x] = c;
     }
   }

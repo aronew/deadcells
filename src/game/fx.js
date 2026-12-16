@@ -41,8 +41,9 @@ export class Fx {
     // uiRects: world boxes the HUD draws over the play (an interaction prompt), kept clear like chips
     this.zoom = 0; this.uiScale = 2; this.uiRects = [];
     this.frame = 0; this.hurt = 0; this.sparedFrame = -1e9; this.decals = []; this.gibs = []; this.airs = []; this.gibPool = []; this.dying = [];
+    this.flecks = []; this.fleckSound = -1e9;
   }
-  clear() { this.parts.length = 0; this.slashes.length = 0; this.rings.length = 0; this.texts.length = 0; this.lights.length = 0; this.beams.length = 0; this.trails.length = 0; this.impacts.length = 0; this.anchors.clear(); this.dying.length = 0; }
+  clear() { this.parts.length = 0; this.slashes.length = 0; this.rings.length = 0; this.texts.length = 0; this.lights.length = 0; this.beams.length = 0; this.trails.length = 0; this.impacts.length = 0; this.anchors.clear(); this.dying.length = 0; this.flecks.length = 0; }
 
   // ---- camera feel
   addShake(amount) { this.shake = Math.min(14, Math.max(this.shake, amount)); }
@@ -134,9 +135,11 @@ export class Fx {
   // or the group already showing text nearby). Three kinds:
   //  - numbers: one stream per target for hits and crits together (a crit carries the running total on in
   //    crit style); damage over time, hurts, heals and blocks are streams of their own. Hits inside MERGE
-  //    seconds add into the total, which pops each time it grows. A new number pushes the older ones of its
-  //    target up 10 px, takes a +-6 px jitter, and is nudged up by its own height until its box is clear of
-  //    every live text. Every frame after, any number that would touch another is pushed up clear of it.
+  //    seconds (0.45 s, the combo window) add into the total, which pops each time it grows. A target shows
+  //    two numbers at most: a new one pushes the older up 10 px and the older drops to half strength and is
+  //    gone within 0.3 s (any older still, at once). The new one takes a +-6 px jitter and is nudged up by
+  //    its own height until its box is clear of every live text. Every frame after, any number that would
+  //    touch another is pushed up clear of it.
   //  - chips: a status (BLOCKED, STAGGERED, PARRY!...) is a small icon chip just above the health bar,
   //    at most one per target per 400 ms (a stronger status may take the chip over).
   //  - words: anything else (rare: the curse, a mimic) sits over the head, one per target at a time.
@@ -155,7 +158,7 @@ export class Fx {
     if (lane === 'num' && target) {
       const v = parseInt(s, 10);
       for (const t of this.texts) {
-        if (t.target !== target || t.lane !== 'num' || t.stream !== stream || this.time - t.last > (MERGE[stream] ?? 0.25) || t.life < 0.2) continue;
+        if (t.target !== target || t.lane !== 'num' || t.old || t.stream !== stream || this.time - t.last > (MERGE[stream] ?? 0.25) || t.life < 0.2) continue;
         t.value += v; t.str = (t.plus ? '+' : '') + t.value; t.last = this.time; t.pop = 0; t.hits++;
         // a crit joining a running total turns the whole number into a crit
         if (crit && !t.crit) { t.crit = true; t.channel = 'crit'; t.u = 1.5; t.rot = rndSign() * rnd(0.09, 0.14); t.max = Math.max(t.max, 1.0); }
@@ -176,8 +179,11 @@ export class Fx {
       ox: lane === 'num' ? Math.round(rnd(-6, 6)) : 0, rot: crit ? rndSign() * rnd(0.09, 0.14) : 0, born: this.time, last: this.time, pop: 0, hits: 1,
       life: max, max, push: 0, pushT: 0, nudge: 0, popCap: 1.6, wx: x, wy: y, box: null };
     if (lane === 'num') {
-      // the older numbers over this target move up to make room for it
-      if (target) for (const q of this.texts) if (q.target === target && q.lane === 'num') q.pushT += 10;
+      // the older numbers over this target move up to make room for it, and fade fast: two at most
+      if (target) {
+        const older = this.texts.filter((q) => q.target === target && q.lane === 'num' && q.life > 0).sort((p, q) => q.born - p.born);
+        older.forEach((q, i) => { q.pushT += 10; q.old = true; q.life = Math.min(q.life, i === 0 ? 0.3 : 0.06); });
+      }
       this.settle(t);
     }
     this.texts.push(t);
@@ -303,13 +309,15 @@ export class Fx {
   light(x, y, o = {}) { const life = Math.min(FLASH_CAP.life, o.life ?? 0.1); this.lights.push({ x, y, r: o.r ?? 60, color: o.color ?? '#ffffff', life, max: life, a: Math.min(FLASH_CAP.a, o.a ?? 1) }); }
   beam(o) { this.beams.push({ life: o.life ?? 0.2, max: o.life ?? 0.2, width: 2, color: '#ffffff', ...o }); }
 
-  // ---- a kill: the body holds a capped white for three frames (it keeps drawing itself: enemies.js), then
-  // bursts (gib). Counted in frames, hit-stop included, so the hold is three frames whatever the stop.
+  // ---- a kill: the body holds white (85%, then 70%) for two frames (it keeps drawing itself: enemies.js),
+  // then bursts (gib). Counted in frames, hit-stop included, so the hold is the same whatever the stop.
   kill(e, g, tint) { this.dying.push({ e, g, tint, frame: this.frame }); }
   // The burst: the body drawn once in its own colours (its draw() with snap set) into a scratch canvas, cut
   // on a grid into 6-12 pieces of at least 4x4 px, each with its own dark outline, that fly with spin
-  // (up to 0.3 rad a frame) and gravity, bounce once, lie still and shrink away by 0.6 s; a 2 px shock ring
-  // that grows from 8 to 40 px; and spark streaks in the colour of the weapon that did it.
+  // (up to 0.3 rad a frame) under the kit's gravity (0.35 px a frame squared), each thrown so it lands 15-21
+  // frames later; they bounce once (restitution 0.3), lie still and fade out on the floor over 0.4 s. With
+  // them a 2 px shock ring that grows from 8 to 40 px, spark streaks in the colour of the weapon that did it,
+  // a white flash of light, and 4-8 gold flecks that burst out and then home on the hero (flecks).
   gib(e, g, tint) {
     const sc = e.scale || 1, W = Math.min(256, Math.ceil(Math.max(48, e.w * 3.2) * sc)), H = Math.min(256, Math.ceil((e.h * 1.7 + 24) * sc));
     const x0 = Math.round(e.x - W / 2), y0 = Math.round(e.y - H + 10);
@@ -349,7 +357,7 @@ export class Fx {
     if (cells.length > 12) cells = cells.sort((p, q) => q.n - p.n).slice(0, 12);
     if (!cells.length) return;
     // the pieces go into an atlas, two pixels apart, each with a dark outline all round; a second, hot copy
-    // (60% white) is shown for the first two frames of the burst
+    // (45% white) is shown for the first frame of the burst
     let AW = 2, AH = 0, rowH = 0;
     for (const c of cells) { if (AW + c.sw + 3 > 250) { AW = 2; AH += rowH + 3; rowH = 0; } c.ax = AW; c.ay = AH + 1; AW += c.sw + 3; rowH = Math.max(rowH, c.sh); }
     const AWm = 252, AHm = AH + rowH + 3;
@@ -364,7 +372,7 @@ export class Fx {
         const si = ((c.sy + y) * W + c.sx + x) * 4, di = ((c.ay + y) * AWc + c.ax + x) * 4;
         if (D[si + 3] <= 40) continue;
         P[di] = D[si]; P[di + 1] = D[si + 1]; P[di + 2] = D[si + 2]; P[di + 3] = 255;
-        Q[di] = D[si] + (255 - D[si]) * 0.6; Q[di + 1] = D[si + 1] + (255 - D[si + 1]) * 0.6; Q[di + 2] = D[si + 2] + (255 - D[si + 2]) * 0.6; Q[di + 3] = 255;
+        Q[di] = D[si] + (255 - D[si]) * 0.45; Q[di + 1] = D[si + 1] + (255 - D[si + 1]) * 0.45; Q[di + 2] = D[si + 2] + (255 - D[si + 2]) * 0.45; Q[di + 3] = 255;
       }
       for (let y = -1; y <= c.sh; y++) for (let x = -1; x <= c.sw; x++) {
         const di = ((c.ay + y) * AWc + c.ax + x) * 4;
@@ -376,24 +384,67 @@ export class Fx {
     A.clearRect(0, 0, AWc, AHc); A.putImageData(img, 0, 0); Hc.clearRect(0, 0, AWc, AHc); Hc.putImageData(hot, 0, 0);
     const mx = x0 + bx0 + bw / 2, my = y0 + by0 + bh / 2, dir = Math.sign(e.vx) || -e.facing || 1, p = big ? 1.25 : 1;
     G.chunks = []; G.t = 0; G.born = this.frame;
+    const floor = floorBelow(g.level, e.x, e.onGround ? e.y - 2 : e.y - 8);
     for (const c of cells) {
-      const cx = x0 + c.sx + c.sw / 2, cy = y0 + c.sy + c.sh / 2, ux = (cx - mx) / (bw / 2 || 1), uy = (cy - my) / (bh / 2 || 1);
-      G.chunks.push({ ax: c.ax, ay: c.ay, sw: c.sw, sh: c.sh, x: cx, y: cy, vx: (ux * rnd(80, 150) + dir * rnd(40, 140)) * p, vy: (-rnd(170, 290) + uy * 70) * p,
-        rot: 0, spin: rnd(0.12, 0.3) * 60 * rndSign(), t: 0, bounced: false, rest: false, bleed: rnd(0, 0.05) });
+      const cx = x0 + c.sx + c.sw / 2, cy = y0 + c.sy + c.sh / 2, ux = (cx - mx) / (bw / 2 || 1);
+      // thrown to land after 15-21 frames: from the drop to the floor, vy = (h - g T^2 / 2) / T
+      let vy;
+      if (floor !== null) { const h = floor - (cy + c.sh * 0.35), Ts = rnd(15, 21) / 60; vy = clamp((h - 0.5 * GIB_GRAVITY * Ts * Ts) / Ts, -340, -50); }
+      else vy = -rnd(110, 180);
+      G.chunks.push({ ax: c.ax, ay: c.ay, sw: c.sw, sh: c.sh, x: cx, y: cy, vx: (ux * rnd(80, 150) + dir * rnd(40, 140)) * p, vy,
+        rot: 0, spin: rnd(0.12, 0.3) * 60 * rndSign(), t: 0, bounced: false, rest: false, restT: 0, bleed: rnd(0, 0.05) });
     }
     G.blood = e.def.blood || '#9de8d8';
     this.gibs.push(G);
-    // the shock of it: one crisp 2 px ring, and streaks in the colour of what did it
+    // the shock of it: one crisp 2 px ring, streaks in the colour of what did it, a white flash of light
     this.ring(mx, my, { r0: big ? 12 : 8, r: big ? 64 : 40, color: '#ffffff', life: 0.1, width: 2, ease: 2, real: true });
     this.sparks(mx, my, -Math.PI / 2, big ? 10 : 8, tint || G.blood, { spread: 5, speed: 1.15 });
+    this.light(mx, my, { r: 74, color: '#ffffff', life: 0.05, a: 0.6 });
+    // and the pay: gold flecks out of the body, that fly to the hero
+    this.fleckBurst(mx, my, clamp(4 + ((e.gold || 0) >= 8 ? 2 : 0) + (big ? 2 : 0), 4, 8), g);
+  }
+  // Gold flecks (2x2 px, #ffd25a, added on): they burst out of a kill, slow for 0.35 s, then home on the hero at
+  // 1.2 px a frame squared. Each that reaches him ticks and pops the currency count on the HUD. Real frames.
+  fleckBurst(x, y, n, g) {
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + (i / Math.max(1, n - 1) - 0.5) * 2.6 + rnd(-0.25, 0.25), sp = rnd(2.4, 4.2);
+      this.flecks.push({ x: x + rnd(-3, 3), y: y + rnd(-3, 3), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: -i * 0.012, g });
+    }
+  }
+  updateFlecks() {
+    for (let i = this.flecks.length - 1; i >= 0; i--) {
+      const f = this.flecks[i], p = f.g && f.g.player;
+      f.t += 1 / 60;
+      if (f.t < 0) continue;
+      if (f.t < 0.35 || !p || p.dead) {
+        f.vx *= 0.88; f.vy = f.vy * 0.88 + 0.05;
+        if (f.t > 1 && (!p || p.dead)) { this.flecks.splice(i, 1); continue; }
+      } else {
+        const dx = p.x - f.x, dy = p.y - 18 - f.y, d = Math.hypot(dx, dy) || 1, sp = Math.hypot(f.vx, f.vy);
+        if (d < Math.max(7, sp) || f.t > 1.6) { this.flecks.splice(i, 1); this.fleckLands(f, p); continue; }
+        // steer: the part of the flight across the line to him dies away, so a fleck never orbits
+        const ux = dx / d, uy = dy / d, along = f.vx * ux + f.vy * uy;
+        f.vx = ux * along + (f.vx - ux * along) * 0.8 + ux * 1.2; f.vy = uy * along + (f.vy - uy * along) * 0.8 + uy * 1.2;
+        const s2 = Math.hypot(f.vx, f.vy); if (s2 > 13) { f.vx *= 13 / s2; f.vy *= 13 / s2; }
+      }
+      f.x += f.vx; f.y += f.vy;
+    }
+  }
+  fleckLands(f, p) {
+    const g = f.g;
+    this.twinkle(p.x + rnd(-5, 5), p.y - 18 + rnd(-6, 4), '#ffd25a', { life: 0.2, vy: -rnd(10, 30) });
+    if (!g) return;
+    if (g.hud && g.hud.pulse) g.hud.pulse('brass');
+    // a tick for each, but never two in the same three frames
+    if (this.frame - this.fleckSound >= 3 && g.audio) { this.fleckSound = this.frame; g.audio.play('brass', 0.22, 1.5 + Math.random() * 0.5); }
   }
 
   update(dt, level) {
     this.time += dt;
     this.frame++;
     // a new level: what lay on the old floor goes
-    if (level !== this.level) { this.level = level; this.decals.length = 0; this.gibPool.push(...this.gibs); this.gibs.length = 0; this.airs.length = 0; this.dying.length = 0; }
-    // the killed burst three frames after the blow
+    if (level !== this.level) { this.level = level; this.decals.length = 0; this.gibPool.push(...this.gibs); this.gibs.length = 0; this.airs.length = 0; this.dying.length = 0; this.flecks.length = 0; }
+    // the killed burst three frames after the blow (two frames of the body held white)
     for (let i = this.dying.length - 1; i >= 0; i--) {
       const d = this.dying[i];
       if (this.frame - d.frame < 3) continue;
@@ -435,15 +486,18 @@ export class Fx {
     // hiding the one struck) and untouched by slow motion; flashes of light run in real frames, six at most
     age(this.slashes, this.hitstop > 0 ? 0.5 / 60 : 1 / 60); age(this.lights, 1 / 60);
     for (let i = this.airs.length - 1; i >= 0; i--) if (this.frame - this.airs[i].born > 8) this.airs.splice(i, 1);
-    // the pieces of the killed: spin, fall, bounce once off the floor, then lie still and shrink away. They fly
-    // in real frames (one update is one tick), so a burst never hangs in the hit-stop as a body in pieces
+    // the pieces of the killed: spin, fall, bounce once off the floor, then lie still and fade away there. They
+    // fly in real frames (one update is one tick), so a burst never hangs in the hit-stop as a body in pieces
+    this.updateFlecks();
     for (let i = this.gibs.length - 1; i >= 0; i--) {
       const G = this.gibs[i], dt = 1 / 60;
       G.t += dt;
-      if (G.t > 0.62) { this.gibPool.push(this.gibs.splice(i, 1)[0]); continue; }
+      if (G.t > 1.5 || (G.t > 0.2 && G.chunks.every((c) => c.rest && c.restT >= 0.4))) { this.gibPool.push(this.gibs.splice(i, 1)[0]); continue; }
       for (const c of G.chunks) {
         c.t += dt;
-        if (c.rest) continue;
+        if (c.rest) { c.restT += dt; continue; }
+        // one that never finds a floor (it fell down a shaft) fades where it is
+        if (c.t > 0.9) { c.rest = true; c.restT = 0.1; continue; }
         c.vy += GIB_GRAVITY * dt; c.vx *= Math.max(0, 1 - 0.8 * dt);
         const hh = c.sh / 2, nx = c.x + c.vx * dt, ny = c.y + c.vy * dt;
         if (level && isSolidTile(level.tileAtPx(nx + Math.sign(c.vx) * c.sw * 0.4, c.y))) c.vx *= -0.4;
@@ -451,7 +505,7 @@ export class Fx {
         if (c.vy > 0 && (isSolidTile(tile) || (isOneWayTile(tile) && Math.floor((c.y + hh * 0.7) / T) < Math.floor(foot / T)))) {
           const top = Math.floor(foot / T) * T;
           c.y = top - hh * 0.7;
-          if (!c.bounced) { c.bounced = true; c.vy = -c.vy * 0.35; c.vx *= 0.6; c.spin *= 0.5; }
+          if (!c.bounced) { c.bounced = true; c.vy = -c.vy * 0.3; c.vx *= 0.55; c.spin *= 0.5; }
           else { c.rest = true; c.vy = 0; c.vx = 0; c.spin = 0; }
         } else { c.y = ny; }
         c.x += c.vx * dt; c.rot += c.spin * dt;
@@ -468,8 +522,17 @@ export class Fx {
   }
 }
 
+// the top of the first floor (solid or one-way) under a point, within 12 cells, or null
+function floorBelow(L, x, y) {
+  if (!L) return null;
+  for (let cy = Math.floor(y / T), n = 0; n < 12; cy++, n++) {
+    const t = L.tile(Math.floor(x / T), cy);
+    if (isSolidTile(t) || isOneWayTile(t)) return cy * T;
+  }
+  return null;
+}
 // merge windows (s) per stream of numbers: damage over time ticks into one slowly growing total
-const MERGE = { hit: 0.25, dot: 0.7, hurt: 0.25, heal: 0.4, block: 0.25, gain: 0.4 };
+const MERGE = { hit: 0.45, dot: 0.7, hurt: 0.45, heal: 0.4, block: 0.45, gain: 0.4 };
 // where a target's numbers start (the baseline): just above its health bar, or where one would be
 function headOf(e) {
   if (!e.def || e.def.boss) return { x: e.x, y: e.y - (e.h || 30) - 12 };

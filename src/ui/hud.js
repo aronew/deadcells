@@ -9,13 +9,13 @@ import { promptFor } from '../core/input.js';
 import { DIFFICULTY } from '../world/world.js';
 import { VIEW_W, VIEW_H } from '../render/renderer.js';
 import { makeCanvas, art, itemArtKey } from '../render/art.js';
-import { drawPixelText, textWidth, FONT_H } from './pixelfont.js';
+import { drawPixelText, textWidth, FONT_H, drawBodyText, bodyWidth, glyphMask } from './pixelfont.js';
 import { heartChip } from '../render/vfx.js';
 
-// Two faces, used everywhere: Knell, the pixel display face (ui/pixelfont.js), for titles, headings,
-// numbers, key caps and every word that floats over a fight; and one sans stack for sentences. The
-// stack only names sans faces and ends on the generic sans, so it can never land on a default serif.
-const UI_FONT = 'Inter, "Segoe UI", "Helvetica Neue", Helvetica, Arial, "Liberation Sans", "DejaVu Sans", sans-serif';
+// Two faces, both pixel fonts built in code (ui/pixelfont.js), used everywhere: Knell, the gothic display
+// face, for titles, headings, numbers, key caps and every word that floats over a fight; and Tally, the body
+// face (5x7 capitals with lower case), for every sentence. Both are drawn in whole device pixels per font
+// pixel; Tally at one font pixel per game pixel, so the HUD's type sits on the world's grid.
 const INK = '#e8edf4', DIM = '#8f9bb0', GOLD = '#ffd76a', TEAL = '#58d6c9', PANEL = 'rgba(8,11,17,0.9)';
 const OUTLINE = '#0b0710';
 // legacy text sizes asked for the title kind, as display-face scales (view units per font pixel)
@@ -35,7 +35,6 @@ export class Hud {
   pulse(k) { this.pulses[k] = 1; }
 
   // ---- primitives (coordinates in 640x360 view units)
-  font(size) { this.ctx.font = `bold ${Math.max(7, Math.round(size * this.s))}px ${UI_FONT}`; }
   // the display face: u view units per font pixel, snapped to whole device pixels so it stays crisp
   px(u) { return Math.max(1, Math.round(u * this.s)); }
   display(str, x, y, u, color = INK, align = 'left', alpha = 1, o = {}) {
@@ -44,29 +43,26 @@ export class Hud {
     return drawPixelText(this.ctx, tidy(str), x * this.s, y * this.s, this.px(u), { fill, outline: o.outline ?? OUTLINE, align, alpha, spacing: o.spacing, shadow: o.shadow, rot: o.rot }) / this.s;
   }
   dwidth(str, u, spacing = 1) { return textWidth(str, spacing) * this.px(u) / this.s; }
+  // body text (Tally): one font pixel per game pixel; the few big lines (size 11 and up) two
+  bodyU(size) { return size >= 11 ? 2 : 1; }
   text(str, x, y, size, color = INK, align = 'left', kind = 'ui', alpha = 1) {
     if (kind === 'title') return this.display(str, x, y, titleU(size), color, align, alpha);
-    const c = this.ctx, S = this.s;
-    str = tidy(str);
-    this.font(size); c.textAlign = align; c.textBaseline = 'alphabetic';
-    c.globalAlpha = alpha * 0.8; c.fillStyle = '#000000'; c.fillText(str, x * S + Math.max(1, S * 0.5), y * S + Math.max(1, S * 0.6));
-    c.globalAlpha = alpha; c.fillStyle = color; c.fillText(str, x * S, y * S);
-    c.globalAlpha = 1;
+    if (alpha <= 0.003) return 0;
+    return drawBodyText(this.ctx, tidy(str), x * this.s, y * this.s, this.px(this.bodyU(size)), { fill: color, align, alpha }) / this.s;
   }
+  wrap(str, maxW, size) {
+    const words = String(str).split(' '), lines = []; let cur = '';
+    for (const w of words) { const t = cur ? cur + ' ' + w : w; if (this.width(t, size) > maxW && cur) { lines.push(cur); cur = w; } else cur = t; }
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  width(str, size, kind = 'ui') { if (kind === 'title') return this.dwidth(str, titleU(size)); return bodyWidth(tidy(str)) * this.px(this.bodyU(size)) / this.s; }
   rect(x, y, w, h, color, alpha = 1) { const c = this.ctx, S = this.s; c.globalAlpha = alpha; c.fillStyle = color; c.fillRect(Math.round(x * S), Math.round(y * S), Math.round(w * S), Math.round(h * S)); c.globalAlpha = 1; }
   panel(x, y, w, h, border = '#2c3648', fill = PANEL) {
     const c = this.ctx, S = this.s;
     c.fillStyle = fill; c.fillRect(Math.round(x * S), Math.round(y * S), Math.round(w * S), Math.round(h * S));
     c.strokeStyle = border; c.lineWidth = Math.max(1, Math.round(S * 0.6)); c.strokeRect(Math.round(x * S) + 0.5, Math.round(y * S) + 0.5, Math.round(w * S) - 1, Math.round(h * S) - 1);
   }
-  wrap(str, maxW, size) {
-    this.font(size);
-    const words = String(str).split(' '), lines = []; let cur = '';
-    for (const w of words) { const t = cur ? cur + ' ' + w : w; if (this.ctx.measureText(t).width > maxW * this.s && cur) { lines.push(cur); cur = w; } else cur = t; }
-    if (cur) lines.push(cur);
-    return lines;
-  }
-  width(str, size, kind = 'ui') { if (kind === 'title') return this.dwidth(str, titleU(size)); this.font(size); return this.ctx.measureText(tidy(str)).width / this.s; }
   icon(item, x, y, scale = 1) {
     const im = art('icon/' + itemArtKey(item));
     if (im) { const box = 19 * scale, k = box / Math.max(im.width, im.height); this.img(im, x - im.width * k / 2, y - im.height * k / 2, im.width * k, im.height * k); return; }
@@ -174,7 +170,8 @@ export class Hud {
       let st = pops.get(t);
       if (!st || st.hits !== t.hits) { st = { hits: t.hits, age: 0 }; pops.set(t, st); } else st.age += this.dt || 0;
       const [x, y] = R.toScreen(t.wx, t.wy), age = st.age;
-      let k = 1, rot = 0, a = clamp(t.life / 0.22, 0, 1);
+      // an older number of a target that has a newer one is shown at half strength while it goes
+      let k = 1, rot = 0, a = clamp(t.life / 0.22, 0, 1) * (t.old ? 0.55 : 1);
       if (t.lane === 'num') {
         const up = 0.034, hold = t.crit ? 0.067 : 0, down = 0.066;
         const pk = age < up ? age / up : age < up + hold ? 1 : Math.max(0, 1 - (age - up - hold) / down);
@@ -285,7 +282,7 @@ export class Hud {
     if (!this.img('icon/brass', x - bw - 12 - b, y - 8 - b / 2, 9 + b, 9.4 + b)) this.rect(x - bw - 9, y - 6, 5, 5, '#e0a83a');
     this.display(res, x, y + 13, ru, ['#c8fff6', TEAL], 'right');
     if (!this.img('icon/res', x - rw - 10 - r, y + 3.5 - r / 2, 6 + r, 10 + r)) this.rect(x - rw - 9, y + 7, 5, 5, TEAL);
-    if (g.meta.resonance > 0) this.text(`banked ${Math.round(g.meta.resonance)}`, x, y + 22, 5, DIM, 'right');
+    if (g.meta.resonance > 0) this.display(`BANKED ${Math.round(g.meta.resonance)}`, x, y + 24, 0.5, ['#a8b4c6', '#7a869a'], 'right');
   }
 
   // [m] a timed door still open somewhere in this level: how long it has left on the run clock
@@ -300,14 +297,14 @@ export class Hud {
 
   // a lore stone's lines, until the hero walks off
   reading(r) {
-    const a = clamp(r.t * 4, 0, 1) * clamp((14 - r.t) * 2, 0, 1), w = 300;
+    const a = clamp(r.t * 4, 0, 1) * clamp((14 - r.t) * 2, 0, 1), w = 340;
     const lines = this.wrap(r.text, w - 28, 7);
-    const h = 34 + lines.length * 10 + (r.note ? 10 : 0), x = (VIEW_W - w) / 2, y = 104;
+    const h = 36 + lines.length * 11 + (r.note ? 12 : 0), x = (VIEW_W - w) / 2, y = 96;
     this.rect(x, y, w, h, '#05080c', 0.86 * a);
     this.rect(x, y, w, 1, TEAL, 0.7 * a); this.rect(x, y + h - 1, w, 1, TEAL, 0.4 * a);
     const col = { essential: GOLD, common: '#c8d2e0', rare: '#9af0e0', legendary: '#ffb45e' }[r.rarity] || INK;
-    this.text(r.title, VIEW_W / 2, y + 14, 8, col, 'center', 'ui', a);
-    lines.forEach((l, i) => this.text(l, VIEW_W / 2, y + 28 + i * 10, 7, INK, 'center', 'ui', a));
+    this.display(r.title, VIEW_W / 2, y + 15, 1, col, 'center', a);
+    lines.forEach((l, i) => this.text(l, VIEW_W / 2, y + 31 + i * 11, 7, INK, 'center', 'ui', a));
     if (r.note) this.text(r.note, VIEW_W / 2, y + h - 6, 5.5, DIM, 'center', 'ui', a);
   }
 
@@ -383,14 +380,22 @@ export class Hud {
     if (b.stun > 0) this.display('STAGGERED', VIEW_W / 2, y + (framed ? 24 : 16), 0.5, GOLD, 'center', 0.75 + Math.sin(g.realTime * 10) * 0.25);
   }
 
-  // What can be used here. In a quiet room: an item's full card, or a key-and-label chip. While an aggroed
-  // enemy is within 160 px of the hero only the one-line chip shows. Either way its bottom sits at least
+  // In a fight: an aggroed enemy within 200 px of the hero, or a blow dealt or taken (g.clashT, combat.js) in
+  // the last 3 s. Prompts and the controls hint stay away while it lasts.
+  inCombat(g) {
+    const p = g.player;
+    if (g.realTime - (g.clashT ?? -99) < 3) return true;
+    return g.enemies.some((e) => !e.dead && e.aggro && Math.hypot(e.x - p.x, e.y - p.y) < 200);
+  }
+  // What can be used here, in a quiet room only: an item's full card, or a key-and-label chip. In a fight
+  // nothing shows at all; once it is over the prompt fades back in over 0.25 s. Its bottom sits at least
   // 48 px above the thing, and it never covers the hero (it goes over his head, or to his far side).
   prompt(g) {
-    const pr = g.nearProp;
-    if (!pr) return;
+    const fight = this.inCombat(g);
+    this.promptA = fight ? 0 : Math.min(1, (this.promptA ?? 1) + (this.dt || 1 / 60) / 0.25);
+    const pr = g.nearProp, a = this.promptA;
+    if (!pr || a <= 0.01) return;
     const p = g.player, R = g.renderer;
-    const fight = g.enemies.some((e) => !e.dead && e.aggro && Math.hypot(e.x - p.x, e.y - p.y) < 160);
     const [ix, iy] = R.toScreen(pr.x, pr.y - pr.h), [hx, hy] = R.toScreen(p.x, p.y);
     const hero = [hx - 13, hy - p.h - 12, 26, p.h + 14];
     const label = g.nearLabel, kw = promptFor(g.input, 'interact');
@@ -402,31 +407,31 @@ export class Hud {
         if (ya >= 4) y = Math.min(y, ya);
         else x = ix >= hx ? clamp(hero[0] + hero[2] + 6, 4, VIEW_W - w - 4) : clamp(hero[0] - 6 - w, 4, VIEW_W - w - 4);
       }
+      x = Math.round(x); y = Math.round(y);
       // the numbers of the fight keep clear of it (fx.layoutTexts), in world units
       const ox = R.ox + R.fracX, oy = R.oy + R.fracY;
       g.fx.uiRects.push({ x0: x + ox - 1, y0: y + oy - 1, x1: x + w + ox + 1, y1: y + h + oy + 1 });
       return [x, y];
     };
-    if (pr.type === 'item' && !fight) {
+    if (pr.type === 'item') {
       const it = pr.item, lines = itemLines(it, g.player), title = itemTitle(it);
-      let w = this.width(title, 8); for (const l of lines) w = Math.max(w, this.width(l, 6));
-      w = Math.min(230, w + 14);
-      const all = []; for (const l of lines) all.push(...this.wrap(l, w - 12, 6));
-      const h = 20 + all.length * 8 + 12, [x, y] = place(w, h);
-      this.framedPanel(x, y, w, h, RARITY[it.rarity].color, PANEL, 12);
-      this.rect(x + 7, y + 15, w - 14, 0.7, RARITY[it.rarity].color, 0.6);
-      this.text(title, x + 7, y + 12, 8, RARITY[it.rarity].color);
-      all.forEach((l, i) => this.text(l, x + 7, y + 23 + i * 8, 6, l.startsWith('+') ? '#bfe8ff' : i === 0 ? INK : DIM));
-      const ky = y + h - 5; const kwid = this.key(kw, x + 13, ky, 5.5); this.text(label, x + 13 + kwid / 2 + 4, ky, 6, pr.price && g.player.brass < pr.price ? '#ff7a6a' : INK);
+      let w = this.dwidth(title, 1); for (const l of lines) w = Math.max(w, this.width(l, 6));
+      w = Math.min(250, w + 16);
+      const all = []; for (const l of lines) all.push(...this.wrap(l, w - 14, 6));
+      const h = 24 + all.length * 10 + 14, [x, y] = place(w, h);
+      if (!this.ornate(x, y, w, h, 12, a)) this.panel(x, y, w, h, RARITY[it.rarity].color, PANEL);
+      this.rect(x + 7, y + 16, w - 14, 1, RARITY[it.rarity].color, 0.6 * a);
+      this.display(title, x + 7, y + 13, 1, RARITY[it.rarity].color, 'left', a);
+      all.forEach((l, i) => this.text(l, x + 7, y + 28 + i * 10, 6, l.startsWith('+') ? '#bfe8ff' : i === 0 ? INK : DIM, 'left', 'ui', a));
+      const ky = y + h - 6; const kwid = this.key(kw, x + 13, ky, 5.5, a); this.text(label, x + 13 + kwid / 2 + 4, ky, 6, pr.price && g.player.brass < pr.price ? '#ff7a6a' : INK, 'left', 'ui', a);
       return;
     }
-    // the chip: the key and the label on one line (an item for sale keeps its price colour)
-    const col = pr.type === 'item' ? (pr.price && p.brass < pr.price ? '#ff7a6a' : RARITY[pr.item.rarity].color) : INK;
-    const w = this.width(label, 6.5) + this.width(kw, 6) + 22, h = 14, [x, y] = place(w, h);
-    this.rect(x, y, w, h, '#05070b', 0.82);
-    if (pr.type === 'item') this.rect(x, y + h - 1, w, 1, RARITY[pr.item.rarity].color, 0.7);
-    const kwid = this.key(kw, x + 4 + (this.width(kw, 6) + 6) / 2, y + 9, 6);
-    this.text(label, x + 8 + kwid, y + 9, 6.5, col);
+    // the chip: the key and the label on one line
+    const kwd = Math.max(10, this.dwidth(kw, 0.5) + 6), w = Math.round(this.width(label, 6.5) + kwd + 14), h = 14, [x, y] = place(w, h);
+    this.rect(x, y, w, h, '#05070b', 0.82 * a);
+    this.rect(x, y + h - 1, w, 1, GOLD, 0.35 * a);
+    const kwid = this.key(kw, x + 4 + kwd / 2, y + 10, 6, a);
+    this.text(label, x + 8 + kwid, y + 10, 6.5, INK, 'left', 'ui', a);
   }
 
   // A blow survived by the mercy rule: the edges of the view beat hard (render/vfx.js drawEdges, under the
@@ -446,9 +451,9 @@ export class Hud {
     g.toasts.forEach((t, i) => {
       const a = clamp(Math.min(t.t, t.max - t.t) * 3, 0, 1), y = VIEW_H - 62 - (g.toasts.length - 1 - i) * 16;
       if (t.controls) { this.controlsHint(g, t, y, a); return; }
-      const w = this.width(t.text, 7) + 18;
-      this.rect((VIEW_W - w) / 2, y - 9.5, w, 14, '#05070b', 0.74 * a);
-      this.rect((VIEW_W - w) / 2 + 3, y - 9.5, w - 6, 0.6, GOLD, 0.35 * a);
+      const w = Math.round(this.width(t.text, 7) + 18), x = Math.round((VIEW_W - w) / 2);
+      this.rect(x, y - 10, w, 14, '#05070b', 0.74 * a);
+      this.rect(x + 3, y - 10, w - 6, 1, GOLD, 0.35 * a);
       this.text(t.text, VIEW_W / 2, y, 7, INK, 'center', 'ui', a);
     });
   }
@@ -473,7 +478,7 @@ export class Hud {
     const stale = this.hintLast !== null && g.realTime - this.hintLast > 20;
     if (done || stale || g.realTime - this.hintBorn > 45) t.t = Math.min(t.t, 0.5);
     else t.t = Math.max(t.t, 1);
-    const fight = g.enemies.some((e) => !e.dead && e.aggro && Math.hypot(e.x - p.x, e.y - p.y) < 160);
+    const fight = this.inCombat(g);
     this.hintDuck = clamp(this.hintDuck + (fight ? 1 : -1) * (this.dt || 1 / 60) * 5, 0, 1);
   }
   controlsHint(g, t, y, a) {
@@ -488,8 +493,8 @@ export class Hud {
     }).filter((q) => q.k > 0.01);
     if (!parts.length) return;
     const total = parts.reduce((s, q) => s + q.w, 0) + gap * (parts.length - 1) + 16;
-    this.rect((VIEW_W - total) / 2, y - 10.5, total, 15, '#05070b', 0.74 * a);
-    this.rect((VIEW_W - total) / 2 + 3, y - 10.5, total - 6, 0.6, GOLD, 0.35 * a);
+    this.rect(Math.round((VIEW_W - total) / 2), y - 11, Math.round(total), 15, '#05070b', 0.74 * a);
+    this.rect(Math.round((VIEW_W - total) / 2) + 3, y - 11, Math.round(total) - 6, 1, GOLD, 0.35 * a);
     let x = (VIEW_W - total) / 2 + 8;
     for (const q of parts) {
       const qa = a * q.k * q.k;
@@ -500,17 +505,17 @@ export class Hud {
     }
   }
 
-  // How long a banner has been up and how long it stays. A boss's title card stays 2.5 s, then
-  // the name lives only on the boss bar.
+  // How long a banner has been up and how long it stays. A boss's title card stays 2.0 s (0.3 s in, 1.4 s
+  // held, 0.3 s out), then the name lives only on the boss bar.
   bannerAge(b, g) {
     let t0 = this.bannerSeen.get(b); if (t0 === undefined) { t0 = b.t; this.bannerSeen.set(b, t0); }
     const isCard = !!(b.boss && g.boss && !g.boss.dead && b.title === g.boss.def.name);
-    return { age: t0 - b.t, life: isCard ? Math.min(t0, 2.5) : t0, isCard };
+    return { age: t0 - b.t, life: isCard ? Math.min(t0, 2.0) : t0, isCard };
   }
   banner(b, g) {
     const { age, life, isCard } = this.bannerAge(b, g);
     if (age >= life) return;
-    const a = clamp(age / 0.25, 0, 1) * clamp((life - age) / 0.45, 0, 1), y = isCard ? 92 : 84;
+    const a = isCard ? clamp(age / 0.3, 0, 1) * clamp((life - age) / 0.3, 0, 1) : clamp(age / 0.25, 0, 1) * clamp((life - age) / 0.45, 0, 1), y = isCard ? 92 : 84;
     const u = isCard ? 2 : 1.5, sp = isCard ? 2 : 1;
     // the title settles from a little larger as it fades in
     const tw = this.dwidth(b.title, u, sp), w = Math.max(tw, this.width(b.sub || '', 7.5)) + 80;
@@ -524,11 +529,53 @@ export class Hud {
     const rw = (tw * 0.5 + 10) * easeOut(clamp(age / 0.5, 0, 1)), col = b.boss ? '#ff7a5a' : GOLD;
     this.rect(VIEW_W / 2 - rw, y + 5, rw * 2, 0.8, col, a * 0.85);
     this.rect(VIEW_W / 2 - 2, y + 4, 4, 2.8, col, a);
-    if (b.sub) this.text(b.sub, VIEW_W / 2, y + 17, 7.5, '#c8d2e0', 'center', 'ui', a);
+    if (b.sub) this.text(b.sub, VIEW_W / 2, y + 19, 7.5, '#c8d2e0', 'center', 'ui', a);
   }
 
-  // The map takes the whole screen (no HUD under it): the explored rooms fitted into a framed area with a
-  // 15% margin at a whole number of device pixels per cell, the level's name in the display face over it.
+  // The full map at game resolution: z game px per cell (a whole number, 6 at most). Every explored open cell is
+  // filled in its room's shade; a 1-px light line runs round each room's open space wherever it meets rock, so
+  // a doorway shows as a gap in it; one-way platforms and ladders are 1-px lines. Remade every 0.3 s.
+  buildMap(g, z) {
+    const L = g.level, bb = this.miniBox;
+    if (!bb) return null;
+    const bw = bb[2] - bb[0], bh = bb[3] - bb[1], W = bw * z + 2, H = bh * z + 2;
+    if (!this.mapCv || this.mapCv.width !== W || this.mapCv.height !== H) this.mapCv = makeCanvas(W, H);
+    const cv = this.mapCv, mc = cv.getContext('2d'), img = mc.createImageData(W, H), D = new Uint32Array(img.data.buffer);
+    const pal = g.palette, pack = (h, a = 255) => { const c = hex(h); return ((a << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0; };
+    const fillA = pack(mixHex(pal.wallHi, '#24324a', 0.55), 235), fillB = pack(mixHex(pal.wallHi, '#2c3c56', 0.45), 235);
+    const line = pack(mixHex(pal.rim, '#f4f0e8', 0.45)), plat = pack(mixHex(pal.rim, '#ffffff', 0.25), 200), deep = pack('#05070b', 255);
+    const open = (x, y) => x >= 0 && y >= 0 && x < L.w && y < L.h && L.explored[y * L.w + x] && !isDrawnSolid(L.tiles[y * L.w + x]);
+    const rock = (x, y) => x < 0 || y < 0 || x >= L.w || y >= L.h || isDrawnSolid(L.tiles[y * L.w + x]);
+    const put = (x, y, c) => { if (x >= 0 && y >= 0 && x < W && y < H) D[y * W + x] = c; };
+    for (let cy = bb[1]; cy < bb[3]; cy++) for (let cx = bb[0]; cx < bb[2]; cx++) {
+      if (!open(cx, cy)) continue;
+      const i = cy * L.w + cx, t = L.tiles[i], rid = L.roomAt ? L.roomAt[i] : 0, X = (cx - bb[0]) * z + 1, Y = (cy - bb[1]) * z + 1;
+      const f = rid & 1 ? fillB : fillA;
+      for (let y = 0; y < z; y++) for (let x = 0; x < z; x++) D[(Y + y) * W + X + x] = f;
+      if (isLadderTile(t) || isOneWayTile(t)) for (let x = 0; x < z; x++) D[Y * W + X + x] = plat;
+    }
+    // the outline: on the rock side of each open cell's edges, so the open space keeps its size
+    for (let cy = bb[1]; cy < bb[3]; cy++) for (let cx = bb[0]; cx < bb[2]; cx++) {
+      if (!open(cx, cy)) continue;
+      const X = (cx - bb[0]) * z + 1, Y = (cy - bb[1]) * z + 1;
+      const up = rock(cx, cy - 1), dn = rock(cx, cy + 1), lf = rock(cx - 1, cy), rt = rock(cx + 1, cy);
+      if (up) for (let x = -1; x <= z; x++) put(X + x, Y - 1, line);
+      if (dn) for (let x = -1; x <= z; x++) put(X + x, Y + z, line);
+      if (lf) for (let y = -1; y <= z; y++) put(X - 1, Y + y, line);
+      if (rt) for (let y = -1; y <= z; y++) put(X + z, Y + y, line);
+    }
+    // a dark rim outside the line, so it reads on the panel
+    const out = new Uint32Array(D);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (D[y * W + x]) continue;
+      if ((x > 0 && D[y * W + x - 1] === line) || (x < W - 1 && D[y * W + x + 1] === line) || (y > 0 && D[(y - 1) * W + x] === line) || (y < H - 1 && D[(y + 1) * W + x] === line)) out[y * W + x] = deep;
+    }
+    D.set(out);
+    mc.putImageData(img, 0, 0);
+    return cv;
+  }
+  // The map takes the whole screen (no HUD under it): the explored rooms in a framed area with a 15% margin,
+  // at a whole number of game px per cell (6 at most), the level's name in the display face over it.
   fullMap(g) {
     const L = g.level, p = g.player, c = this.ctx, S = this.s, tp = g.teleport;
     this.buildMini(g);
@@ -536,35 +583,37 @@ export class Hud {
     const side = 150, ax = 22, ay = 50, mw = VIEW_W - side - 50, mh = VIEW_H - ay - 30;
     this.framedPanel(ax - 8, ay - 8, mw + 16, mh + 16, '#2c3648', PANEL, 18);
     const bb = this.miniBox || [0, 0, L.w, L.h], bw = bb[2] - bb[0], bh = bb[3] - bb[1];
-    const zd = Math.max(1, Math.floor(Math.min(mw * S / (bw * 1.3), mh * S / (bh * 1.3)))), z = zd / S;
-    const ox = Math.round((ax + mw / 2 - (bb[0] + bw / 2) * z) * S) / S, oy = Math.round((ay + mh / 2 - (bb[1] + bh / 2) * z) * S) / S;
+    const z = clamp(Math.floor(Math.min(mw / (bw * 1.3), mh / (bh * 1.3))), 1, 6);
+    if (this.mapZ !== z || this.mapLevel !== L || (this.mapT -= this.dt || 0) <= 0 || !this.mapCv) { this.mapZ = z; this.mapLevel = L; this.mapT = 0.3; this.buildMap(g, z); }
+    const ox = Math.round(ax + mw / 2 - bw * z / 2) - 1, oy = Math.round(ay + mh / 2 - bh * z / 2) - 1;
     const tw = this.display(g.biome.name, ax - 2, 34, 2, ['#fff6dc', '#f0c878', '#c8903a'], 'left', 1, { spacing: 2 });
     this.rect(ax - 2, 39, tw, 1, GOLD, 0.6); this.rect(ax - 2, 39, 6, 1, '#fff6dc', 0.9);
-    this.text(tp ? `Choose a waystone  ·  ${promptFor(g.input, 'left')}/${promptFor(g.input, 'right')} select  ·  ${promptFor(g.input, 'confirm')} travel  ·  ${promptFor(g.input, 'cancel')} close` : `${promptFor(g.input, 'map')} / ${promptFor(g.input, 'cancel')} close`, ax - 2, VIEW_H - 9, 6, DIM);
+    this.text(tp ? `Choose a waystone  \u00b7  ${promptFor(g.input, 'left')}/${promptFor(g.input, 'right')} select  \u00b7  ${promptFor(g.input, 'confirm')} travel  \u00b7  ${promptFor(g.input, 'cancel')} close` : `${promptFor(g.input, 'map')} / ${promptFor(g.input, 'cancel')} close`, ax - 2, VIEW_H - 8, 6, DIM);
     c.save(); c.beginPath(); c.rect(Math.round(ax * S), Math.round(ay * S), Math.round(mw * S), Math.round(mh * S)); c.clip();
     c.imageSmoothingEnabled = false;
-    c.drawImage(this.mini, Math.round(ox * S), Math.round(oy * S), L.w * zd, L.h * zd);
-    const toXY = (wx, wy) => [ox + wx / T * z, oy + wy / T * z];
+    if (this.mapCv) c.drawImage(this.mapCv, Math.round(ox * S), Math.round(oy * S), this.mapCv.width * S, this.mapCv.height * S);
+    const toXY = (wx, wy) => [ox + 1 + (wx / T - bb[0]) * z, oy + 1 + (wy / T - bb[1]) * z];
     this.mapIcons(g, toXY, true);
     const [px, py] = toXY(p.x, p.y - 16);
-    this.rect(px - 2, py - 2, 4, 4, '#ffffff', 0.6 + Math.sin(g.realTime * 8) * 0.4);
+    this.rect(Math.round(px) - 2, Math.round(py) - 2, 4, 4, '#05070b', 0.9); this.rect(Math.round(px) - 1, Math.round(py) - 1, 2, 2, '#ffffff', 0.6 + Math.sin(g.realTime * 8) * 0.4);
     if (tp) {
-      const d = tp.list[tp.sel], [tx, ty] = toXY(d.x, d.y - 12), r = 6 + Math.sin(g.realTime * 6) * 1.5;
-      c.strokeStyle = TEAL; c.lineWidth = Math.max(1, S); c.strokeRect((tx - r) * S, (ty - r) * S, r * 2 * S, r * 2 * S);
+      const d = tp.list[tp.sel], [tx, ty] = toXY(d.x, d.y - 12), r = 6 + Math.round(Math.sin(g.realTime * 6) * 1.5);
+      const x0 = Math.round(tx) - r, y0 = Math.round(ty) - r;
+      this.rect(x0, y0, r * 2, 1, TEAL); this.rect(x0, y0 + r * 2 - 1, r * 2, 1, TEAL); this.rect(x0, y0, 1, r * 2, TEAL); this.rect(x0 + r * 2 - 1, y0, 1, r * 2, TEAL);
     }
     c.restore();
     // the sexton's ledger
-    const x = VIEW_W - side - 6; let y = 24;
+    const x = VIEW_W - side - 6; let y = 26;
     this.framedPanel(x - 6, 10, side + 2, VIEW_H - 30, '#2c3648', PANEL, 18);
-    this.display('LEDGER', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 12;
-    for (const id of ['fervor', 'cunning', 'resolve']) { if (!this.img('icon/scroll_' + id, x - 2, y - 7, 10, 8)) this.rect(x, y - 5, 5, 5, STATS[id].color); this.text(`${STATS[id].name}  ${p.stats[id]}`, x + 11, y, 6.5, INK); y += 9; }
-    y += 4; this.display('RITES', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 10;
-    if (!p.perks.size) { this.text('None yet.', x, y, 6, DIM); y += 9; }
-    for (const id of p.perks) { const ic = this.img('icon/' + id, x - 1, y - 7, 9, 9); this.text(RITES[id].name, x + (ic ? 11 : 0), y, 6.5, '#d8c0ff'); y += 8; for (const l of this.wrap(RITES[id].text, side - 12, 5.5)) { this.text(l, x, y, 5.5, DIM); y += 7; } y += 2; }
-    y += 4; this.display('SIGILS', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 10;
-    this.text('Rootcall', x, y, 6.5, g.meta.sigils.rootcall ? TEAL : '#4a5464'); y += 9; this.text('Breaker', x, y, 6.5, g.meta.sigils.breaker ? TEAL : '#4a5464'); y += 13;
-    this.display('LEGEND', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 10;
-    for (const [col, name] of [[TEAL, 'Waystone'], [GOLD, 'Way out'], ['#f0a83a', 'Chest'], ['#fff0b8', 'Scroll'], ['#ff9a4a', 'For sale']]) { this.rect(x, y - 4.5, 4, 4, col); this.text(name, x + 8, y, 6, DIM); y += 8; }
+    this.display('LEDGER', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 13;
+    for (const id of ['fervor', 'cunning', 'resolve']) { if (!this.img('icon/scroll_' + id, x - 2, y - 8, 10, 8)) this.rect(x, y - 6, 5, 5, STATS[id].color); this.text(`${STATS[id].name}  ${p.stats[id]}`, x + 11, y, 6.5, INK); y += 11; }
+    y += 4; this.display('RITES', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 12;
+    if (!p.perks.size) { this.text('None yet.', x, y, 6, DIM); y += 11; }
+    for (const id of p.perks) { const ic = this.img('icon/' + id, x - 1, y - 8, 9, 9); this.text(RITES[id].name, x + (ic ? 11 : 0), y, 6.5, '#d8c0ff'); y += 10; for (const l of this.wrap(RITES[id].text, side - 12, 5.5)) { this.text(l, x, y, 5.5, DIM); y += 10; } y += 2; }
+    y += 4; this.display('SIGILS', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 12;
+    this.text('Rootcall', x, y, 6.5, g.meta.sigils.rootcall ? TEAL : '#4a5464'); y += 11; this.text('Breaker', x, y, 6.5, g.meta.sigils.breaker ? TEAL : '#4a5464'); y += 15;
+    this.display('LEGEND', x, y, 0.5, GOLD, 'left', 1, { spacing: 2 }); y += 12;
+    for (const [col, name] of [[TEAL, 'Waystone'], [GOLD, 'Way out'], ['#f0a83a', 'Chest'], ['#fff0b8', 'Scroll'], ['#ff9a4a', 'For sale']]) { this.rect(x, y - 6, 5, 5, '#05070b'); this.rect(x + 1, y - 5, 3, 3, col); this.text(name, x + 9, y, 6, DIM); y += 10; }
   }
 
   menu(g) {
@@ -574,7 +623,7 @@ export class Hud {
     if (m.kind === 'cards') {
       const cw = 168, ch = 150, gap = 14, total = n * cw + (n - 1) * gap, x0 = (VIEW_W - total) / 2, y0 = 112;
       this.display(m.title, VIEW_W / 2, 70, 1.5, ['#fff6dc', '#d8a850'], 'center', 1, { spacing: 2 });
-      if (m.sub) this.text(m.sub, VIEW_W / 2, 88, 7.5, DIM, 'center');
+      if (m.sub) this.text(m.sub, VIEW_W / 2, 90, 7.5, DIM, 'center');
       m.options.forEach((o, i) => {
         const sel = i === m.sel, x = x0 + i * (cw + gap), y = y0 - (sel ? 6 : 0);
         const ornate = !!art('ui/panel');
@@ -591,96 +640,133 @@ export class Hud {
         const ly = pic ? 52 : 26;
         this.display(o.label, x + cw / 2, y + ly, 1, o.color || INK, 'center', sel ? 1 : 0.85);
         let ty = y + ly + 20;
-        for (const dl of o.desc || []) { for (const l of this.wrap(dl, cw - 22, 6.5)) { this.text(l, x + cw / 2, ty, 6.5, sel ? INK : DIM, 'center'); ty += 9.5; } ty += 4; }
+        for (const dl of o.desc || []) { for (const l of this.wrap(dl, cw - 22, 6.5)) { this.text(l, x + cw / 2, ty, 6.5, sel ? INK : DIM, 'center'); ty += 11; } ty += 3; }
       });
       this.text(`${promptFor(g.input, 'left')}/${promptFor(g.input, 'right')} select  ·  ${hint}`, VIEW_W / 2, VIEW_H - 40, 6.5, DIM, 'center');
       return;
     }
-    const w = 330, x = (VIEW_W - w) / 2, rowsMax = m.newItem ? 3 : 6;
-    const first = clamp(m.sel - Math.floor(rowsMax / 2), 0, Math.max(0, n - rowsMax)), shown = m.options.slice(first, first + rowsMax);
-    const rows = shown.map((o) => { const d = o.item ? itemLines(o.item, g.player) : (o.desc || []); const lines = []; for (const dl of d) lines.push(...this.wrap(dl, w - 86, 6)); return { o, lines, h: 18 + lines.length * 8 }; });
+    const w = 340, x = (VIEW_W - w) / 2;
     let newLines = [];
-    if (m.newItem) for (const dl of itemLines(m.newItem, g.player)) newLines.push(...this.wrap(dl, w - 60, 6));
-    const headH = 30 + (m.sub ? 12 : 0) + (m.newItem ? 26 + newLines.length * 8 : 0);
-    const h = headH + rows.reduce((a, r) => a + r.h + 3, 0) + 20, y = Math.max(8, (VIEW_H - h) / 2);
-    if (m.kind === 'pause' && art('ui/logo')) { const lw = 210, lh = lw * art('ui/logo').height / art('ui/logo').width; this.img('ui/logo', (VIEW_W - lw) / 2, Math.max(2, y - lh - 4), lw, lh, clamp(m.t * 6, 0, 1)); }
+    if (m.newItem) for (const dl of itemLines(m.newItem, g.player)) newLines.push(...this.wrap(dl, w - 62, 6));
+    const headH = 32 + (m.sub ? 13 : 0) + (m.newItem ? 30 + newLines.length * 10 : 0);
+    // as many rows as fit on the screen (the list scrolls round the selection)
+    let rowsMax = m.newItem ? 3 : 6, first, rows, h;
+    for (;;) {
+      first = clamp(m.sel - Math.floor(rowsMax / 2), 0, Math.max(0, n - rowsMax));
+      rows = m.options.slice(first, first + rowsMax).map((o) => { const d = o.item ? itemLines(o.item, g.player) : (o.desc || []); const lines = []; for (const dl of d) lines.push(...this.wrap(dl, w - 88, 6)); return { o, lines, h: 20 + lines.length * 10 }; });
+      h = headH + rows.reduce((a, r) => a + r.h + 3, 0) + 22;
+      if (h <= VIEW_H - 16 || rowsMax <= 1) break;
+      rowsMax--;
+    }
+    const y = Math.round(Math.max(8, (VIEW_H - h) / 2));
+    if (m.kind === 'pause') { const lg = pixelLogo(3); if (lg) { const c = this.ctx, S = this.s; c.imageSmoothingEnabled = false; c.globalAlpha = clamp(m.t * 6, 0, 1); c.drawImage(lg, Math.round((VIEW_W - lg.width) / 2 * S), Math.round(Math.max(2, y - lg.height - 6) * S), lg.width * S, lg.height * S); c.globalAlpha = 1; } }
     this.framedPanel(x, y, w, h, '#3a4a60', PANEL, 24);
     this.display(m.title, x + w / 2, y + 21, 1, ['#fff6dc', '#d8a850'], 'center', 1, { spacing: 2 });
-    let ty = y + 30;
-    if (m.sub) { this.text(m.sub, x + w / 2, ty + 3, 6.5, DIM, 'center'); ty += 12; }
+    let ty = y + 32;
+    if (m.sub) { this.text(m.sub, x + w / 2, ty + 4, 6.5, DIM, 'center'); ty += 13; }
     if (m.newItem) {
-      const it = m.newItem, col = RARITY[it.rarity].color;
-      this.rect(x + 10, ty, w - 20, 22 + newLines.length * 8, '#101622'); this.rect(x + 10, ty, 2, 22 + newLines.length * 8, col);
+      const it = m.newItem, col = RARITY[it.rarity].color, bh = 26 + newLines.length * 10;
+      this.rect(x + 10, ty, w - 20, bh, '#101622'); this.rect(x + 10, ty, 2, bh, col);
       this.icon(it, x + 28, ty + 15, 1.3);
-      this.text(itemTitle(it), x + 48, ty + 12, 8.5, col);
-      newLines.forEach((l, i) => this.text(l, x + 48, ty + 22 + i * 8, 6, l.startsWith('+') ? '#bfe8ff' : i === 0 ? INK : DIM));
-      ty += 26 + newLines.length * 8;
+      this.display(itemTitle(it), x + 48, ty + 13, 1, col);
+      newLines.forEach((l, i) => this.text(l, x + 48, ty + 25 + i * 10, 6, l.startsWith('+') ? '#bfe8ff' : i === 0 ? INK : DIM));
+      ty += bh + 4;
     }
-    if (first > 0) this.text('▲', x + w - 14, ty + 4, 6, DIM, 'center');
+    if (first > 0) this.text('\u25b2', x + w - 14, ty + 5, 6, DIM, 'center');
     rows.forEach((r, i) => {
       const o = r.o, sel = first + i === m.sel, col = o.item ? RARITY[o.item.rarity].color : (o.color || INK);
       this.rect(x + 12, ty, w - 24, r.h, sel ? '#1c2536' : '#0c1018', sel ? 0.95 : 0.7); if (sel) this.rect(x + 12, ty, 2, r.h, GOLD);
       let lx = x + 18;
       if (o.item) { this.icon(o.item, x + 28, ty + r.h / 2, 1.1); lx = x + 48; }
       else if (o.icon && art(o.icon)) { const pic = art(o.icon), k = 18 / Math.max(pic.width, pic.height); this.img(pic, x + 28 - pic.width * k / 2, ty + r.h / 2 - pic.height * k / 2, pic.width * k, pic.height * k, o.disabled ? 0.4 : 1); lx = x + 48; }
-      this.text(o.item ? `${o.label}   ${itemTitle(o.item)}` : o.label, lx, ty + 12, 7.5, o.disabled ? '#5a6474' : sel ? '#ffffff' : col);
-      r.lines.forEach((l, k) => this.text(l, lx, ty + 21 + k * 8, 6, o.disabled ? '#4a5464' : l.startsWith('+') ? '#9fc8e0' : DIM));
-      if (o.tag) this.text(o.tag, x + w - 16, ty + 12, 7.5, o.disabled ? '#8a4a4a' : m.kind === 'tuner' ? TEAL : '#f0c860', 'right');
+      this.text(o.item ? `${o.label}   ${itemTitle(o.item)}` : o.label, lx, ty + 13, 7.5, o.disabled ? '#5a6474' : sel ? '#ffffff' : col);
+      r.lines.forEach((l, k) => this.text(l, lx, ty + 24 + k * 10, 6, o.disabled ? '#4a5464' : l.startsWith('+') ? '#9fc8e0' : DIM));
+      if (o.tag) this.text(o.tag, x + w - 16, ty + 13, 7.5, o.disabled ? '#8a4a4a' : m.kind === 'tuner' ? TEAL : '#f0c860', 'right');
       ty += r.h + 3;
     });
-    if (first + rowsMax < n) this.text('▼', x + w - 14, ty + 2, 6, DIM, 'center');
-    this.text(hint, x + w / 2, y + h - 7, 6, DIM, 'center');
+    if (first + rowsMax < n) this.text('\u25bc', x + w - 14, ty + 3, 6, DIM, 'center');
+    this.text(hint, x + w / 2, y + h - 8, 6, DIM, 'center');
   }
 
+  // The title screen is drawn at game resolution (640x360, one view unit a pixel) into its own canvas and put
+  // on screen with nearest-neighbour scaling, so it is pixels like the game: the key art cut to a palette and
+  // dithered, the logo built from the display face, the controls in the body face on the gold-filigree panel.
   title(g) {
-    const t = g.realTime, c = this.ctx, S = this.s;
-    const key = art('ui/keyart'), logo = art('ui/logo');
-    if (key) {            // the key art, drifting slowly, darkened where the text sits
-      const z = 1.06 + Math.sin(t * 0.05) * 0.02, kw = VIEW_W * z, kh = kw * key.height / key.width;
-      this.img(key, (VIEW_W - kw) / 2 + Math.sin(t * 0.07) * 10, (VIEW_H - kh) / 2 + Math.cos(t * 0.06) * 5, kw, kh);
-    }
-    const gr = c.createLinearGradient(0, 0, 0, VIEW_H * S);
-    if (key) { gr.addColorStop(0, 'rgba(3,5,9,0.55)'); gr.addColorStop(0.32, 'rgba(3,5,9,0.05)'); gr.addColorStop(0.55, 'rgba(3,5,9,0.35)'); gr.addColorStop(1, 'rgba(3,5,9,0.92)'); }
-    else { gr.addColorStop(0, 'rgba(3,5,9,0.9)'); gr.addColorStop(0.5, 'rgba(3,5,9,0.45)'); gr.addColorStop(1, 'rgba(3,5,9,0.85)'); }
-    c.fillStyle = gr; c.fillRect(0, 0, VIEW_W * S, VIEW_H * S);
-    if (logo) {
-      const lw = 290, lh = lw * logo.height / logo.width, ly = 8 + Math.sin(t * 0.8) * 1.2;
-      c.save(); c.shadowColor = 'rgba(88,214,201,0.35)'; c.shadowBlur = (14 + Math.sin(t * 1.3) * 4) * S; this.img(logo, (VIEW_W - lw) / 2, ly, lw, lh); c.restore();
-    } else this.titleText();
-    this.titleBody(g, t);
+    const t = g.realTime, S = this.s;
+    const cv = this.titleCv || (this.titleCv = makeCanvas(VIEW_W, VIEW_H)), tc = cv.getContext('2d');
+    const keep = [this.ctx, this.s];
+    this.ctx = tc; this.s = 1;
+    try {
+      tc.setTransform(1, 0, 0, 1, 0, 0); tc.globalAlpha = 1; tc.globalCompositeOperation = 'source-over';
+      tc.fillStyle = '#05070b'; tc.fillRect(0, 0, VIEW_W, VIEW_H);
+      const key = pixelKeyArt();
+      if (key) tc.drawImage(key, 0, 0);
+      // darkened where the text sits, in hard dithered steps rather than a smooth wash
+      tc.drawImage(titleShade(), 0, 0);
+      const lg = pixelLogo(4);
+      if (lg) {
+        const ly = 14 + Math.round(Math.sin(t * 0.8) * 1), lx = Math.round((VIEW_W - lg.width) / 2);
+        // a glint runs along the letters every few seconds, cut to their own pixels
+        const gl = this.glintCv || (this.glintCv = makeCanvas(lg.width, lg.height)), gx = gl.getContext('2d');
+        gx.globalCompositeOperation = 'copy'; gx.globalAlpha = 1; gx.drawImage(lg, 0, 0);
+        const sweep = ((t * 170) % 1000) - 140;
+        if (sweep > -40 && sweep < lg.width + 40) {
+          gx.globalCompositeOperation = 'source-atop'; gx.fillStyle = '#fff6dc';
+          for (let y = 0; y < lg.height; y++) { const sx = Math.round(sweep - y * 0.5); gx.globalAlpha = 0.6; gx.fillRect(sx, y, 3, 1); gx.globalAlpha = 0.3; gx.fillRect(sx + 5, y, 1, 1); }
+        }
+        gx.globalAlpha = 1; gx.globalCompositeOperation = 'source-over';
+        tc.imageSmoothingEnabled = false; tc.drawImage(gl, lx, ly);
+        const orn = pixelOrnament(232);
+        tc.drawImage(orn, Math.round((VIEW_W - orn.width) / 2), ly + lg.height + 1);
+      } else this.titleText();
+      this.titleBody(g, t);
+    } finally { this.ctx = keep[0]; this.s = keep[1]; }
+    const c = this.ctx;
+    c.imageSmoothingEnabled = false;
+    c.drawImage(cv, 0, 0, Math.round(VIEW_W * S), Math.round(VIEW_H * S));
   }
-  titleText() { this.display(GAME_TITLE, VIEW_W / 2, 116, 4.5, ['#fff6dc', '#b07a38'], 'center', 1, { spacing: 2 }); }
+  titleText() { this.display(GAME_TITLE, VIEW_W / 2, 60, 4, ['#fff6dc', '#f0c878', '#c8903a', '#8a5a24'], 'center', 1, { spacing: 2 }); }
   titleBody(g, t) {
-    this.rect(VIEW_W / 2 - 110, 128, 220, 0.8, GOLD, 0.7);
-    this.text('A drowned citadel. A bell that will not stop. Die, and it all moves.', VIEW_W / 2, 143, 7.5, '#c8d2e0', 'center');
-    this.text(g.input.lastDevice === 'touch' ? 'Tap to rise' : g.input.lastDevice === 'pad' ? `Press  ${promptFor(g.input, 'confirm')}  to rise` : 'Press  SPACE  or click to rise', VIEW_W / 2, 196, 10, '#ffffff', 'center', 'ui', 0.55 + Math.sin(t * 3) * 0.45);
+    const cx = VIEW_W / 2;
+    this.text('A drowned citadel. A bell that will not stop. Die, and it all moves.', cx, 104, 7.5, '#c8d2e0', 'center');
+    const dev = g.input.lastDevice;
+    const go = dev === 'touch' ? 'TAP TO RISE' : dev === 'pad' ? `PRESS ${promptFor(g.input, 'confirm')} TO RISE` : 'PRESS SPACE OR CLICK TO RISE';
+    // a slow breath, in two hard steps (no smooth fade on a pixel title)
+    const on = Math.sin(t * 3) > -0.55;
+    this.display(go, cx, 176, 1, on ? ['#ffffff', '#f0d8a0'] : ['#a8a8a8', '#8a7a5a'], 'center', 1, { spacing: 2 });
     const st = g.meta.stats, top = g.meta.maxDifficulty || 0;
     if (top > 0) {
       // [m] difficulty steps open one at a time, by beating the final boss on the step before
       const d = Math.min(g.meta.difficulty || 0, top);
-      this.text(`${d > 0 ? '\u2039  ' : '    '}${DIFFICULTY.names[d]}${d < top ? '  \u203a' : '    '}`, VIEW_W / 2, 166, 9, d ? '#e0a860' : GOLD, 'center', 'ui');
-      this.text(d ? 'More elites and loot, a drier fountain, new roads' : 'Left / right to choose a toll', VIEW_W / 2, 178, 6, DIM, 'center');
+      this.text(`${d > 0 ? '\u2039  ' : '    '}${DIFFICULTY.names[d]}${d < top ? '  \u203a' : '    '}`, cx, 140, 9, d ? '#e0a860' : GOLD, 'center');
+      this.text(d ? 'More elites and loot, a drier fountain, new roads' : 'Left / right to choose a toll', cx, 152, 6, DIM, 'center');
     }
-    if (st.runs > 0) this.text(`Lives spent ${st.runs}   ·   Bells silenced ${st.wins}   ·   Resonance banked ${g.meta.resonance}   ·   Sigils ${(g.meta.sigils.rootcall ? 1 : 0) + (g.meta.sigils.breaker ? 1 : 0)}/2`, VIEW_W / 2, 214, 6.5, DIM, 'center');
-    const rows = g.input.lastDevice === 'pad'
+    if (st.runs > 0) this.text(`Lives spent ${st.runs}  \u00b7  Bells silenced ${st.wins}  \u00b7  Resonance banked ${g.meta.resonance}  \u00b7  Sigils ${(g.meta.sigils.rootcall ? 1 : 0) + (g.meta.sigils.breaker ? 1 : 0)}/2`, cx, 198, 6.5, DIM, 'center');
+    const rows = dev === 'pad'
       ? [['Stick', 'Move / climb'], ['A', 'Jump'], ['B', 'Roll'], ['X / Y', 'Weapons'], ['LT / RT', 'Skills'], ['LB', 'Heal'], ['RB', 'Interact'], ['Back', 'Map']]
-      : g.input.lastDevice === 'touch'
+      : dev === 'touch'
       ? [['Pad', 'Move / climb / look'], ['JUMP', 'Jump (twice in the air)'], ['ROLL', 'Roll through attacks'], ['ATK  ALT', 'Weapons (hold a shield to block)'], ['S1  S2', 'Skills'], ['HEAL', 'Heal'], ['USE', 'Interact'], ['MAP', 'Map']]
       : [['A D / arrows', 'Move'], ['W S', 'Climb / look / drop'], ['Space', 'Jump (twice in the air)'], ['Shift', 'Roll through attacks'], ['J  K', 'Weapons (hold a shield to block)'], ['Q  R', 'Skills'], ['F', 'Heal'], ['E', 'Interact'], ['Tab', 'Map']];
-    const col = Math.ceil(rows.length / 2), bx = VIEW_W / 2 - 190, by = 246;
-    if (!this.ornate(bx - 14, by - 16, 408, col * 11 + 26, 16, 0.92)) this.panel(bx - 10, by - 14, 400, col * 11 + 22, '#2c3648', 'rgba(6,8,13,0.7)');
-    rows.forEach(([k, v], i) => { const cx = bx + (i >= col ? 200 : 0), cy = by + (i % col) * 11; this.text(k, cx, cy, 6.5, GOLD); this.text(v, cx + 62, cy, 6.5, INK); });
-    const dev = g.input.lastDevice, dj = dev === 'touch' ? 'Pad down + JUMP' : dev === 'pad' ? 'Down + A' : 'S + Space';
+    // two columns sized to what they hold
+    const col = Math.ceil(rows.length / 2), A = rows.slice(0, col), B = rows.slice(col), LH = 12;
+    const kw = (list) => Math.max(...list.map(([k]) => this.width(k, 6.5))) + 10, dw = (list) => Math.max(...list.map(([, v]) => this.width(v, 6.5)));
+    const w1 = kw(A) + dw(A), w2 = B.length ? kw(B) + dw(B) : 0, gap = 30, pw = w1 + gap + w2 + 40, ph = col * LH + 34;
+    const bx = Math.round(cx - pw / 2 + 20), by = 236;
+    if (!this.ornate(bx - 20, by - 18, pw, ph, 16, 0.94)) this.panel(bx - 20, by - 18, pw, ph, '#2c3648', 'rgba(6,8,13,0.7)');
+    const put = (list, x0) => list.forEach(([k, v], i) => { const y = by + i * LH; this.text(k, x0, y, 6.5, GOLD); this.text(v, x0 + kw(list), y, 6.5, INK); });
+    put(A, bx); put(B, bx + w1 + gap);
+    const dj = dev === 'touch' ? 'Pad down + JUMP' : dev === 'pad' ? 'Down + A' : 'S + Space';
     const pl = dev === 'touch' ? 'pad down + ATK' : dev === 'pad' ? 'down + X' : 'S + J';
-    this.text(`${dj} drops through platforms  ·  ${pl} (or down twice) in the air plunges`, VIEW_W / 2, by + col * 11 + 2, 6, DIM, 'center');
+    this.text(`${dj} drops through platforms  \u00b7  ${pl} (or down twice) in the air plunges`, cx, by + col * LH + 4, 6, DIM, 'center');
   }
 
   summary(g) {
     const s = g.summary; if (!s) return;
     const a = clamp(g.endT * 1.5, 0, 1);
     this.rect(0, 0, VIEW_W, VIEW_H, s.win ? '#06090f' : '#0a0406', 0.8 * a + (g.state === 'dead' ? 0.1 : 0));
-    if (s.win && art('ui/keyart')) { const key = art('ui/keyart'), kh = VIEW_W * key.height / key.width; this.img(key, 0, (VIEW_H - kh) / 2, VIEW_W, kh, a * 0.35); }
-    const ph = 128 + s.lines.length * 15 + 16 + this.wrap(s.tip, 420, 7).length * 10 + 52 - 58;
+    const kp = s.win ? pixelKeyArt() : null;
+    if (kp) { const c = this.ctx; c.imageSmoothingEnabled = false; c.globalAlpha = a * 0.35; c.drawImage(kp, 0, 0, Math.round(VIEW_W * this.s), Math.round(VIEW_H * this.s)); c.globalAlpha = 1; }
+    const ph = 128 + s.lines.length * 15 + 16 + this.wrap(s.tip, 420, 7).length * 11 + 52 - 58;
     this.ornate(VIEW_W / 2 - 230, 58, 460, ph, 24, a * 0.94);
     this.display(s.title, VIEW_W / 2, 96, 2, s.win ? ['#fff8d8', '#e0b050'] : ['#ffb8a0', '#c8301e'], 'center', a, { spacing: 2 });
     this.rect(VIEW_W / 2 - 90, 104, 180, 0.8, s.win ? GOLD : '#e0503a', a * 0.8); this.rect(VIEW_W / 2 - 2, 103, 4, 2.8, s.win ? GOLD : '#e0503a', a);
@@ -689,16 +775,164 @@ export class Hud {
       const lines = this.wrap(v, 250, 7.5); this.text(lines[0], VIEW_W / 2 + 8, y, 7.5, INK, 'left', 'ui', a);
     });
     const y = 128 + s.lines.length * 15 + 16;
-    this.wrap(s.tip, 420, 7).forEach((l, i) => this.text(l, VIEW_W / 2, y + i * 10, 7, s.win ? '#c8d2e0' : '#c8a8a0', 'center', 'ui', a));
+    this.wrap(s.tip, 420, 7).forEach((l, i) => this.text(l, VIEW_W / 2, y + i * 11, 7, s.win ? '#c8d2e0' : '#c8a8a0', 'center', 'ui', a));
     if (g.endT > 0.8) {
-      const pa = 0.55 + Math.sin(g.realTime * 3) * 0.45, label = s.win ? 'begin again' : 'rise again';
-      if (g.input.lastDevice === 'touch') this.text(`Tap to ${label}`, VIEW_W / 2, y + 44, 9, '#ffffff', 'center', 'ui', pa);
+      const pa = Math.sin(g.realTime * 3) > -0.55 ? 1 : 0.55, label = s.win ? 'BEGIN AGAIN' : 'RISE AGAIN';
+      if (g.input.lastDevice === 'touch') this.display(`TAP TO ${label}`, VIEW_W / 2, y + 44, 1, ['#ffffff', '#c8d2e0'], 'center', pa, { spacing: 2 });
       else {
-        const k = promptFor(g.input, 'confirm'), kw = Math.max(10, this.dwidth(k, 0.5) + 6), lw = this.width(label, 9), x0 = VIEW_W / 2 - (kw + 6 + lw) / 2;
-        this.key(k, x0 + kw / 2, y + 43, 6, pa); this.text(label, x0 + kw + 6, y + 44, 9, '#ffffff', 'left', 'ui', pa);
+        const k = promptFor(g.input, 'confirm'), kw = Math.max(10, this.dwidth(k, 0.5) + 6), lw = this.dwidth(label, 1, 2), x0 = Math.round(VIEW_W / 2 - (kw + 6 + lw) / 2);
+        this.key(k, x0 + kw / 2, y + 43, 6, pa); this.display(label, x0 + kw + 6, y + 44, 1, ['#ffffff', '#c8d2e0'], 'left', pa, { spacing: 2 });
       }
     }
   }
+}
+
+// ------------------------------------------------------------------ the title's pixel art
+// The key art cut down to the game's resolution and to a palette of 40 of its own colours (median cut), with a
+// 4x4 ordered dither between them: a painting turned into pixels, made once.
+let keyPix = null;
+export function pixelKeyArt() {
+  if (keyPix) return keyPix;
+  const im = art('ui/keyart');
+  if (!im || typeof document === 'undefined') return null;
+  const W = VIEW_W, H = VIEW_H, c = makeCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true });
+  const k = Math.max(W / im.width, H / im.height), w = im.width * k, h = im.height * k;
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(im, (W - w) / 2, (H - h) / 2, w, h);
+  const img = x.getImageData(0, 0, W, H), d = img.data;
+  // the palette: boxes of sampled colours split at the median of their widest channel
+  const pts = [];
+  for (let i = 0; i < d.length; i += 4 * 3) pts.push([d[i], d[i + 1], d[i + 2]]);
+  let boxes = [pts];
+  while (boxes.length < 40) {
+    let bi = -1, br = -1, bc = 0;
+    boxes.forEach((b, i) => { if (b.length < 2) return; for (let ch = 0; ch < 3; ch++) { let lo = 255, hi = 0; for (const p of b) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; } const r = (hi - lo) * Math.sqrt(b.length); if (r > br) { br = r; bi = i; bc = ch; } } });
+    if (bi < 0) break;
+    const b = boxes[bi].sort((p, q) => p[bc] - q[bc]), m = b.length >> 1;
+    boxes.splice(bi, 1, b.slice(0, m), b.slice(m));
+  }
+  const pal = boxes.map((b) => { const s = [0, 0, 0]; for (const p of b) { s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; } return s.map((v) => v / b.length); });
+  const lut = new Int16Array(32768).fill(-1);
+  const near = (r, g, b) => {
+    const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    let v = lut[key];
+    if (v < 0) { let bd = 1e9; pal.forEach((p, i) => { const dd = (p[0] - r) ** 2 * 0.3 + (p[1] - g) ** 2 * 0.59 + (p[2] - b) ** 2 * 0.11; if (dd < bd) { bd = dd; v = i; } }); lut[key] = v; }
+    return pal[v];
+  };
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  for (let y = 0; y < H; y++) for (let q = 0; q < W; q++) {
+    const i = (y * W + q) * 4, o = (BAYER[(y & 3) * 4 + (q & 3)] / 16 - 0.47) * 22;
+    const p = near(clamp(d[i] + o, 0, 255) | 0, clamp(d[i + 1] + o, 0, 255) | 0, clamp(d[i + 2] + o, 0, 255) | 0);
+    d[i] = p[0]; d[i + 1] = p[1]; d[i + 2] = p[2]; d[i + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  keyPix = c;
+  return c;
+}
+// the title's shade: dark at the top (behind the logo) and the bottom (behind the controls), clear between,
+// in steps of a 4x4 dither so it stays pixels
+let shadeCv = null;
+function titleShade() {
+  if (shadeCv) return shadeCv;
+  const W = VIEW_W, H = VIEW_H, c = shadeCv = makeCanvas(W, H), x = c.getContext('2d'), img = x.createImageData(W, H), d = img.data;
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const at = (v) => { const k = [[0, 0.62], [0.2, 0.18], [0.36, 0.05], [0.52, 0.3], [0.64, 0.72], [1, 0.9]]; for (let i = 1; i < k.length; i++) if (v <= k[i][0]) { const u = (v - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u; } return 0.9; };
+  for (let y = 0; y < H; y++) {
+    const a = at(y / H);
+    for (let q = 0; q < W; q++) {
+      // four levels of shade, the step between two picked by the dither
+      const lv = a * 4, lo = Math.floor(lv), f = lv - lo, th = (BAYER[(y & 3) * 4 + (q & 3)] + 0.5) / 16, s = Math.min(4, lo + (f > th ? 1 : 0)) / 4;
+      const i = (y * W + q) * 4; d[i] = 3; d[i + 1] = 5; d[i + 2] = 9; d[i + 3] = Math.round(255 * s * 0.92);
+    }
+  }
+  x.putImageData(img, 0, 0);
+  return c;
+}
+// The logo: the display face blown up k times, then worked at one game pixel: stone faces in four hard bands
+// with a lit top row, a gold rim (pale on the top and left edges, deep on the bottom and right), teal cracks
+// through the stone, the corners clipped, a dark outline and a drop shadow. Made once per size.
+const logoCache = new Map();
+export function pixelLogo(k = 4) {
+  let c = logoCache.get(k);
+  if (c) return c;
+  if (typeof document === 'undefined') return null;
+  const G = glyphMask(GAME_TITLE, 1), pad = 3, W = G.w * k + pad * 2 + 2, H = G.h * k + pad * 2 + 2;
+  const F = (fx, fy) => fx >= 0 && fy >= 0 && fx < G.w && fy < G.h && G.m[fy * G.w + fx] === 1;
+  const ink = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const gx = x - pad, gy = y - pad;
+    if (gx < 0 || gy < 0) continue;
+    const fx = Math.floor(gx / k), fy = Math.floor(gy / k);
+    if (!F(fx, fy)) continue;
+    // clip the outer corner of a font pixel whose two sides there are open
+    const ix = gx - fx * k, iy = gy - fy * k, L = ix === 0, R = ix === k - 1, U = iy === 0, D = iy === k - 1;
+    if ((L && U && !F(fx - 1, fy) && !F(fx, fy - 1)) || (R && U && !F(fx + 1, fy) && !F(fx, fy - 1)) || (L && D && !F(fx - 1, fy) && !F(fx, fy + 1)) || (R && D && !F(fx + 1, fy) && !F(fx, fy + 1))) continue;
+    ink[y * W + x] = 1;
+  }
+  const I = (x, y) => x >= 0 && y >= 0 && x < W && y < H && ink[y * W + x] === 1;
+  c = makeCanvas(W, H);
+  const cx = c.getContext('2d'), img = cx.createImageData(W, H), D = img.data;
+  const set = (x, y, h, a = 255) => { const v = hex(h), i = (y * W + x) * 4; D[i] = v[0]; D[i + 1] = v[1]; D[i + 2] = v[2]; D[i + 3] = a; };
+  const STONE = ['#ece7da', '#cfc8b6', '#ada592', '#8c8473'], top0 = pad, hh = G.h * k;
+  // a fixed scatter of cracks: short walks down through the stone, never on the rim
+  let seed = 7331;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  const crack = new Uint8Array(W * H);
+  for (let n = 0; n < 26; n++) {
+    let x = Math.floor(rnd() * W), y = top0 + Math.floor(rnd() * hh * 0.7);
+    for (let s = 0; s < 7 + rnd() * 6; s++) {
+      if (I(x, y) && I(x - 1, y) && I(x + 1, y) && I(x, y - 1) && I(x, y + 1)) crack[y * W + x] = s === 0 ? 2 : 1;
+      y += 1; x += rnd() < 0.4 ? -1 : rnd() < 0.66 ? 1 : 0;
+    }
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (I(x, y)) {
+      const up = !I(x, y - 1), dn = !I(x, y + 1), lf = !I(x - 1, y), rt = !I(x + 1, y);
+      if (up) set(x, y, '#fff0c0');
+      else if (dn) set(x, y, '#7a4614');
+      else if (lf) set(x, y, '#e8b048');
+      else if (rt) set(x, y, '#a8681e');
+      else if (!I(x, y - 2)) set(x, y, '#f8f4ea');
+      else if (crack[y * W + x]) set(x, y, crack[y * W + x] === 2 ? '#c8fff6' : '#3fb8ac');
+      else if (crack[(y - 1) * W + x] || crack[y * W + x - 1]) set(x, y, '#6a6458');
+      else { const f = (y - top0) / hh; set(x, y, STONE[Math.min(3, Math.floor(f * 4))]); }
+      continue;
+    }
+    // the outline, then the shadow below and right
+    let near = false;
+    for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) if (I(x + dx, y + dy)) { near = true; break; }
+    if (near) { set(x, y, '#160c06'); continue; }
+    if (I(x - 2, y - 2) || I(x - 1, y - 2) || I(x - 2, y - 1)) set(x, y, '#05070b', 150);
+  }
+  cx.putImageData(img, 0, 0);
+  logoCache.set(k, c);
+  return c;
+}
+// The filigree under the logo: twin gold rails out from a teal gem, with knobs, tightening scrolls and
+// arrow tips, worked at one game pixel.
+let ornCv = null;
+function pixelOrnament(w) {
+  if (ornCv && ornCv.width === w) return ornCv;
+  const H = 13, c = ornCv = makeCanvas(w, H), x = c.getContext('2d'), m = (w / 2) | 0, cy = 6;
+  const px = (X, Y, col) => { x.fillStyle = col; x.fillRect(X, Y, 1, 1); };
+  const both = (dx, Y, col) => { px(m + dx, Y, col); px(m - dx, Y, col); };
+  // rails: a dark line under a lit one, thinning to the tips
+  for (let d = 6; d < m - 6; d++) { both(d, cy - 1, '#160c06'); both(d, cy, d < m * 0.7 ? '#f0c060' : '#c89038'); both(d, cy + 1, '#7a4614'); both(d, cy + 2, '#160c06'); }
+  // arrow tips
+  for (let k = 0; k < 5; k++) for (let y = -k; y <= k; y++) { const col = y === -k ? '#fff0c0' : y === k ? '#7a4614' : '#d8a040'; both(m - 2 - k, cy + y, col); }
+  for (let y = -5; y <= 5; y++) both(m - 1, cy + y, Math.abs(y) === 5 ? '#160c06' : '#160c06');
+  // knobs and scrolls along the rails
+  for (const d of [20, Math.round(m * 0.55)]) {
+    for (let y = -3; y <= 3; y++) for (let q = -1; q <= 1; q++) both(d + q, cy + y, Math.abs(y) === 3 || Math.abs(q) === 1 ? '#160c06' : y < 0 ? '#ffe090' : '#b07428');
+  }
+  const SCROLL = ['.####.', '#....#', '#.##.#', '#.#..#', '#..#.#', '.##..#'];
+  for (let r = 0; r < SCROLL.length; r++) for (let q = 0; q < 6; q++) if (SCROLL[r][q] === '#') { both(30 + q, cy - 7 + r + (r > 2 ? 0 : 0), '#d8a040'); }
+  // the gem
+  for (let y = -4; y <= 4; y++) for (let q = -4; q <= 4; q++) {
+    const a = Math.abs(y) + Math.abs(q);
+    if (a > 4) continue;
+    px(m + q, cy + y, a === 4 ? '#160c06' : a === 3 ? '#e8b048' : y < 0 && q < 1 ? '#c8fff6' : '#3fb8ac');
+  }
+  return c;
 }
 
 const hexCache = new Map();
