@@ -6,8 +6,8 @@ import { T, F_LIQUID, isDrawnSolid } from '../world/tiles.js';
 import { Terrain } from './terrain.js';
 import { makeCanvas } from './art.js';
 import { Background, makeRamp } from './background.js';
-import { drawFigure } from './rig.js';
-import { drawHero } from './hero.js';
+import { drawFigure, WallProbe } from './rig.js';
+import { HeroLayer } from './hero.js';
 import { drawProjectile, drawZone, drawTrap, drawPickup } from '../game/entities.js';
 import { Ambience } from '../game/fx.js';
 import { Critters } from './critters.js';
@@ -76,6 +76,8 @@ export class Renderer {
     this.lighting = new Lighting(RW, RH, 3);   // the light map at a third of the buffer: soft, cheap
     this.propsCv = makeCanvas(RW, RH); this.pctx = this.propsCv.getContext('2d'); this.pctx.imageSmoothingEnabled = false;
     this.actCv = makeCanvas(RW, RH); this.actx = this.actCv.getContext('2d'); this.actx.imageSmoothingEnabled = false;
+    this.heroLayer = new HeroLayer();
+    this.wallProbe = new WallProbe(RW, RH);   // the back wall behind the mobs, for their contrast floor
     this.entLights = new Map();       // entity -> the light that follows it (and fades when it dies)
     this.cast = []; this.frameLights = [];
   }
@@ -250,23 +252,37 @@ export class Renderer {
     ac.setTransform(1, 0, 0, 1, 0, 0); ac.clearRect(0, 0, RW, RH); ac.translate(-ox, -oy);
     const cast = this.cast; cast.length = 0;
     const jolt = fx.hitstop > 0 ? ((this.frame = (this.frame || 0) + 1) & 2 ? 1 : -1) : 0;
+    // each mob is told the light it stands in (its cel band goes away from the key light) and the luma of the wall
+    // right behind it as drawn so far (its colours keep 0.25 from it)
+    const wp = this.wallProbe, lg = this.lighting;
+    wp.sample(this.cv, ox, oy);
+    for (const e of g.enemies) {
+      if (!vis(e) || e.dead) continue;
+      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = e.lq = lightAt(lg.S, LS, e.x, cy, amb);
+      q.open = amb >= 0.95;
+      const top = e.def.brain === 'ceiling' ? e.anchorY : e.y - (e.drawH || e.h), bot = e.def.brain === 'ceiling' ? e.anchorY + 30 : e.y - 2;
+      const W = wp.at(e.x - e.w / 2 - 3, top - 4, e.x + e.w / 2 + 3, bot);
+      if (W != null) e.wallL = e.wallL == null ? W : e.wallL + (W - e.wallL) * 0.25;
+    }
     for (const e of g.enemies) {
       if (!vis(e)) continue;
       if (jolt && time - e.lastHit < 0.05) { ac.translate(jolt, 0); e.draw(ac, g); ac.translate(-jolt, 0); }
       else e.draw(ac, g);
       if (!e.dead) cast.push(e);
     }
+    // the mobs' cel bands; the hero is drawn after them, last of the actors, and lit in his own layer (hero.js)
+    this.toonBands(ac, cast, LS);
     if (!g.hidePlayer) {
-      // drawn over the mobs; a saffron ring keeps him readable while one stands over him
-      const f = p.figure();
-      f.ring = g.enemies.some((e) => !e.dead && Math.abs(e.x - p.x) < (e.w + p.w) / 2 + 2 && e.y - e.h < p.y && p.y - p.h < e.y) ? 0.7 : 0;
-      if (!drawHero(ac, p, f)) drawFigure(ac, f);
+      const f = p.figure(), cy = p.y - p.h / 2, amb = lg.ambientAt(p.x, cy), own = this.heroLights || (this.heroLights = []);
+      own.length = 0; for (const l of LS) if (l.owner !== p) own.push(l);
+      const q = lightAt(lg.S, own, p.x, cy, amb);
+      const over = g.enemies.some((e) => !e.dead && vis(e) && Math.abs(e.x - p.x) < (e.w * (e.def.boss ? 1.6 : 1) + p.w) / 2 + 6 && e.y - (e.drawH || e.h) * (e.def.boss ? 1.3 : 1) - 8 < p.y && p.y - p.h < e.y);
+      this.heroLayer.draw(ac, p, f, { amb, key: q.key, dir: q.dir, toon: lg.toon }, over, drawFigure);
       if (!p.dead) cast.push(p);
       if (p.critNext > 0 || p.riposte > 0) { ac.globalAlpha = 0.5 + Math.sin(time * 20) * 0.2; ac.fillStyle = p.critNext > 0 ? '#b684f5' : '#ffe066'; ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 12), 2, 5); ac.fillRect(Math.round(p.x) - 1, Math.round(p.y - p.h - 6), 2, 2); ac.globalAlpha = 1; }
       if (p.barrier > 0) { ac.globalAlpha = 0.35 + Math.sin(time * 9) * 0.1; ac.strokeStyle = '#c8d2e0'; ac.lineWidth = 1.5; ac.beginPath(); ac.ellipse(p.x, p.y - 18, 13, 22, 0, 0, TAU); ac.stroke(); ac.globalAlpha = 1; }
       if (p.curse > 0 && Math.random() < 0.3) fx.part({ x: p.x + (Math.random() - 0.5) * 12, y: p.y - Math.random() * 34, vx: 0, vy: -24, life: 0.6, max: 0.6, size: 1.4, color: '#ff5a8a', gravity: -10, drag: 0.5, glow: true, shrink: true });
     }
-    this.toonBands(ac, cast, LS);
     this.rimLight(ac, cast, LS, ox, oy);
     ac.globalAlpha = 1; ac.globalCompositeOperation = 'source-over';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -325,6 +341,7 @@ export class Renderer {
     ctx.restore();
 
     // ---- the rock in front of it all: coloured when baked, unlit
+    this.heroLayer.snap(this.cv, 0, ox, oy);
     this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
     this.terrain.prewarm(ox, oy, RW, RH);
     // blood lying on the floors, over the rock's top edge
@@ -332,6 +349,8 @@ export class Renderer {
     this.drawLiquid(ctx, L, g.palette.liquid || '#3fae5a', ox, oy, time);
     // ---- the foreground: silhouettes on a nearer plane, sliding past in front of it all
     this.fg.draw(ctx, ox, oy, RW, RH, g.hidePlayer ? null : p);
+    // where any of that covers the hero, his outline and a faint fill show through it
+    this.heroLayer.snap(this.cv, 1, ox, oy); this.heroLayer.xray(ctx);
 
     ctx.save(); ctx.translate(-ox, -oy);
     // health bars, once a mob is hurt (elites always): a dark frame round a deep red well, the red
@@ -346,7 +365,7 @@ export class Renderer {
       if (frac < tr.last - 1e-6) { tr.from = Math.max(tr.v, frac); tr.t = time; } else if (frac > tr.last) tr.v = tr.from = frac;
       tr.last = frac;
       const q = clamp((time - tr.t - 0.12) / 0.4, 0, 1); tr.v = Math.max(frac, lerp(tr.from, frac, q * q));
-      const w = Math.round(clamp(e.w * 1.4, 18, 34)) + (e.elite ? 6 : 0), bx = Math.round(e.x - w / 2), by = Math.round((e.def.brain === 'ceiling' ? e.y + 6 : e.y - e.h - 8));
+      const w = Math.round(clamp(e.w * 1.4, 18, 34)) + (e.elite ? 6 : 0), bx = Math.round(e.x - w / 2), by = Math.round((e.def.brain === 'ceiling' ? e.y + 6 : e.y - (e.drawH || e.h) - 8));
       const fw = e.hp > 0 ? Math.max(1, Math.round(w * frac)) : 0, tw = Math.round(w * tr.v);
       ctx.fillStyle = '#07090d'; ctx.fillRect(bx - 1, by - 1, w + 2, 5);
       ctx.fillStyle = '#3a0f14'; ctx.fillRect(bx, by, w, 3);
@@ -413,11 +432,11 @@ export class Renderer {
       else if (c.type === 'gem') push({ x: c.x, y: c.y - 8, r: 11 * T, i: 1, color: '#ffd76a' });
     }
     // lights that ride on actors follow with a speed-scaled lerp and fade x0.97 a frame once it dies
-    const want = (e, x, y, r, i, color, cast, bloom) => {
+    const want = (e, x, y, r, i, color, cast, bloom, depth) => {
       let st = this.entLights.get(e);
       if (!st) { st = { x, y, a: 1 }; this.entLights.set(e, st); }
       const k = clamp(0.3 + Math.hypot(e.vx || 0, e.vy || 0) / 400, 0.3, 1);
-      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.bloom = bloom; st.seen = this.frameNo;
+      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.bloom = bloom; st.depth = depth; st.seen = this.frameNo;
     };
     this.frameNo = (this.frameNo || 0) + 1;
     for (const e of g.enemies) {
@@ -425,14 +444,17 @@ export class Renderer {
       // the kit: elites carry a red light, 240 px, 1.8
       if (e.elite) want(e, e.x, e.y - e.h / 2, KIT.light.elite.r, KIT.light.elite.i, e.guardian ? '#58d6c9' : '#ff3a2a');
       else if (e.def.boss) want(e, e.x, e.y - e.h / 2, 150, e.enraged ? 1.6 : 1, e.type === 'founder' ? '#ff8a3a' : e.type === 'gaoler' ? '#ffd27a' : '#9ec0ff');
-      else if (e.type === 'thrall' || e.type === 'tallow') want(e, e.x, e.y - e.h * 0.8, LIGHT.entity.r, LIGHT.entity.i, '#ffb060');
+      // every other mob: the kit's entity light (5 cells, 1), tinted to its accent and riding on it. It sits on
+      // the mob, well in front of the wall (depth 0.1), so it tints the wall behind in a soft pool instead of
+      // lighting it up to the mob's own tones (which would undo the mob's contrast floor)
+      else if (e.accent) want(e, e.glowX ?? e.x, e.glowY ?? e.y - e.h * 0.8, LIGHT.entity.r, LIGHT.entity.i, e.accent, false, false, 0.1);
     }
     // the hero's own light: 250 px, intensity 1, shadows cut every frame
     // (it lights the walls around him, but is left out of the bloom: no wash follows him about)
     if (!g.hidePlayer && !p.dead) want(p, p.x, p.y - 20, KIT.light.hero.r, KIT.light.hero.i, mixHex(g.palette.torch, '#ffffff', 0.5), true, false);
     for (const [e, st] of this.entLights) {
       if (st.seen !== this.frameNo) { st.a *= LIGHT.deathFade; if (st.a < 0.02) { this.entLights.delete(e); continue; } }
-      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, owner: e });
+      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, depth: st.depth, owner: e });
     }
     // shots: 5 cells, 1.2
     for (const s of g.projectiles) if (s.glow && vis(s)) push({ x: s.x, y: s.y, r: LIGHT.projectile.r, i: LIGHT.projectile.i, color: s.color });
@@ -447,8 +469,9 @@ export class Renderer {
     const lg = this.lighting, toon = lg.toon;
     ac.globalCompositeOperation = 'source-atop';
     for (const e of cast) {
-      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = lightAt(lg.S, LS, e.x, cy, amb);
-      const pad = 14, bx = e.x - e.w / 2 - pad, by = e.y - e.h - pad, bw = e.w + pad * 2, bh = e.h + pad + 4;
+      if (e.celBaked) continue;                             // its sprite was shaded by this light already (pixel.js)
+      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = lightAt(lg.S, LS, e.x, cy, amb), dh = e.drawH || e.h;
+      const pad = 14, bx = e.x - e.w / 2 - pad, by = e.y - dh - pad, bw = e.w + pad * 2, bh = dh + pad + 4;
       if (amb >= 0.95 && q.key < 0.25) continue;            // out in the open: daylight, no band
       if (q.key < 0.25) { ac.globalAlpha = LIGHT.celDark; ac.fillStyle = toon; ac.fillRect(bx, by, bw, bh); continue; }
       const dir = q.dir || 1, gr = ac.createLinearGradient(e.x + dir * bw / 2, 0, e.x - dir * bw / 2, 0);
@@ -479,7 +502,7 @@ export class Renderer {
       if (!best) continue;
       const dx = best.x - cx, dy = best.y - cy, d = Math.hypot(dx, dy);
       const sx = Math.abs(dx) > d * 0.38 ? Math.sign(dx) : 0, sy = Math.abs(dy) > d * 0.38 ? Math.sign(dy) : 0;
-      const pad = 16, bx = Math.floor(cx - e.w / 2 - pad - ox), by = Math.floor(e.y - e.h - pad - oy), bw = Math.ceil(e.w + pad * 2), bh = Math.ceil(e.h + pad + 6);
+      const dh = e.drawH || e.h, pad = 16, bx = Math.floor(cx - e.w / 2 - pad - ox), by = Math.floor(e.y - dh - pad - oy), bw = Math.ceil(e.w + pad * 2), bh = Math.ceil(dh + pad + 6);
       if (bx + bw <= 0 || by + bh <= 0 || bx >= RW || by >= RH) continue;
       if (!rc || rc.width < bw || rc.height < bh) { rc = this.rimCv = makeCanvas(Math.max(bw, 96), Math.max(bh, 96)); rx = this.rimCx = rc.getContext('2d'); rx.imageSmoothingEnabled = false; }
       rx.globalCompositeOperation = 'source-over'; rx.globalAlpha = 1; rx.clearRect(0, 0, bw, bh);

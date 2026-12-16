@@ -14,8 +14,8 @@ import { hurtPlayer, newStatus, tickStatus, hitEnemy, blast, applyStatus } from 
 import { hasAffix } from './items.js';
 import { SCALE, BREACH } from './scaling.js';
 import { diffStep } from '../world/world.js';
-import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, figureBox, renderFigure, renderCreature, biomeLook, CREATURES } from '../render/rig.js';
-import { makeSprite, blitSprite, packHex } from '../render/pixel.js';
+import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, figureBox, renderFigure, renderCreature, biomeLook, CREATURES, DARKEN_AT } from '../render/rig.js';
+import { makeSprite, blitSprite, blitAccents, silhouette, sideFill, packHex } from '../render/pixel.js';
 import { dropBrass, dropResonance, dropFood, dropBlueprint } from './entities.js';
 
 // enemy life and damage follow the kit's tier curves (scaling.js)
@@ -692,10 +692,17 @@ export class Enemy {
     if (!def.look) return { W: 40 * s, H: 30 * s, ox: 20 * s, oy: 22 * s };
     return figureBox(LOOKS[def.look], s, def.weapon || def.offhand);
   }
-  // the colours this mob wears here: lifted clear of a dark back wall (the kit's readability floor)
+  // the colours this mob wears here: clear of the back wall (the kit's readability floor). The renderer measures the
+  // wall right behind it (wallL); without that measure, the biome's painted wall (indoors) stands in.
   wallHex(g) {
     const pal = g && g.palette, bd = g && g.level && g.level.biomeDef;
     return pal && pal.wall && !(bd && bd.outdoor) ? pal.wall : null;
+  }
+  wallLevel() {
+    const W = this.wallL;
+    if (W == null) return null;
+    if (this.darkLook) { if (W < DARKEN_AT - 0.05) this.darkLook = false; } else if (W > DARKEN_AT + 0.02) this.darkLook = true;
+    return Math.round(W * 25) / 25;
   }
   draw(ctx, g) {
     const def = this.def;
@@ -722,39 +729,68 @@ export class Enemy {
     if (!flash && this.guardFlash > 0.14) { flash = 0.2; flashColor = '#dfe8f4'; }   // the shield itself flashes (shieldFlash)
     if (!flash && this.st.root > 0) { flash = 0.3; flashColor = '#dfe8f4'; }
     const big = def.boss ? 1.6 : 1;
-    // an elite wears a pulsing rim outside its outline and a tinted inner edge, pale enough to read in its own red light
-    const pulse = 0.5 + 0.5 * Math.sin(this.t * 6);
-    const rim = this.elite && !this.dead ? packHex(this.guardian ? '#a8fff2' : '#ffb49a', 170 + Math.round(80 * pulse)) : 0;
-    const rimIn = rim ? (this.guardian ? [88, 214, 201, 0.4 + 0.2 * pulse] : [255, 74, 74, 0.4 + 0.2 * pulse]) : null;
+    // an elite: a 1-px red outline (pulsing), a dark ring outside it so it reads in the elite's own red light, and
+    // a red rim light on its inner edge
+    const pulse = 0.5 + 0.5 * Math.sin(this.t * 6), pq = Math.round(pulse * 3) / 3;
+    const elite = this.elite && !this.dead;
+    const rim = elite ? packHex(this.guardian ? '#04120f' : '#14040a', 225) : 0;
+    const rimIn = elite ? (this.guardian ? [120, 236, 222, 0.32 + 0.2 * pq] : [255, 96, 80, 0.32 + 0.2 * pq]) : null;
+    if (elite && !flash && !outline) outline = this.guardian ? packHex(pq > 0.5 ? '#9afff0' : '#3ad6c4') : packHex(pq > 0.66 ? '#ff6a4a' : pq > 0.33 ? '#ff3a2a' : '#d41e1a');
+    // the light it stands in (the renderer's measure, this frame): the dark band goes on the side away from the key
+    // light, or over most of each part when no key light reaches it (not out in the open daylight)
+    const lq = this.lq, lit = lq && lq.key >= 0.25 ? lq.dir : 0, unlit = !!lq && lq.key < 0.25 && !lq.open;
+    const Wq = this.wallLevel(), dk = !!this.darkLook;
     const spr = this.spr || (this.spr = (() => { const b = this.spriteBox(); return makeSprite(b.W, b.H, b.ox, b.oy); })());
     const key = ((this.t * 30) | 0) + '|' + this.facing + '|' + ((flash * 8) | 0) + flashColor + (outline || '') + '|' + (A ? A.a.id + (A.released ? 'r' : 'w') : '') + '|'
-      + (this.dead ? 'd' : '') + (this.stun > 0 ? 's' : '') + (this.staggerT > 0 ? 'g' : '') + (frozen ? 'f' : '') + (this.onGround ? 'o' : '') + (this.shieldGone ? 'x' : '') + (this.guardFlash > 0 ? 'b' : '');
+      + (this.dead ? 'd' : '') + (this.stun > 0 ? 's' : '') + (this.staggerT > 0 ? 'g' : '') + (frozen ? 'f' : '') + (this.onGround ? 'o' : '') + (this.shieldGone ? 'x' : '') + (this.guardFlash > 0 ? 'b' : '')
+      + '|' + lit + (unlit ? 'u' : '') + Wq + (dk ? 'k' : '') + (rimIn ? pq : '');
     const wall = this.wallHex(g);
-    const fo = { rim, rimIn, outline, windK, windColor: windRGB, flashAmt };
+    const fo = { rim, rimIn, outline, windK, windColor: windRGB, flashAmt, light: lit, dark: unlit };
+    this.celBaked = !!lq;
     let ax = this.x, ay = this.y;
     if (def.brain === 'flyer') ay = this.y - 6; else if (def.brain === 'ceiling') ay = this.anchorY;
     if (spr.key !== key) {
       spr.key = key;
       if (def.brain === 'flyer') {
-        renderCreature(spr, { kind: 'gloomwing', facing: this.facing, t: this.t, look: biomeLook(CREATURES.gloomwing, wall), scale: this.scale, flash, flashColor, fast: !!A, eye: windK > 0 ? '#ff5a4a' : undefined }, fo);
+        renderCreature(spr, { kind: 'gloomwing', facing: this.facing, t: this.t, look: biomeLook(CREATURES.gloomwing, wall, Wq, dk), scale: this.scale, flash, flashColor, fast: !!A, eye: windK > 0 ? '#ff5a4a' : undefined }, fo);
       } else if (def.brain === 'ceiling') {
-        renderCreature(spr, { kind: 'spitter', facing: 1, t: this.t, look: biomeLook(CREATURES.spitter, wall), scale: this.scale, flash, flashColor, aim: this.aim || 0, puff: windK }, fo);
+        renderCreature(spr, { kind: 'spitter', facing: 1, t: this.t, look: biomeLook(CREATURES.spitter, wall, Wq, dk), scale: this.scale, flash, flashColor, aim: this.aim || 0, puff: windK }, fo);
       } else if (!def.look) {
-        renderCreature(spr, { kind: 'skitter', facing: this.facing, t: this.t, look: biomeLook(CREATURES.skitter, wall), scale: this.scale, flash, flashColor, moving: Math.abs(this.vx) > 10, air: !this.onGround, crouch: A && A.t < A.a.windup ? A.t / A.a.windup : 0 }, fo);
+        renderCreature(spr, { kind: 'skitter', facing: this.facing, t: this.t, look: biomeLook(CREATURES.skitter, wall, Wq, dk), scale: this.scale, flash, flashColor, moving: Math.abs(this.vx) > 10, air: !this.onGround, crouch: A && A.t < A.a.windup ? A.t / A.a.windup : 0 }, fo);
       } else {
-        const L = biomeLook(LOOKS[def.look], wall);
+        const L = biomeLook(LOOKS[def.look], wall, Wq, dk);
         const pz = this.pose(L);
         this.lastPose = pz;
-        const f = { x: 0, y: 0, facing: this.facing, look: L, pose: pz, flash, flashColor, weapon: def.weapon, offhand: def.offhand, shield: this.shieldGone ? null : def.shield, t: this.t, vx: this.vx, vy: this.vy, scale: this.scale, hot: this.enraged,
+        const f = { x: 0, y: 0, facing: this.facing, look: L, pose: pz, flash, flashColor, weapon: def.weapon, offhand: def.offhand, shield: this.shieldGone ? null : def.shield, t: this.t, vx: this.vx, vy: this.vy, scale: this.scale, hot: this.enraged, heat: windK,
           shieldColor: L.shield || '#6f7986', shieldFlash: this.guardFlash > 0 ? 0.7 : 0 };
         if (def.shield && !this.dead) { pz.shieldUp = this.blocks(null, -this.facing) ? 1 : 0; if (pz.shieldUp) { pz.handB = [8, 2]; pz.off = 0; } }
         if (def.offhand === 'bow' && A && A.a.anim === 'shoot') { pz.off = A.aim ? clamp(Math.atan2(Math.sin(A.aim), Math.abs(Math.cos(A.aim))), -1, 1) : 0; pz.handB = [9, -1 + pz.off * 5]; pz.handF = [9 - (pz.draw || 0) * 8, -1 + pz.off * 2]; }
         const r = renderFigure(spr, f, fo);
         spr.head = [r.headX, r.headY];
+        // how tall it is drawn (a heavy stands well over its hitbox): the health bar and the cel bands go by this
+        this.drawH = Math.max(this.h, Math.round(-r.headY + L.body.headR * (L.scale || 1) * this.scale + 3));
       }
+      // where its accent burns, for the small light it carries
+      let gb = null; for (const gl of spr.info.glows) if (!gb || gl.n > gb.n) gb = gl;
+      spr.glowAt = gb ? [gb.x - spr.ox, gb.y - spr.oy] : null;
     }
-    // the accent glows brighter as the wind-up builds
-    blitSprite(ctx, spr, ax, ay, alpha, 0.5 + windK * 0.5, windK > 0 ? { k: windK, rgb: windRGB, r: Math.round(7 * this.scale * big + 2) } : null);
+    this.accent = (def.look ? LOOKS[def.look] : CREATURES[def.brain === 'flyer' ? 'gloomwing' : def.brain === 'ceiling' ? 'spitter' : 'skitter']).accent || null;
+    if (spr.glowAt) { this.glowX = Math.round(ax) + spr.glowAt[0]; this.glowY = Math.round(ay) + spr.glowAt[1]; }
+    // the accents glow brighter as the wind-up builds; a boss's pulse on a 1.2 s sine (its molten seams)
+    const glow = 0.5 + windK * 0.5, wind = windK > 0 ? { k: windK, rgb: windRGB, r: Math.round(7 * this.scale * big + 2) } : null;
+    if (def.boss && !this.dead && !flash && spr.info && spr.info.w > 0) {
+      // a boss: rimmed in furnace orange from the side its key light is on, a cool fill from the other
+      if (lit) this.rimSide = lit; else if (!this.rimSide) this.rimSide = -this.facing;
+      const side = this.rimSide, I = spr.info, dx = Math.round(ax) - spr.ox + I.x0, dy = Math.round(ay) - spr.oy + I.y0;
+      const rc = silhouette(spr, '#ff8a2a', 0);
+      ctx.drawImage(rc, I.x0, I.y0, I.w, I.h, dx + side, dy, I.w, I.h);
+      ctx.drawImage(rc, I.x0, I.y0, I.w, I.h, dx + side, dy - 1, I.w, I.h);
+      blitSprite(ctx, spr, ax, ay, alpha, 0, null, 0);
+      const a0 = ctx.globalAlpha; ctx.globalAlpha = a0 * 0.3;
+      ctx.drawImage(sideFill(spr, '#4a7aa0', -side), I.x0, I.y0, I.w, I.h, dx, dy, I.w, I.h);
+      ctx.globalAlpha = a0;
+      blitAccents(ctx, spr, ax, ay, alpha, glow, wind, 0.8 + 0.2 * Math.sin(this.t * TAU / 1.2));
+    } else blitSprite(ctx, spr, ax, ay, alpha, glow, wind);
     const head = def.look && spr.head ? { headX: Math.round(ax) + spr.head[0], headY: Math.round(ay) + spr.head[1] } : null;
     if (def.look && A && A.a.aimLine && A.t < A.a.windup && A.aim !== undefined) {
       const k = A.t / A.a.windup, sx = this.x + this.facing * 10, sy = this.y - this.h * 0.62;

@@ -37,6 +37,183 @@ function attackTick(d, m, t) {
 const ready = (n) => !!(HERO[n] && art('hero/' + n));
 export const heroDrawn = () => Object.keys(HERO).length > 0;
 
+// ---------------------------------------------------------------- his palette, remapped at load
+// The sheets are painted in a small palette whose tones are shared between parts (the hair, the plate and
+// the trousers use the same greys), so each frame is read once at load and recoloured by where a pixel
+// sits as well as by its colour. His design stays: white hair, saffron sash, charcoal armour.
+//  - Plate: the steel greys (a touch blue already) become a cooler, brighter steel with a lit top edge, so
+//    plate never matches a grey wall. The plate nearest his face (the pauldron) stays the bright mass and
+//    the bracers sit a tone lower: hair and pauldron read as two light masses, not hair, pauldron and
+//    bracer as three blobs.
+//  - Hair (the light shapes painted mostly in the warm greys) is left as painted.
+//  - In the run the legs are recoloured as a pair: the trailing leg a tone lighter than the leading one,
+//    both lifted off the floor's darks, with a 1-px light edge down their front (lit) side, so the
+//    scissor of the stride reads at 1x.
+const luma8 = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+// a cooler steel of luma l (0..255): a grey pushed toward blue, about luma-neutral
+const steel = (l) => [Math.min(255, Math.round(l * 0.92)), Math.min(255, Math.round(l * 1.0)), Math.min(255, Math.round(l * 1.18 + 6))];
+// the trousers' ramp, darkest first: the leading leg's back shade, body, lit side and front edge are
+// [0], [1], [2], [4]; the trailing leg's sit one tone up ([1], [2], [3], [5]); [6] keeps a dark back contour
+const LEG = [[40, 41, 53], [60, 62, 78], [82, 85, 104], [106, 109, 131], [122, 126, 148], [150, 154, 178], [26, 26, 34]];
+export function remapHeroPixels(d, W, H, name, size = 64) {
+  const n = Math.floor(W / size), N = size * size;
+  const cls = new Uint8Array(N), comp = new Int32Array(N), pc = new Int32Array(N), leg = new Uint8Array(N), stack = new Int32Array(N), out = new Uint8ClampedArray(N * 4);
+  const E = 0, DARK = 1, MID = 2, LIGHT = 3, SKIN = 4, WARM = 5;
+  const feet = size - 8;                                 // the row his feet stand on (ay)
+  for (let f = 0; f < n; f++) {
+    const at = (x, y) => ((y * W) + f * size + x) * 4;
+    const L8 = (k) => { const i = at(k % size, (k / size) | 0); return luma8(d[i], d[i + 1], d[i + 2]); };
+    // classes: transparent, dark neutral (< 0.2), mid neutral, light neutral (>= 0.37), skin, saffron
+    let fx = 0, fy = 0, fn = 0;
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const i = at(x, y), r = d[i], g = d[i + 1], b = d[i + 2], k = y * size + x;
+      if (d[i + 3] < 128) { cls[k] = E; continue; }
+      const l = luma8(r, g, b);
+      if (r - b > 40) { const sk = b >= 40 && r > 140; cls[k] = sk ? SKIN : WARM; if (sk) { fx += x; fy += y; fn++; } }
+      else cls[k] = l < 51 ? DARK : l < 95 ? MID : LIGHT;
+    }
+    if (fn) { fx /= fn; fy /= fn; }
+    // the light shapes, 8-connected: hair if painted mostly in the warm greys, plate otherwise
+    comp.fill(-1);
+    const parts = [];
+    for (let k0 = 0; k0 < N; k0++) {
+      if (cls[k0] !== LIGHT || comp[k0] >= 0) continue;
+      let sp = 0, cnt = 0, warm = 0, sy = 0, sx = 0; stack[sp++] = k0; comp[k0] = parts.length;
+      while (sp) {
+        const k = stack[--sp], x = k % size, y = (k / size) | 0, i = at(x, y);
+        cnt++; sx += x; sy += y; if (d[i + 1] < d[i]) warm++;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= size || Y >= size) continue;
+          const q = Y * size + X; if (cls[q] === LIGHT && comp[q] < 0) { comp[q] = parts.length; stack[sp++] = q; }
+        }
+      }
+      parts.push({ cnt, hair: warm * 2 > cnt || (fn > 0 && sy / cnt < fy - 1), cx: sx / cnt, cy: sy / cnt });
+    }
+    // the pauldron: the biggest plate near the face (or the biggest plate where no face shows)
+    let paul = -1, best = 1e9;
+    parts.forEach((p, j) => { if (p.hair || p.cnt < 5) return; const s = fn ? Math.hypot(p.cx - fx, p.cy - fy) - p.cnt * 0.15 : -p.cnt; if (s < best) { best = s; paul = j; } });
+    // ---- the legs (the run only). The trousers are every neutral pixel below the belt, and in front of the
+    // sash a few rows higher (a knee raised forward). The two legs are found apart near the feet and grown up
+    // to the hip from there, each taking the pixels it reaches first.
+    leg.fill(0);
+    let trail = 0;
+    const rows = [0, 0, 0], sumX = [0, 0, 0];
+    if (name === 'run') {
+      const hip = feet - 15, top = feet - 22;
+      const cand = (x, y) => { const c = cls[y * size + x]; return (c === DARK || c === MID || c === LIGHT) && y >= top; };
+      const ok = new Uint8Array(N);
+      for (let y = top; y < size; y++) {
+        let sash = -1; for (let x = 0; x < size; x++) if (cls[y * size + x] === WARM) sash = x;
+        for (let x = 0; x < size; x++) if (cand(x, y) && (y >= hip || (sash >= 0 && x > sash))) ok[y * size + x] = 1;
+      }
+      // the highest row from which the pixels below it fall into exactly two big pieces: the two legs
+      let seedRow = -1;
+      for (let r = feet - 3; r >= hip; r--) {
+        pc.fill(-1); let pieces = 0, big = 0;
+        for (let k0 = r * size; k0 < N; k0++) {
+          if (!ok[k0] || pc[k0] >= 0) continue;
+          let sp = 0, cnt = 0; stack[sp++] = k0; pc[k0] = pieces;
+          while (sp) { const k = stack[--sp], x = k % size, y = (k / size) | 0; cnt++;
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || X >= size || Y < r || Y >= size) continue; const q = Y * size + X; if (ok[q] && pc[q] < 0) { pc[q] = pieces; stack[sp++] = q; } } }
+          pieces++; if (cnt >= 8) big++;
+        }
+        if (big === 2) seedRow = r; else if (seedRow >= 0) break;
+      }
+      if (seedRow >= 0) {
+        // label the two pieces below seedRow, then grow both upward, breadth first
+        pc.fill(-1); let pieces = 0; const size2 = [];
+        for (let k0 = seedRow * size; k0 < N; k0++) {
+          if (!ok[k0] || pc[k0] >= 0) continue;
+          let sp = 0, cnt = 0; stack[sp++] = k0; pc[k0] = pieces;
+          while (sp) { const k = stack[--sp], x = k % size, y = (k / size) | 0; cnt++;
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || X >= size || Y < seedRow || Y >= size) continue; const q = Y * size + X; if (ok[q] && pc[q] < 0) { pc[q] = pieces; stack[sp++] = q; } } }
+          size2.push(cnt); pieces++;
+        }
+        const ids = size2.map((c, i) => [c, i]).filter((v) => v[0] >= 8).map((v) => v[1]);
+        const queue = new Int32Array(N); let qh = 0, qt = 0;
+        for (let k = seedRow * size; k < N; k++) if (ok[k] && pc[k] >= 0) { const j = ids.indexOf(pc[k]); if (j >= 0) { leg[k] = j + 1; queue[qt++] = k; } }
+        while (qh < qt) {
+          const k = queue[qh++], x = k % size, y = (k / size) | 0;
+          for (const [dx, dy] of [[0, -1], [1, 0], [-1, 0], [0, 1]]) { const X = x + dx, Y = y + dy; if (X < 0 || X >= size || Y < top || Y >= size) continue; const q = Y * size + X; if (ok[q] && !leg[q]) { leg[q] = leg[k]; queue[qt++] = q; } }
+        }
+      } else {
+        // the legs never come apart (one is folded over the other): split them by the tones they were painted in
+        for (let k = 0; k < N; k++) if (ok[k] && cls[k] !== LIGHT) leg[k] = L8(k) >= 51 ? 1 : L8(k) < 40 ? 2 : 3;
+        for (let pass = 0; pass < 6; pass++) for (let k = 0; k < N; k++) {
+          if (leg[k] !== 3 && !(ok[k] && !leg[k])) continue;
+          const x = k % size, y = (k / size) | 0; let a = 0, b = 0;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= size || Y >= size) continue; const v = leg[Y * size + X]; if (v === 1) a++; else if (v === 2) b++; }
+          if (a || b) leg[k] = a >= b ? 1 : 2;
+        }
+        for (let k = 0; k < N; k++) if (leg[k] === 3) leg[k] = 1;
+        seedRow = feet - 8;
+      }
+      for (let k = 0; k < N; k++) if (leg[k] && ((k / size) | 0) >= seedRow) { rows[leg[k]]++; sumX[leg[k]] += k % size; }
+      if (rows[1] && rows[2]) trail = sumX[1] / rows[1] < sumX[2] / rows[2] ? 1 : 2;
+    }
+    // each leg's own tones, in its own order of value, folded onto three: its back shade, body and lit side
+    const cut = [null, null, null];
+    for (const j of [1, 2]) {
+      if (!trail) break;
+      const ls = [];
+      for (let k = 0; k < N; k++) if (leg[k] === j && cls[k] !== LIGHT && ((k / size) | 0) < feet - 3) ls.push(L8(k));
+      ls.sort((a, b) => a - b);
+      cut[j] = ls.length ? [ls[Math.floor(ls.length * 0.3)], ls[Math.floor(ls.length * 0.78)]] : [0, 255];
+    }
+    // ---- recolour
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const k = y * size + x, i = at(x, y), o = k * 4;
+      out[o] = d[i]; out[o + 1] = d[i + 1]; out[o + 2] = d[i + 2]; out[o + 3] = d[i + 3];
+      if (cls[k] === E) continue;
+      const r = d[i], g = d[i + 1], b = d[i + 2], l = luma8(r, g, b), lg = leg[k];
+      if (trail && lg && y < feet - 3 && cls[k] !== LIGHT) {
+        const up = lg === trail ? 1 : 0, cj = cut[lg];
+        const t = l < cj[0] ? 0 : l <= cj[1] ? 1 : 2;
+        // the lit (front) side: the next pixel forward is not this leg; the back contour stays dark
+        const fwd = x + 1 < size ? leg[k + 1] : 0, back = x > 0 ? leg[k - 1] : 0;
+        let c = fwd !== lg ? LEG[4 + up] : LEG[t + up];
+        if (fwd === lg && back !== lg && l < 30 && !(x > 0 && cls[k - 1] !== E)) c = LEG[6];
+        out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
+        continue;
+      }
+      if (cls[k] !== LIGHT) continue;
+      const cp = comp[k] >= 0 && !lg ? parts[comp[k]] : null;
+      if (lg) { if (g >= r) { const c = steel(l * 1.04); out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2]; } continue; }
+      if ((cp && cp.hair) || g < r) continue;            // his hair, and the warm greys, as painted
+      // plate: a cooler steel; the pauldron a touch brighter, with a lit top edge; the bracers a tone down
+      const isP = comp[k] === paul, ku = y > 0 ? k - size : -1;
+      const top = isP && (ku < 0 || cls[ku] === E || (cls[ku] !== LIGHT && cls[ku] !== SKIN));
+      const c = steel(top ? Math.max(l * 1.12, 226) : isP ? l * 1.07 : l * 0.84);
+      out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2];
+    }
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { const i = at(x, y), o = (y * size + x) * 4; d[i] = out[o]; d[i + 1] = out[o + 1]; d[i + 2] = out[o + 2]; d[i + 3] = out[o + 3]; }
+  }
+  return d;
+}
+
+// Each sheet, remapped once, on a canvas of its own (the art itself is left alone).
+const sheets = new Map();
+function heroSheet(name) {
+  let c = sheets.get(name);
+  if (c === undefined) {
+    const img = art('hero/' + name);
+    if (!img) return null;
+    c = makeCanvas(img.width, img.height);
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    try {
+      const id = x.getImageData(0, 0, img.width, img.height);
+      remapHeroPixels(id.data, img.width, img.height, name, SIZE);
+      x.putImageData(id, 0, 0);
+      let s = 0, m = 0; const D = id.data;
+      for (let i = 0; i < D.length; i += 4) if (D[i + 3] > 128) { s += luma8(D[i], D[i + 1], D[i + 2]); m++; }
+      c.meanLuma = m ? s / m / 255 : 0.4;
+    } catch (e) { c = img; }                              // a tainted image: draw it as painted
+    sheets.set(name, c);
+  }
+  return c;
+}
+
 function attackAnim(p, a) {
   const m = a.move, def = a.item.def;
   if (def.hold === 'sabre') return p.onGround ? ['cut1', 'cut2', 'finisher'][a.idx] || 'cut1' : ['aircut1', 'aircut2', 'aircut1'][a.idx] || 'aircut1';
@@ -98,21 +275,6 @@ function whiteOf(name, img, color = '#ffffff') {
   return c;
 }
 
-// A 1-px saffron ring round each strip's silhouette, shown while a mob stands over him so he is never lost.
-const RING = '#ffc23a';
-const rings = new Map();
-function ringOf(name, img) {
-  let c = rings.get(name);
-  if (!c) {
-    c = makeCanvas(img.width, img.height); const x = c.getContext('2d');
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) x.drawImage(img, dx, dy);
-    x.globalCompositeOperation = 'source-in'; x.fillStyle = RING; x.fillRect(0, 0, img.width, img.height);
-    x.globalCompositeOperation = 'destination-out'; x.drawImage(img, 0, 0);
-    rings.set(name, c);
-  }
-  return c;
-}
-
 // Weight on top of the drawn frames, anchored at his feet: a stretch for the first ticks of a jump, a squash
 // for the first ticks after he lands (harder for a long fall), both easing back over as many ticks again.
 function stretch(p, name) {
@@ -125,12 +287,13 @@ function stretch(p, name) {
   return null;
 }
 
-// Draw the player from his sheets. Returns false when the stand-in figure should be drawn instead.
-// f.ring (0..1): the saffron ring's strength.
+// Draw the player from his sheets (remapped, see above). Returns false when the stand-in figure should be drawn
+// instead, else the sheet drawn from (its mean luma rides on it as .meanLuma).
 export function drawHero(ctx, p, f) {
   const A = heroAnim(p);
   if (!A) return false;
-  const d = HERO[A.name], img = art('hero/' + A.name), sx = A.i * SIZE;
+  const d = HERO[A.name], img = heroSheet(A.name), sx = A.i * SIZE;
+  if (!img) return false;
   const L = f.look, out = L.outline;
   const X = Math.round(f.x), Y = Math.round(f.y), st = stretch(p, A.name);
   const kx = st ? st[0] : 1, ky = st ? st[1] : 1, alpha = f.alpha !== undefined && f.alpha < 1 ? f.alpha : 1;
@@ -151,7 +314,6 @@ export function drawHero(ctx, p, f) {
     ctx.drawImage(src, sx, 0, SIZE, cut, -d.ax, -d.ay - 1, SIZE, cut);
   };
   body(img);
-  if (f.ring > 0) { const a = ctx.globalAlpha; ctx.globalAlpha = a * f.ring; body(ringOf(A.name, img)); ctx.globalAlpha = a; }
   if (f.flash > 0) {
     const a = ctx.globalAlpha; ctx.globalAlpha = a * Math.min(1, f.flash);
     body(whiteOf(A.name, img, f.flashColor));
@@ -177,5 +339,103 @@ export function drawHero(ctx, p, f) {
       else if (kind) drawGearPix(ctx, kind + '|' + gx + ',' + (gy + lift) + '|' + ang.toFixed(3) + (f.hot ? 'h' : ''), (P) => drawWeapon(P, kind, gx, gy + lift, ang, { hot: f.hot }), X, Y, f.facing, kx, ky, alpha);
     }
   }
-  return true;
+  return img;
+}
+
+// ---------------------------------------------------------------- his layer
+// The hero is the one thing on screen that must read in every frame, so he is drawn last of the actors, into a
+// layer of his own, and lit there:
+//  - a per-character ambient lift: his drawn tones are lifted (a little, multiplied, so his darks stay dark)
+//    until his mean luma sits at 0.42, and the room's cel band on his far side is held back where it would take
+//    him under 0.35. Shadows in the room never multiply onto him; his own light does not light him.
+//  - where he stands over another actor, a crisp 1-px outline (#ffb347, 70%) round him, only over that actor;
+//  - where anything drawn after the actors covers him (the rock in front, a foreground piece), the same
+//    outline and a 20% fill show through it: the layer is compared with the frame before and after those
+//    passes (snap 0 and 1), and the outline and fill are added where the two differ.
+const XRAY = '#ffb347';
+const LW = 224, LH = 184, LOX = 112, LOY = 136;      // the layer, and where his feet go in it
+const luma1 = (hex) => { const v = parseInt(hex.slice(1), 16); return luma8((v >> 16) & 255, (v >> 8) & 255, v & 255) / 255; };
+export const HERO_LIGHT = { mean: 0.42, floor: 0.36, maxLift: 0.3, band: 0.33 };
+export class HeroLayer {
+  constructor() {
+    const mk = () => { const c = makeCanvas(LW, LH), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return [c, x]; };
+    [this.cv, this.cx] = mk(); [this.tmp, this.tx] = mk(); [this.ring, this.rx] = mk();
+    [this.s0, this.s0x] = mk(); [this.s1, this.s1x] = mk(); [this.xr, this.xx] = mk();
+    this.on = false; this.bx = 0; this.by = 0; this.wx = 0; this.wy = 0;
+  }
+  // light: { amb, key, dir, toon } at him from the room (his own light left out). over: he stands over another actor.
+  draw(ac, p, f, light, over, drawFigure) {
+    const X = Math.round(f.x), Y = Math.round(f.y), wx = X - LOX, wy = Y - LOY, c = this.cx;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.clearRect(0, 0, LW, LH);
+    c.translate(-wx, -wy);
+    const sheet = drawHero(c, p, f);
+    if (!sheet) drawFigure(c, f);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    // the lift, then the cel band, held to the floor
+    const H = HERO_LIGHT, Lh = (sheet && sheet.meanLuma) || 0.4;
+    const B = Math.max(Lh, H.mean), k = clamp(B / Lh - 1, 0, H.maxLift), Bl = Lh * (1 + k);
+    if (k > 0.005) { this.copy(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = k; c.drawImage(this.tmp, 0, 0); }
+    if (light && !(light.amb >= 0.95 && light.key < 0.25)) {
+      const full = light.key < 0.25, phi = full ? 1 : 0.5, Lt = luma1(light.toon || '#101018');
+      const a = clamp((Bl - H.floor) / (phi * Math.max(0.05, Bl - Lt)), 0, H.band);
+      c.globalCompositeOperation = 'source-atop'; c.globalAlpha = a;
+      if (full) c.fillStyle = light.toon;
+      else {
+        const dir = light.dir || 1, bw = 44, gr = c.createLinearGradient(LOX + dir * bw / 2, 0, LOX - dir * bw / 2, 0);
+        gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0)'); gr.addColorStop(0.58, light.toon); gr.addColorStop(1, light.toon);
+        c.fillStyle = gr;
+      }
+      c.fillRect(0, 0, LW, LH);
+    }
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+    ac.drawImage(this.cv, wx, wy);
+    // his outline: built every frame from the layer (body, gear and scarf); over another actor it is drawn at once
+    const r = this.rx;
+    r.globalCompositeOperation = 'source-over'; r.globalAlpha = 1; r.clearRect(0, 0, LW, LH);
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) r.drawImage(this.cv, dx, dy);
+    r.globalCompositeOperation = 'source-in'; r.fillStyle = XRAY; r.fillRect(0, 0, LW, LH);
+    r.globalCompositeOperation = 'destination-out'; r.drawImage(this.cv, 0, 0);
+    r.globalCompositeOperation = 'source-over';
+    if (over) {
+      const a0 = ac.globalAlpha, op = ac.globalCompositeOperation;
+      ac.globalCompositeOperation = 'source-atop'; ac.globalAlpha = 0.7; ac.drawImage(this.ring, wx, wy);
+      ac.globalCompositeOperation = op; ac.globalAlpha = a0;
+    }
+    this.on = true; this.wx = wx; this.wy = wy;
+  }
+  copy() { const t = this.tx; t.globalCompositeOperation = 'source-over'; t.globalAlpha = 1; t.clearRect(0, 0, LW, LH); t.drawImage(this.cv, 0, 0); }
+  // the frame round him, before (i = 0) and after (i = 1) what may cover him is drawn; (ox, oy): the view
+  snap(cv, i, ox, oy) {
+    if (!this.on) return;
+    const x = i ? this.s1x : this.s0x;
+    this.bx = this.wx - ox; this.by = this.wy - oy;
+    x.globalCompositeOperation = 'copy'; x.globalAlpha = 1;
+    x.drawImage(cv, this.bx, this.by, LW, LH, 0, 0, LW, LH);
+    x.globalCompositeOperation = 'source-over';
+  }
+  // where the two snaps differ over his outline or his body, add the outline (70%) and a fill (20%)
+  xray(ctx) {
+    if (!this.on) return;
+    this.on = false;
+    const D = this.s1x, G = this.tx, X = this.xx, S = this.s0x;
+    // |after - before| (s1), as a grey of its luminosity (tmp), pushed 32x so any real change is white
+    D.globalCompositeOperation = 'difference'; D.drawImage(this.s0, 0, 0);
+    G.globalCompositeOperation = 'source-over'; G.globalAlpha = 1; G.fillStyle = '#000000'; G.fillRect(0, 0, LW, LH);
+    G.globalCompositeOperation = 'luminosity'; G.drawImage(this.s1, 0, 0);
+    for (let i = 0; i < 5; i++) {
+      S.globalCompositeOperation = 'copy'; S.drawImage(this.tmp, 0, 0);
+      G.globalCompositeOperation = 'lighter'; G.drawImage(this.s0, 0, 0);
+    }
+    // the outline and the fill over black (his silhouette in s1 now), multiplied by that mask, added to the frame
+    D.globalCompositeOperation = 'copy'; D.drawImage(this.cv, 0, 0);
+    D.globalCompositeOperation = 'source-in'; D.fillStyle = XRAY; D.fillRect(0, 0, LW, LH);
+    X.globalCompositeOperation = 'source-over'; X.globalAlpha = 1; X.fillStyle = '#000000'; X.fillRect(0, 0, LW, LH);
+    X.globalAlpha = 0.7; X.drawImage(this.ring, 0, 0);
+    X.globalAlpha = 0.2; X.drawImage(this.s1, 0, 0);
+    X.globalAlpha = 1; X.globalCompositeOperation = 'multiply'; X.drawImage(this.tmp, 0, 0);
+    for (const x of [D, G, X, S]) { x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1; ctx.drawImage(this.xr, this.bx, this.by);
+    ctx.restore();
+  }
 }

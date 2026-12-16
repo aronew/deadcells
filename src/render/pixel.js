@@ -51,7 +51,7 @@ function entry(r, g, b, s) {
   const hk = 0.26 + (sat < 0.2 && l > 0.45 ? 0.14 : 0) + (l < 0.18 ? 0.08 : 0);
   const hi = [r + (255 - r) * hk, g + (244 - g) * hk, b + (220 - b) * hk];
   // the dark band: 33% down, nudged toward a cool violet so shadows are not just grey
-  const sh = [r * 0.67 * 0.86 + 34 * 0.14, g * 0.67 * 0.86 + 24 * 0.14, b * 0.67 * 0.86 + 62 * 0.14];
+  const sh = [r * 0.67 * 0.9 + 34 * 0.1, g * 0.67 * 0.9 + 24 * 0.1, b * 0.67 * 0.9 + 62 * 0.1];
   const dp = [r * 0.42 * 0.8 + 20 * 0.2, g * 0.42 * 0.8 + 14 * 0.2, b * 0.42 * 0.8 + 40 * 0.2];
   return { luma: l, hi: pack(cl(hi[0]), cl(hi[1]), cl(hi[2])), lit: pack(r, g, b), sh: pack(cl(sh[0]), cl(sh[1]), cl(sh[2])), deep: pack(cl(dp[0]), cl(dp[1]), cl(dp[2])), rgb: [r, g, b] };
 }
@@ -267,18 +267,31 @@ export function makeSprite(W, H, ox, oy) {
   W = Math.min(SW, Math.ceil(W)); H = Math.min(SH, Math.ceil(H));
   const cv = makeCanvas(W, H), ctx = cv.getContext('2d');
   const img = ctx.createImageData(W, H);
-  return { W, H, ox: Math.round(ox), oy: Math.round(oy), cv, ctx, img, u32: new Uint32Array(img.data.buffer), key: null, info: null };
+  return { W, H, ox: Math.round(ox), oy: Math.round(oy), cv, ctx, img, u32: new Uint32Array(img.data.buffer), key: null, info: null, em: null };
+}
+// The emissive pixels of a sprite on a canvas of their own (with a faint 1-px halo), added over it by 'lighter'.
+function emLayer(spr) {
+  if (!spr.em) {
+    const cv = makeCanvas(spr.W, spr.H), ctx = cv.getContext('2d'), img = ctx.createImageData(spr.W, spr.H);
+    spr.em = { cv, ctx, img, u32: new Uint32Array(img.data.buffer), box: null };
+  }
+  return spr.em;
 }
 
 let shared = null;
 export function pixCtx() { return shared || (shared = new PixCtx()); }
 
 const OUT = packHex('#0a0a12', 235);
-// o: { facing, flash (0..1), flashColor, outline (packed), rim (packed, an elite's ring), rimIn ([r,g,b,k], an elite's
-// tinted inner edge), windK, windColor ([r,g,b]), big }
+// How much of a part's cross-section sits in the dark band: lit by a key light from one side, unlit (only the
+// ambient and the hero's halo reach it), or in the open daylight.
+const BAND = 0.42, BAND_DARK = 0.6;
+// o: { facing, light (-1 / 1: the side the key light is on, 0: none), dark (no key light), flash (0..1), flashColor,
+// outline (packed), rim (packed, a ring outside the outline), rimIn ([r,g,b,k], a tinted inner edge), windK,
+// windColor ([r,g,b]), big }
 export function finishSprite(spr, P, o = {}) {
   const W = spr.W, H = spr.H, out = spr.u32;
-  const f = o.facing < 0 ? -1 : 1, hiW = o.big ? 2 : 1;
+  // the lit side: toward the key light, else the way the figure faces
+  const f = o.light ? (o.light < 0 ? -1 : 1) : o.facing < 0 ? -1 : 1, hiW = o.big ? 2 : 1, bandK = o.dark ? BAND_DARK : BAND;
   const ring = o.rim ? 3 : 2;
   const x0 = Math.max(0, P.bx0 - ring), y0 = Math.max(0, P.by0 - ring), x1 = Math.min(W - 1, P.bx1 + ring), y1 = Math.min(H - 1, P.by1 + ring);
   const info = { x0, y0, w: x1 - x0 + 1, h: y1 - y0 + 1, glows: [], weapon: null };
@@ -301,7 +314,7 @@ export function finishSprite(spr, P, o = {}) {
   const flash = o.flash || 0, fr = o.flashColor ? hexToRgb(o.flashColor) : [255, 255, 255];
   const wk = o.windK || 0, wc = o.windColor || [255, 90, 42], ri = o.rimIn || null;
   const em = new Map();
-  let wx = 0, wy = 0, wn = 0;
+  let wx = 0, wy = 0, wn = 0, ne = 0;
   for (let y = y0; y <= y1; y++) {
     const b = y * SW, ob = y * W;
     for (let x = x0; x <= x1; x++) {
@@ -310,7 +323,7 @@ export function finishSprite(spr, P, o = {}) {
       const ci = primCol[p], gr = primGrp[p], E = pal[ci];
       let c;
       if (gr & G_EMIT) {
-        c = E.lit;
+        c = E.lit; ne++;
         let s = em.get(ci); if (!s) { s = [0, 0, 0]; em.set(ci, s); } s[0] += x; s[1] += y; s[2]++;
       } else {
         const th = runL[i] + runR[i] + 1, tv = runU[i] + runD[i] + 1;
@@ -321,11 +334,11 @@ export function finishSprite(spr, P, o = {}) {
         let tone = 1;
         if (th >= 3 || tv >= 3) {
           if (th <= tv) {
-            const band = Math.max(1, Math.round(th * 0.33));
+            const band = Math.max(1, Math.round(th * bandK));
             if (back < band || (th >= 9 && back === band && ((x + y) & 1))) tone = 2;
             else if (th >= 4 && front < hiW && (fw === 0 || fw < p)) tone = 0;
           } else {
-            const band = Math.max(1, Math.round(tv * 0.33));
+            const band = Math.max(1, Math.round(tv * bandK));
             if (runD[i] < band || (tv >= 9 && runD[i] === band && ((x + y) & 1))) tone = 2;
             else if (tv >= 4 && runU[i] < hiW && (up === 0 || up < p)) tone = 0;
           }
@@ -369,7 +382,57 @@ export function finishSprite(spr, P, o = {}) {
   for (const [ci, s] of em) { const E = pal[ci]; info.glows.push({ x: s[0] / s[2] + 0.5, y: s[1] / s[2] + 0.5, n: s[2], rgb: E.rgb }); }
   if (wn) info.weapon = { x: wx / wn + 0.5, y: wy / wn + 0.5, n: wn };
   spr.ctx.putImageData(spr.img, 0, 0, x0, y0, info.w, info.h);
+  // the accents again on their own layer, each with a faint halo, so they can be added over the lit figure
+  const L = spr.em;
+  if (L && L.box) { L.ctx.clearRect(L.box[0], L.box[1], L.box[2], L.box[3]); L.box = null; }
+  if (ne && !flash) {
+    const E2 = emLayer(spr), eu = E2.u32;
+    for (let y = y0; y <= y1; y++) eu.fill(0, y * W + x0, y * W + x1 + 1);
+    for (let y = y0 + 1; y < y1; y++) {
+      const b = y * SW, ob = y * W;
+      for (let x = x0 + 1; x < x1; x++) {
+        const p = part[b + x];
+        if (!p || !(primGrp[p] & G_EMIT)) continue;
+        const c = pal[primCol[p]].lit & 0xffffff;
+        eu[ob + x] = (c | 0xff000000) >>> 0;
+        for (const d of [-1, 1, -W, W]) if (!(eu[ob + x + d] >>> 24)) eu[ob + x + d] = (c | 0x58000000) >>> 0;
+      }
+    }
+    E2.ctx.putImageData(E2.img, 0, 0, x0, y0, info.w, info.h);
+    E2.box = [x0, y0, info.w, info.h];
+  }
+  info.em = !!(spr.em && spr.em.box);
   return info;
+}
+
+// A sprite's silhouette in one colour (for a rim or a fill light), remade when the sprite is.
+export function silhouette(spr, hex, slot = 0) {
+  const I = spr.info, S = spr.sil || (spr.sil = []);
+  let s = S[slot];
+  if (!s) { const cv = makeCanvas(spr.W, spr.H); s = S[slot] = { cv, ctx: cv.getContext('2d'), key: null }; }
+  if (s.key !== spr.key + hex && I && I.w > 0) {
+    const c = s.ctx;
+    c.globalCompositeOperation = 'copy'; c.drawImage(spr.cv, I.x0, I.y0, I.w, I.h, I.x0, I.y0, I.w, I.h);
+    c.globalCompositeOperation = 'source-in'; c.fillStyle = hex; c.fillRect(0, 0, spr.W, spr.H);
+    c.globalCompositeOperation = 'source-over';
+    s.key = spr.key + hex; s.cut = null;
+  }
+  return s.cv;
+}
+// A fill light from one side: the silhouette in a colour, faded out over the half that faces away (side: where
+// the fill light is, -1 / 1).
+export function sideFill(spr, hex, side, slot = 1) {
+  const S = spr.sil || (spr.sil = []), s0 = S[slot];
+  if (s0 && s0.side !== side) s0.key = null;          // the other side now: start again from the whole silhouette
+  const cv = silhouette(spr, hex, slot), s = S[slot], I = spr.info;
+  if (s.cut !== s.key && I && I.w > 0) {
+    // opaque on the fill light's side, fading out a little past the middle
+    const c = s.ctx, mid = I.x0 + I.w / 2, g = c.createLinearGradient(mid + side * I.w * 0.05, 0, mid - side * I.w * 0.22, 0);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+    c.globalCompositeOperation = 'destination-out'; c.fillStyle = g; c.fillRect(I.x0, I.y0, I.w, I.h); c.globalCompositeOperation = 'source-over';
+    s.cut = s.key; s.side = side;
+  }
+  return cv;
 }
 
 // ---------------------------------------------------------------- glows
@@ -391,14 +454,25 @@ export function glowSprite(rgb, r) {
 
 // Put a finished sprite down with its feet at (X, Y) (whole pixels), then its emissive glows, additively.
 // glow: strength of the accents' glow; wind: { k, rgb, r } a wind-up glow over the weapon (or the eyes).
-export function blitSprite(ctx, spr, X, Y, alpha = 1, glow = 0.55, wind = null) {
+// emA: how strongly the accents' own pixels are added again over the figure (by default from glow).
+export function blitSprite(ctx, spr, X, Y, alpha = 1, glow = 0.55, wind = null, emA = null) {
+  const I = spr.info;
+  if (!I || I.w <= 0 || alpha <= 0) return;
+  const dx = Math.round(X) - spr.ox, dy = Math.round(Y) - spr.oy, a0 = ctx.globalAlpha;
+  ctx.globalAlpha = a0 * alpha;
+  ctx.drawImage(spr.cv, I.x0, I.y0, I.w, I.h, dx + I.x0, dy + I.y0, I.w, I.h);
+  ctx.globalAlpha = a0;
+  blitAccents(ctx, spr, X, Y, alpha, glow, wind, emA);
+}
+// The additive part of blitSprite on its own: the accents' pixels again, their soft glows and the wind-up glow.
+export function blitAccents(ctx, spr, X, Y, alpha = 1, glow = 0.55, wind = null, emA = null) {
   const I = spr.info;
   if (!I || I.w <= 0 || alpha <= 0) return;
   const dx = Math.round(X) - spr.ox, dy = Math.round(Y) - spr.oy;
   const a0 = ctx.globalAlpha, op = ctx.globalCompositeOperation;
-  ctx.globalAlpha = a0 * alpha;
-  ctx.drawImage(spr.cv, I.x0, I.y0, I.w, I.h, dx + I.x0, dy + I.y0, I.w, I.h);
   ctx.globalCompositeOperation = 'lighter';
+  const ea = emA ?? Math.min(1, glow * 1.5);
+  if (I.em && ea > 0) { ctx.globalAlpha = a0 * alpha * Math.min(1, ea); ctx.drawImage(spr.em.cv, I.x0, I.y0, I.w, I.h, dx + I.x0, dy + I.y0, I.w, I.h); }
   if (glow > 0) for (const gl of I.glows) {
     const r = 3 + Math.min(7, Math.sqrt(gl.n) * 1.6);
     ctx.globalAlpha = a0 * alpha * glow;
