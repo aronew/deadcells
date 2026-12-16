@@ -354,14 +354,18 @@ export function drawHero(ctx, p, f) {
 //    passes (snap 0 and 1), and the outline and fill are added where the two differ.
 const XRAY = '#ffb347';
 const LW = 224, LH = 184, LOX = 112, LOY = 136;      // the layer, and where his feet go in it
+// the part of it the x-ray looks at: his body, not the full reach of a swing (a fifth of the area to composite)
+const XW = 96, XH = 84, XX = LOX - 48, XY = LOY - 76;
 const luma1 = (hex) => { const v = parseInt(hex.slice(1), 16); return luma8((v >> 16) & 255, (v >> 8) & 255, v & 255) / 255; };
 export const HERO_LIGHT = { mean: 0.42, floor: 0.36, maxLift: 0.3, band: 0.33 };
 export class HeroLayer {
   constructor() {
-    const mk = () => { const c = makeCanvas(LW, LH), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return [c, x]; };
-    [this.cv, this.cx] = mk(); [this.tmp, this.tx] = mk(); [this.ring, this.rx] = mk();
-    [this.s0, this.s0x] = mk(); [this.s1, this.s1x] = mk(); [this.xr, this.xx] = mk();
+    const mk = (w = LW, h = LH) => { const c = makeCanvas(w, h), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return [c, x]; };
+    [this.cv, this.cx] = mk(); [this.tmp, this.tx] = mk(); [this.ring, this.rx] = mk(XW, XH);
+    [this.s0, this.s0x] = mk(XW, XH); [this.s1, this.s1x] = mk(XW, XH); [this.xr, this.xx] = mk(XW, XH); [this.xt, this.xtx] = mk(XW, XH);
     this.on = false; this.bx = 0; this.by = 0; this.wx = 0; this.wy = 0;
+    // every sheet remapped now, at load (the art is in by the time the renderer is made), not mid-run
+    for (const n in HERO) heroSheet(n);
   }
   // light: { amb, key, dir, toon } at him from the room (his own light left out). over: he stands over another actor.
   draw(ac, p, f, light, over, drawFigure) {
@@ -389,16 +393,17 @@ export class HeroLayer {
     }
     c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
     ac.drawImage(this.cv, wx, wy);
-    // his outline: built every frame from the layer (body, gear and scarf); over another actor it is drawn at once
+    // his outline: built every frame from the layer round his body (with the gear and scarf in it); over another
+    // actor it is drawn at once
     const r = this.rx;
-    r.globalCompositeOperation = 'source-over'; r.globalAlpha = 1; r.clearRect(0, 0, LW, LH);
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) r.drawImage(this.cv, dx, dy);
-    r.globalCompositeOperation = 'source-in'; r.fillStyle = XRAY; r.fillRect(0, 0, LW, LH);
-    r.globalCompositeOperation = 'destination-out'; r.drawImage(this.cv, 0, 0);
+    r.globalCompositeOperation = 'source-over'; r.globalAlpha = 1; r.clearRect(0, 0, XW, XH);
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) r.drawImage(this.cv, XX - dx, XY - dy, XW, XH, 0, 0, XW, XH);
+    r.globalCompositeOperation = 'source-in'; r.fillStyle = XRAY; r.fillRect(0, 0, XW, XH);
+    r.globalCompositeOperation = 'destination-out'; r.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
     r.globalCompositeOperation = 'source-over';
     if (over) {
       const a0 = ac.globalAlpha, op = ac.globalCompositeOperation;
-      ac.globalCompositeOperation = 'source-atop'; ac.globalAlpha = 0.7; ac.drawImage(this.ring, wx, wy);
+      ac.globalCompositeOperation = 'source-atop'; ac.globalAlpha = 0.7; ac.drawImage(this.ring, wx + XX, wy + XY);
       ac.globalCompositeOperation = op; ac.globalAlpha = a0;
     }
     this.on = true; this.wx = wx; this.wy = wy;
@@ -410,32 +415,32 @@ export class HeroLayer {
     const x = i ? this.s1x : this.s0x;
     this.bx = this.wx - ox; this.by = this.wy - oy;
     x.globalCompositeOperation = 'copy'; x.globalAlpha = 1;
-    x.drawImage(cv, this.bx, this.by, LW, LH, 0, 0, LW, LH);
+    x.drawImage(cv, this.bx + XX, this.by + XY, XW, XH, 0, 0, XW, XH);
     x.globalCompositeOperation = 'source-over';
   }
   // where the two snaps differ over his outline or his body, add the outline (70%) and a fill (20%)
   xray(ctx) {
     if (!this.on) return;
     this.on = false;
-    const D = this.s1x, G = this.tx, X = this.xx, S = this.s0x;
-    // |after - before| (s1), as a grey of its luminosity (tmp), pushed 32x so any real change is white
+    const D = this.s1x, G = this.xtx, X = this.xx, S = this.s0x;
+    // |after - before| (s1), as a grey of its luminosity (xt), pushed 32x so any real change is white
     D.globalCompositeOperation = 'difference'; D.drawImage(this.s0, 0, 0);
-    G.globalCompositeOperation = 'source-over'; G.globalAlpha = 1; G.fillStyle = '#000000'; G.fillRect(0, 0, LW, LH);
+    G.globalCompositeOperation = 'source-over'; G.globalAlpha = 1; G.fillStyle = '#000000'; G.fillRect(0, 0, XW, XH);
     G.globalCompositeOperation = 'luminosity'; G.drawImage(this.s1, 0, 0);
     for (let i = 0; i < 5; i++) {
-      S.globalCompositeOperation = 'copy'; S.drawImage(this.tmp, 0, 0);
+      S.globalCompositeOperation = 'copy'; S.drawImage(this.xt, 0, 0);
       G.globalCompositeOperation = 'lighter'; G.drawImage(this.s0, 0, 0);
     }
     // the outline and the fill over black (his silhouette in s1 now), multiplied by that mask, added to the frame
-    D.globalCompositeOperation = 'copy'; D.drawImage(this.cv, 0, 0);
-    D.globalCompositeOperation = 'source-in'; D.fillStyle = XRAY; D.fillRect(0, 0, LW, LH);
-    X.globalCompositeOperation = 'source-over'; X.globalAlpha = 1; X.fillStyle = '#000000'; X.fillRect(0, 0, LW, LH);
+    D.globalCompositeOperation = 'copy'; D.drawImage(this.cv, XX, XY, XW, XH, 0, 0, XW, XH);
+    D.globalCompositeOperation = 'source-in'; D.fillStyle = XRAY; D.fillRect(0, 0, XW, XH);
+    X.globalCompositeOperation = 'source-over'; X.globalAlpha = 1; X.fillStyle = '#000000'; X.fillRect(0, 0, XW, XH);
     X.globalAlpha = 0.7; X.drawImage(this.ring, 0, 0);
     X.globalAlpha = 0.2; X.drawImage(this.s1, 0, 0);
-    X.globalAlpha = 1; X.globalCompositeOperation = 'multiply'; X.drawImage(this.tmp, 0, 0);
+    X.globalAlpha = 1; X.globalCompositeOperation = 'multiply'; X.drawImage(this.xt, 0, 0);
     for (const x of [D, G, X, S]) { x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; }
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1; ctx.drawImage(this.xr, this.bx, this.by);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1; ctx.drawImage(this.xr, this.bx + XX, this.by + XY);
     ctx.restore();
   }
 }

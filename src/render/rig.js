@@ -60,7 +60,7 @@ export const LOOKS = {
   tallow: { body: { thigh: 7, shin: 7, torso: 12, upper: 6.5, fore: 6.5, headR: 4.6, limbW: 3.6, torsoW: 11, neck: 0.5 }, cloth: '#9a8458', dark: '#62543a', skin: '#e8dcb8', trim: '#ffb040', hat: 'candle', eye: '#3a2a1a', accent: '#ffb040', outline: '#0c0a06', belly: 3 },
   chanter: { body: { ...BASE_BODY, torso: 12, limbW: 2.4 }, cloth: '#3d2a5e', dark: '#241838', skin: '#a89ac0', trim: '#c08aff', hat: 'cowl', hatColor: '#4a3470', eye: '#6a5a86', hands: '#c070ff', accent: '#c070ff', outline: '#08050e', robe: true },
   thrall: { body: { thigh: 9, shin: 9, torso: 15, upper: 9, fore: 9, headR: 4.2, limbW: 5.5, torsoW: 14, neck: 0 }, cloth: '#8a6a3a', dark: '#5a4424', skin: '#8a6a3a', trim: '#ff8a3a', hat: 'dome', hatColor: '#a8844a', eye: '#ffb060', accent: '#ff8a2a', outline: '#0c0804', scale: 1.6, furnace: true },
-  founder: { body: { thigh: 10, shin: 10, torso: 17, upper: 10, fore: 10, headR: 5, limbW: 6.5, torsoW: 17, neck: 0 }, cloth: '#5a4a44', dark: '#30262a', skin: '#c08a68', arms: '#b07a5a', bracer: '#3e2a1e', trim: '#ff8a3a', hat: 'bellhelm', hatColor: '#c08a3a', eye: '#ffd080', seam: '#ff9a3a', patina: '#5e9a84', outline: '#0c0704', scale: 1.9, boss: true, apron: '#6a4630', apronBig: true, furnace: true },
+  founder: { body: { thigh: 10, shin: 10, torso: 17, upper: 10, fore: 10, headR: 5, limbW: 6.5, torsoW: 17, neck: 0 }, cloth: '#5a3428', dark: '#3a3432', skin: '#c08a68', arms: '#b87c58', bracer: '#3e2a1e', trim: '#ff8a3a', hat: 'bellhelm', hatColor: '#c08a3a', eye: '#ffd080', seam: '#ff9a3a', patina: '#5e9a84', outline: '#0c0704', scale: 1.9, boss: true, apron: '#6a4630', apronBig: true, furnace: true },
   gaoler: { body: { thigh: 9, shin: 9, torso: 15, upper: 8, fore: 8, headR: 4.8, limbW: 5, torsoW: 13, neck: 0 }, cloth: '#3e4c5a', dark: '#26303a', skin: '#5a6874', trim: '#d8b45a', hat: 'helm', hatColor: '#7a8794', eye: '#ffd27a', visor: '#ffd27a', keys: '#d8b45a', plate: '#8a96a2', outline: '#06080b', scale: 1.85, boss: true },
   hierophant: { body: { thigh: 10, shin: 10, torso: 15, upper: 8, fore: 9, headR: 4.4, limbW: 3, torsoW: 9, neck: 2 }, cloth: '#1f2a52', dark: '#121a36', skin: '#d8d0c0', trim: '#ffd76a', hat: 'mitre', hatColor: '#e8e0d0', eye: '#9ec0ff', sigil: '#9ec0ff', stole: '#c8a24a', outline: '#05070e', scale: 1.7, boss: true, robe: true },
   tuner: { body: BASE_BODY, cloth: '#4a5a66', dark: '#2c3840', skin: '#c9b8a0', trim: '#58d6c9', hat: 'cowl', hatColor: '#34444e', eye: '#bff5ee', outline: '#07090d', robe: true },
@@ -829,10 +829,10 @@ export function renderCreature(spr, f, o = {}) {
 // down into a silhouette instead. The result is made once per look, wall level and way.
 // (a mob's mid tone falls below its lit colours: a third or more of it sits in the dark band, so the offsets
 // are set well past 0.25)
-const LIFT_KEYS = { cloth: 0.5, skin: 0.46, hatColor: 0.46, coat: 0.44, dark: 0.36, body: 0.5, wing: 0.44, membrane: 0.36, stalk: 0.38, back: 0.5, leg: 0.46, arms: 0.46, plate: 0.48 };
+const LIFT_KEYS = { cloth: 0.42, skin: 0.38, hatColor: 0.38, coat: 0.36, dark: 0.28, body: 0.42, wing: 0.36, membrane: 0.28, stalk: 0.3, back: 0.42, leg: 0.38, arms: 0.38, plate: 0.4 };
 const DROP_KEYS = { cloth: 0.36, skin: 0.34, hatColor: 0.34, coat: 0.36, dark: 0.4, body: 0.36, wing: 0.36, membrane: 0.4, stalk: 0.38, back: 0.32, leg: 0.34, arms: 0.36, plate: 0.34 };
 // above this wall luma a mob goes dark instead of pale (with a little hysteresis, so it does not flicker)
-export const DARKEN_AT = 0.4;
+export const DARKEN_AT = 0.37;
 const lifted = new WeakMap();
 function rgbHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255;
@@ -848,13 +848,14 @@ function hslRgb(h, s, l) {
   const f = (t) => { t = (t + 1) % 1; return 255 * (t < 1 / 6 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p); };
   return [f(h + 1 / 3), f(h), f(h - 1 / 3)];
 }
-export function liftColour(hex, minLuma) {
+export function liftColour(hex, minLuma, sk = 1.45, s0 = 0.06) {
   const c = hexToRgb(hex);
   if (lumaRGB(c[0], c[1], c[2]) >= minLuma) return hex;
-  const [h, s, l] = rgbHsl(c[0], c[1], c[2]);
+  // lighter, and more saturated with it, so a lifted colour stays a colour instead of going pastel
+  const [h, s, l] = rgbHsl(c[0], c[1], c[2]), s2 = Math.min(1, s * sk + s0);
   let lo = l, hi = 0.97;
-  for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2, v = hslRgb(h, Math.min(1, s * 1.15), m); if (lumaRGB(v[0], v[1], v[2]) < minLuma) lo = m; else hi = m; }
-  const v = hslRgb(h, Math.min(1, s * 1.15), hi);
+  for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2, v = hslRgb(h, s2, m); if (lumaRGB(v[0], v[1], v[2]) < minLuma) lo = m; else hi = m; }
+  const v = hslRgb(h, s2, hi);
   return rgbToHex(v[0], v[1], v[2]);
 }
 export function dropColour(hex, maxLuma) {
@@ -867,10 +868,12 @@ export function dropColour(hex, maxLuma) {
   return rgbToHex(v[0], v[1], v[2]);
 }
 // L's colours against a wall of luma W (quantised by the caller; null: the biome's painted wall, wallHex), pressed
-// dark when dark is set. A boss reads by its size: it keeps more of its own palette.
+// dark when dark is set. A boss reads by its size, its rim and its fill (the boss's draw): it keeps more of its
+// own palette, lifted only against the painted wall, so it does not change colour as it crosses the arena.
 export function biomeLook(L, wallHex, W = null, dark = false) {
+  if (L && L.boss) { W = null; dark = false; }
   if (!L || (W == null && !wallHex)) return L;
-  if (W == null) { const w = hexToRgb(wallHex); W = lumaRGB(w[0], w[1], w[2]); dark = false; }
+  if (W == null) { const w = hexToRgb(wallHex); W = lumaRGB(w[0], w[1], w[2]) / 1.25; dark = false; }
   let m = lifted.get(L);
   if (!m) { m = new Map(); lifted.set(L, m); }
   const k = (dark ? 'd' : 'l') + Math.round(W * 100);
@@ -878,7 +881,7 @@ export function biomeLook(L, wallHex, W = null, dark = false) {
   if (!v) {
     v = { ...L }; const kk = L.boss ? 0.55 : 1;
     if (dark) { for (const c in DROP_KEYS) if (typeof L[c] === 'string' && !FIXED.has(L[c])) v[c] = dropColour(L[c], Math.max(0.05, W - DROP_KEYS[c] * kk)); }
-    else for (const c in LIFT_KEYS) if (typeof L[c] === 'string' && !FIXED.has(L[c])) v[c] = liftColour(L[c], Math.min(0.86, W + LIFT_KEYS[c] * kk));
+    else for (const c in LIFT_KEYS) if (typeof L[c] === 'string' && !FIXED.has(L[c])) v[c] = liftColour(L[c], Math.min(0.88, W * 1.25 + LIFT_KEYS[c] * kk), L.boss ? 1.15 : 1.45, L.boss ? 0 : 0.06);
     m.set(k, v);
   }
   return v;
@@ -917,7 +920,12 @@ export class WallProbe {
 }
 
 // Materials with a ramp of their own: bronze takes a hot gold highlight, worked leather a warm brown one.
-const FIXED = new Set(['#c08a3a', '#6a4630', '#c09040']);
+// The Bellfounder's: a scorched red-brown work shirt, bare smith's arms that take the furnace light warm, and
+// charcoal breeches.
+const FIXED = new Set(['#c08a3a', '#6a4630', '#c09040', '#5a3428', '#b87c58', '#3a3432']);
 setRamp('#c08a3a', '#ffe2a0', '#cc9040', '#83521f', '#4a2a12');
 setRamp('#c09040', '#ffe6a8', '#d09a48', '#8a5a26', '#4e2e14');
 setRamp('#6a4630', '#a2704a', '#6c4832', '#45291c', '#2a1810');
+setRamp('#5a3428', '#a8603e', '#62392a', '#3a2019', '#1f110d');
+setRamp('#b87c58', '#ffc690', '#bc7e58', '#7c4a32', '#4a2a1c');
+setRamp('#3a3432', '#7e726a', '#3e3836', '#262224', '#141112');

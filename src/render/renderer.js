@@ -256,9 +256,12 @@ export class Renderer {
     // right behind it as drawn so far (its colours keep 0.25 from it)
     const wp = this.wallProbe, lg = this.lighting;
     wp.sample(this.cv, ox, oy);
+    const others = this.mobLights || (this.mobLights = []);
     for (const e of g.enemies) {
       if (!vis(e) || e.dead) continue;
-      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = e.lq = lightAt(lg.S, LS, e.x, cy, amb);
+      // (its own light, the accent's or an elite's, does not count as the one it is lit by)
+      others.length = 0; for (const l of LS) if (l.owner !== e) others.push(l);
+      const cy = e.y - e.h / 2, amb = lg.ambientAt(e.x, cy), q = e.lq = lightAt(lg.S, others, e.x, cy, amb);
       q.open = amb >= 0.95;
       const top = e.def.brain === 'ceiling' ? e.anchorY : e.y - (e.drawH || e.h), bot = e.def.brain === 'ceiling' ? e.anchorY + 30 : e.y - 2;
       const W = wp.at(e.x - e.w / 2 - 3, top - 4, e.x + e.w / 2 + 3, bot);
@@ -431,11 +434,11 @@ export class Renderer {
       else if (c.type === 'gem') push({ x: c.x, y: c.y - 8, r: 11 * T, i: 1, color: '#ffd76a' });
     }
     // lights that ride on actors follow with a speed-scaled lerp and fade x0.97 a frame once it dies
-    const want = (e, x, y, r, i, color, cast, bloom, depth) => {
+    const want = (e, x, y, r, i, color, cast, bloom, depth, rim) => {
       let st = this.entLights.get(e);
       if (!st) { st = { x, y, a: 1 }; this.entLights.set(e, st); }
       const k = clamp(0.3 + Math.hypot(e.vx || 0, e.vy || 0) / 400, 0.3, 1);
-      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.bloom = bloom; st.depth = depth; st.seen = this.frameNo;
+      st.x += (x - st.x) * k; st.y += (y - st.y) * k; st.a = 1; st.r = r; st.i = i; st.color = color; st.cast = cast; st.bloom = bloom; st.depth = depth; st.rim = rim; st.seen = this.frameNo;
     };
     this.frameNo = (this.frameNo || 0) + 1;
     for (const e of g.enemies) {
@@ -445,15 +448,16 @@ export class Renderer {
       else if (e.def.boss) want(e, e.x, e.y - e.h / 2, 150, e.enraged ? 1.6 : 1, e.type === 'founder' ? '#ff8a3a' : e.type === 'gaoler' ? '#ffd27a' : '#9ec0ff');
       // every other mob: the kit's entity light (5 cells, 1), tinted to its accent and riding on it. It sits on
       // the mob, well in front of the wall (depth 0.1), so it tints the wall behind in a soft pool instead of
-      // lighting it up to the mob's own tones (which would undo the mob's contrast floor)
-      else if (e.accent) want(e, e.glowX ?? e.x, e.glowY ?? e.y - e.h * 0.8, LIGHT.entity.r, LIGHT.entity.i, e.accent, false, false, 0.1);
+      // lighting it up to the mob's own tones (which would undo the mob's contrast floor); a glow, not a lamp, it
+      // puts no rim on the actors round it
+      else if (e.accent) want(e, e.glowX ?? e.x, e.glowY ?? e.y - e.h * 0.8, LIGHT.entity.r, LIGHT.entity.i, e.accent, false, false, 0.1, false);
     }
     // the hero's own light: 250 px, intensity 1, shadows cut every frame
     // (it lights the walls around him, but is left out of the bloom: no wash follows him about)
     if (!g.hidePlayer && !p.dead) want(p, p.x, p.y - 20, KIT.light.hero.r, KIT.light.hero.i, mixHex(g.palette.torch, '#ffffff', 0.5), true, false);
     for (const [e, st] of this.entLights) {
       if (st.seen !== this.frameNo) { st.a *= LIGHT.deathFade; if (st.a < 0.02) { this.entLights.delete(e); continue; } }
-      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, depth: st.depth, owner: e });
+      push({ x: st.x, y: st.y, r: st.r, i: st.i * st.a, color: st.color, cast: !!st.cast, bloom: st.bloom, depth: st.depth, rim: st.rim, owner: e });
     }
     // shots: 5 cells, 1.2
     for (const s of g.projectiles) if (s.glow && vis(s)) push({ x: s.x, y: s.y, r: LIGHT.projectile.r, i: LIGHT.projectile.i, color: s.color });
