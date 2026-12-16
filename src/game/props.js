@@ -16,8 +16,15 @@ const LAMPS = { order: ['hang', 'wall', 'floor'], hang: 'lantern', wall: 'torch'
 const TREASURE_LAMPS = { order: ['wall', 'floor', 'hang'], hang: 'torch', wall: 'torch', floor: 'torch' };
 // the boss arena's furnace mouths (decor pass): braziers on its floor at either end
 const FURNACE_LAMPS = { order: ['floor', 'wall', 'hang'], hang: 'brazier', wall: 'brazier', floor: 'brazier' };
+const FURNACE_TINT = '#ff8a3a';
 // a lantern on a post out in the open (decor pass, a biome's outdoorLanterns)
 const POST_LAMPS = { order: ['floor'], floor: 'lantern' };
+// a chandelier's lights: its five candles (60 px, 1 each, 8 px apart along the ring) and a fill 40 px below
+// (160 px, 0.8) for the room, in place of one candle-sized lamp at its middle. (The candles hang close to the
+// wall, depth 0.85: at the lamps' usual depth a light this small would not reach it.)
+const CHANDELIER = { dx: [-16, -8, 0, 8, 16], candle: { r: 60, i: 1, depth: 0.85 }, fill: { r: 160, i: 0.8, dy: 40 } };
+// a chest's light, at its lid
+const CHEST_LIGHT = { r: 90, i: 1.5 };
 
 // Small picture of an item, centred on (x, y). Used in the world and on the HUD.
 export function drawItemIcon(ctx, item, x, y, s = 1) {
@@ -189,7 +196,8 @@ const PROP_TYPES = {
   torch: {
     init: (p, s, g) => {
       const L = g.level, V = (L.biomeDef && L.biomeDef.visuals) || {};
-      p.color = V.warm || g.palette.torch;
+      // (a boss arena's furnace mouth burns the furnace's orange, #ff8a3a, whatever the biome's lamps)
+      p.color = s.kit === 'furnace' ? FURNACE_TINT : V.warm || g.palette.torch;
       p.phase = s.phase ?? (p.x * 0.37 + p.y * 0.11) % TAU; p.flick = s.flicker ?? true; p.seed = (p.x * 0.13 + p.y * 0.07) % 10; p.dim = s.dim ?? 1;
       const lamps = s.kit === 'treasure' ? TREASURE_LAMPS : s.kit === 'furnace' ? FURNACE_LAMPS : s.kit === 'post' ? POST_LAMPS : (V.lamps || LAMPS);
       // what the marker could be fixed to
@@ -253,7 +261,17 @@ const PROP_TYPES = {
     },
     light: (p) => {
       const P = p.preset;   // (a lamp the decor pass turned down, as in a boss arena, gives dim x its light)
-      return { x: p.fx, y: p.fy, r: P.r, color: p.color, i: (p.flick ? flicker(P.i, p.t, p.phase) : P.i) * p.dim, cast: true, flame: true };
+      const i = (p.flick ? flicker(P.i, p.t, p.phase) : P.i) * p.dim, k = i / P.i;
+      // a chandelier is its five candles, each a small light of its own (so the shadows round it are soft, the
+      // spread of the ring their penumbra), and a wide fill below it that lights the room
+      if (p.lamp === 'chandelier') {
+        const C = CHANDELIER, keys = p.lightKeys || (p.lightKeys = C.dx.map(() => ({})).concat([{}])), out = [];
+        // (one bloom core, on the middle candle: five in a row made a white blot)
+        for (let j = 0; j < C.dx.length; j++) out.push({ x: p.fx + C.dx[j], y: p.fy, r: C.candle.r, color: p.color, i: C.candle.i * k, cast: true, flame: !C.dx[j], key: keys[j], depth: C.candle.depth });
+        out.push({ x: p.fx, y: p.fy + C.fill.dy, r: C.fill.r, color: p.color, i: C.fill.i * k, cast: true, key: keys[C.dx.length], bloom: false, rim: false });
+        return out;
+      }
+      return { x: p.fx, y: p.fy, r: P.r, color: p.color, i, cast: true, flame: true };
     },
   },
   // Candles at a ladder's foot (the kit: 96 px apart): a few stubs on a dish, 115 px, intensity 4.
@@ -664,7 +682,13 @@ const PROP_TYPES = {
     },
     prompt: (p) => (p.opened ? null : p.cursed ? 'Open the cursed chest' : 'Open'),
     interact: (p, g) => g.openChest(p),
-    light: (p) => (p.opened ? null : { x: p.x, y: p.y - (p.grand ? 30 : 8), r: p.grand ? 84 : 64, color: p.cursed ? '#ff5a8a' : '#e0a83a', i: 1.4 }),
+    // the chest's light, at its lid (the kit: 90 px, 1.5; a cursed chest keeps its small pink glow)
+    light: (p) => {
+      if (p.opened) return null;
+      if (p.cursed) return { x: p.x, y: p.y - 8, r: 64, color: '#ff5a8a', i: 1.4 };
+      const A = p.grand ? grandChestArt() : null;
+      return { x: p.x, y: p.y - (A ? A.plinthH + A.closedH - 12 : 12), r: CHEST_LIGHT.r, color: '#e0a83a', i: CHEST_LIGHT.i };
+    },
   },
   // A biome's own fixture (decor pass, world/decor.js DRESS): a picture from render/dress.js on the props
   // layer, lit by the scene, under the actors. Some drip; a crucible glows.

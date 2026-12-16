@@ -15,6 +15,7 @@ import { hasAffix } from './items.js';
 import { SCALE, BREACH } from './scaling.js';
 import { diffStep } from '../world/world.js';
 import { LOOKS, basePose, poseIdle, poseRun, poseAir, poseHurt, poseStunned, poseSwing, poseCast, poseThrow, figureBox, renderFigure, renderCreature, biomeLook, CREATURES, DARKEN_AT } from '../render/rig.js';
+import { mobLook, bodyLuma, keyFactor, wallShift } from '../render/mobtone.js';
 import { makeSprite, blitSprite, blitAccents, blitOutline, silhouette, sideFill, packHex } from '../render/pixel.js';
 import { bossBody } from '../render/bossrig.js';
 import { dropResonance, dropFood, dropBlueprint } from './entities.js';
@@ -784,7 +785,8 @@ export class Enemy {
     const eliteLine = this.elite && !this.dead && !flash && !outline ? (def.look && (redLook(LOOKS[def.look].cloth) || redLook(LOOKS[def.look].trim)) ? ELITE_LINE_RED : ELITE_LINE) : 0;
     // the light it stands in (the renderer's measure, this frame): the dark band goes on the side away from the key
     // light, or over most of each part when no key light reaches it (not out in the open daylight)
-    const lq = this.lq, lit = lq && lq.key >= 0.25 ? lq.dir : 0, unlit = !!lq && lq.key < 0.25 && !lq.open;
+    // (no key light: the band goes on the side it faces away from, never over the whole of it)
+    const lq = this.lq, lit = lq && lq.key >= 0.25 ? lq.dir : 0;
     const Wq = this.wallLevel(), dk = !!this.darkLook;
     // a boss struck: three frames (at 30 Hz) of recoil, away from the hero, 3, 2 then 1 px, the body knocked back with it
     let rk = -1;
@@ -792,12 +794,18 @@ export class Enemy {
       if (this.recFor !== this.hitFrame) { this.recFor = this.hitFrame; this.recDir = Math.sign(this.x - g.player.x) || -this.facing; }
       rk = hitAge >> 1;
     }
+    // its colours: its own palette in every room (mobtone.js), x the key light it stands in, a little lighter or
+    // darker to keep clear of the wall behind it; a boss keeps its own (biomeLook)
+    const kf = lq ? keyFactor(lq.key) : 1, own = def.brain === 'flyer' ? CREATURES.gloomwing : def.brain === 'ceiling' ? CREATURES.spitter : !def.look ? CREATURES.skitter : LOOKS[def.look];
+    let ws = 0;
+    if (own && !own.boss) [ws, this.toneSide] = wallShift(Wq, bodyLuma(own, kf), this.toneSide);
+    const look = (L) => (L && L.boss ? biomeLook(L, wall, Wq, dk) : mobLook(L, ws, kf));
     const spr = this.spr || (this.spr = (() => { const b = this.spriteBox(); return makeSprite(b.W, b.H, b.ox, b.oy); })());
     const key = ((this.t * 30) | 0) + '|' + this.facing + '|' + ((flash * 8) | 0) + flashColor + (outline || '') + '|' + (A ? A.a.id + (A.released ? 'r' : 'w') : '') + '|'
       + (this.dead ? 'd' : '') + (this.stun > 0 ? 's' : '') + (this.staggerT > 0 ? 'g' : '') + (frozen ? 'f' : '') + (this.onGround ? 'o' : '') + (this.shieldGone ? 'x' : '') + (this.guardFlash > 0 ? 'b' : '')
-      + '|' + lit + (unlit ? 'u' : '') + Wq + (dk ? 'k' : '') + (eliteLine ? 'E' : '') + (rk >= 0 ? 'R' + rk : '');
+      + '|' + lit + '|' + kf + '|' + ws + '|' + Wq + (dk ? 'k' : '') + (eliteLine ? 'E' : '') + (rk >= 0 ? 'R' + rk : '');
     const wall = this.wallHex(g);
-    const fo = { outline, windK, windColor: windRGB, flashAmt, light: lit, dark: unlit, olLayer: eliteLine };
+    const fo = { outline, windK, windColor: windRGB, flashAmt, light: lit, dark: false, olLayer: eliteLine };
     this.celBaked = !!lq;
     let ax = this.x, ay = this.y;
     if (def.brain === 'flyer') ay = this.y - 6; else if (def.brain === 'ceiling') ay = this.anchorY;
@@ -810,13 +818,13 @@ export class Enemy {
       else if (def.brain === 'ceiling') this.drawH = this.h;
       else if (!def.look) this.drawH = Math.round(Math.max(this.h, 10 * this.scale));
       if (def.brain === 'flyer') {
-        renderCreature(spr, { kind: 'gloomwing', facing: this.facing, t: this.t, look: biomeLook(CREATURES.gloomwing, wall, Wq, dk), scale: this.scale, flash, flashColor, fast: !!A, eye: windK > 0 ? '#ff5a4a' : undefined }, fo);
+        renderCreature(spr, { kind: 'gloomwing', facing: this.facing, t: this.t, look: look(CREATURES.gloomwing), scale: this.scale, flash, flashColor, fast: !!A, eye: windK > 0 ? '#ff5a4a' : undefined }, fo);
       } else if (def.brain === 'ceiling') {
-        renderCreature(spr, { kind: 'spitter', facing: 1, t: this.t, look: biomeLook(CREATURES.spitter, wall, Wq, dk), scale: this.scale, flash, flashColor, aim: this.aim || 0, puff: windK }, fo);
+        renderCreature(spr, { kind: 'spitter', facing: 1, t: this.t, look: look(CREATURES.spitter), scale: this.scale, flash, flashColor, aim: this.aim || 0, puff: windK }, fo);
       } else if (!def.look) {
-        renderCreature(spr, { kind: 'skitter', facing: this.facing, t: this.t, look: biomeLook(CREATURES.skitter, wall, Wq, dk), scale: this.scale, flash, flashColor, moving: Math.abs(this.vx) > 10, air: !this.onGround, crouch: A && A.t < A.a.windup ? A.t / A.a.windup : 0 }, fo);
+        renderCreature(spr, { kind: 'skitter', facing: this.facing, t: this.t, look: look(CREATURES.skitter), scale: this.scale, flash, flashColor, moving: Math.abs(this.vx) > 10, air: !this.onGround, crouch: A && A.t < A.a.windup ? A.t / A.a.windup : 0 }, fo);
       } else {
-        const L = biomeLook(LOOKS[def.look], wall, Wq, dk);
+        const L = look(LOOKS[def.look]);
         const pz = this.pose(L);
         // a boss's whole body over its moves, its breath and its recoil (bossrig.js), and what trails behind it
         if (def.boss && !frozen) bossBody(L, pz, { A: this.dead ? null : A, t: this.t, rec: rk, recDir: rk >= 0 ? this.recDir * this.facing : 0 });
