@@ -38,20 +38,22 @@ function lightSprite(color) {
   return c;
 }
 
-// A long strip of soft smoke, made once; tinted pale so the backdrop's colour shows through it.
+// A long strip of soft smoke, made once; tinted pale so the backdrop's colour shows through it. Billows
+// of several sizes, densest along the floor, thinning into wisps above.
+const SMOKE_H = 34;
 function makeSmoke(tint) {
-  const c = makeCanvas(256, 22), x = c.getContext('2d');
-  for (let k = 0; k < 40; k++) {
-    const cx = (k * 97) % 256, cy = 13 + ((k * 37) % 7), r = 8 + ((k * 53) % 9);
+  const c = makeCanvas(256, SMOKE_H), x = c.getContext('2d');
+  for (let k = 0; k < 64; k++) {
+    const cx = (k * 97 + (k >> 3) * 13) % 256, big = k % 5 === 0, cy = SMOKE_H - 8 - ((k * 37) % (big ? 9 : 6)), r = big ? 13 + ((k * 53) % 7) : 6 + ((k * 53) % 8);
     for (const dx of [-256, 0, 256]) {
       const g = x.createRadialGradient(cx + dx, cy, 1, cx + dx, cy, r);
-      g.addColorStop(0, 'rgba(230,236,255,0.35)'); g.addColorStop(1, 'rgba(230,236,255,0)');
+      g.addColorStop(0, `rgba(230,236,255,${big ? 0.3 : 0.4})`); g.addColorStop(1, 'rgba(230,236,255,0)');
       x.fillStyle = g; x.fillRect(cx + dx - r, cy - r, r * 2, r * 2);
     }
   }
-  const m = x.createLinearGradient(0, 0, 0, 22); m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(0.6, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0.6)');
-  x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, 256, 22);
-  x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.7; x.fillStyle = tint; x.fillRect(0, 0, 256, 22);
+  const m = x.createLinearGradient(0, 0, 0, SMOKE_H); m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(0.55, 'rgba(0,0,0,0.85)'); m.addColorStop(0.85, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0.7)');
+  x.globalCompositeOperation = 'destination-in'; x.fillStyle = m; x.fillRect(0, 0, 256, SMOKE_H);
+  x.globalCompositeOperation = 'source-atop'; x.globalAlpha = 0.7; x.fillStyle = tint; x.fillRect(0, 0, 256, SMOKE_H);
   return c;
 }
 
@@ -78,13 +80,15 @@ export class Renderer {
     const pal = g.palette;
     this.terrain = new Terrain(g.level, pal);
     this.bg = new Background(g.level.biomeDef, RW, RH);
-    this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc');
+    this.motes = new Ambience(pal.motes, pal.motes === 'embers' ? '#ffb060' : pal.motes === 'spores' ? '#b8ff8a' : pal.motes === 'feathers' ? '#e8d8c8' : '#b8c4dc',
+      { level: g.level, glow: pal.glow, rain: g.level.outdoor && this.bg.weather === 'storm' });
     // the decor pass's lights (room lights, cliff-edge highlights, overhangs, water), filed by 256-px cell
     const D = g.level.decor;
     this.decLights = new Map();
     if (D) for (const l of D.lights) { const k = ((l.x / 256) | 0) + ',' + ((l.y / 256) | 0); if (!this.decLights.has(k)) this.decLights.set(k, []); this.decLights.get(k).push(l); }
     this.smoke = D ? D.smoke : [];
     this.water = D ? D.water : [];
+    this.puddles = D && D.puddles ? D.puddles : [];
     this.smokeTex = makeSmoke(mixHex(pal.haze, '#ffffff', 0.35));
     this.critters = new Critters(D);
     this.windows = new WindowLight(g.level, pal, this.terrain, this.bg);
@@ -274,11 +278,7 @@ export class Renderer {
     this.windows.drawShafts(ctx, ox, oy, RW, RH, time);
 
     // ---- drifting motes: in the air, so the rock in front hides them
-    if (this.motes) {
-      ctx.fillStyle = this.motes.color;
-      for (const m of this.motes.p) { ctx.globalAlpha = m.a * 0.7; ctx.fillRect(Math.round(m.x - this.cam.x * m.z), Math.round(m.y - this.cam.y * m.z), Math.ceil(m.size), Math.ceil(m.size)); }
-      ctx.globalAlpha = 1;
-    }
+    if (this.motes) this.motes.draw(ctx, this.cam, RW, RH);
     // ---- effects
     ctx.save(); ctx.translate(-ox, -oy);
     for (const q of fx.parts) {
@@ -475,23 +475,53 @@ export class Renderer {
         }
       }
     }
+    // shallow standing water in the floor's hollows (decor puddles): a body over the floor's lip, the same
+    // four drifting surface layers, thinning at the ends where it laps the rock
+    for (const q of this.puddles) {
+      const x0 = q.x0 * T - ox, x1 = (q.x1 + 1) * T - ox, fy = q.y * T - oy, top = fy - q.depth;
+      if (x1 < 0 || x0 > RW || top > RH || fy + 4 < 0) continue;
+      ctx.globalAlpha = 0.42; ctx.fillStyle = color; ctx.fillRect(x0, top + 1, x1 - x0, fy + 3 - top);
+      for (let k = 0; k < 4; k++) {
+        const scroll = -0.15 * tick * (1 + k * 0.35), wob = Math.sin(time * (0.9 + k * 0.4) + k * 1.7 + q.ph) * 4;
+        ctx.fillStyle = k === 0 ? lite : color;
+        for (let i = 0; i < x1 - x0; i += 2) {
+          const end = Math.min(i, x1 - x0 - i), fade = Math.min(1, end / 6);
+          const wx = x0 + ox + i + scroll + wob, h = k * 1.2 + Math.sin(wx * (0.09 + k * 0.03) + k) * 1.1;
+          ctx.globalAlpha = 0.6 / (1 + k * 0.6) * fade;
+          ctx.fillRect(x0 + i, Math.round(top + Math.max(0, h)), 2, k === 0 ? 1 : 2);
+        }
+      }
+    }
     ctx.globalAlpha = 1;
   }
 
-  // One stretched, tinted cloud strip along each floor run of four cells or more.
+  // Ground smoke along each floor run of four cells or more (the kit's 0.25-0.4): two sheets of the cloud
+  // strip drifting at their own speeds, the nearer one lower and slower, so the haze rolls.
   drawSmoke(ctx, ox, oy, time) {
-    const tex = this.smokeTex, tw = tex.width;
-    ctx.globalAlpha = 0.16;
+    const tex = this.smokeTex, tw = tex.width, th = tex.height;
     for (const s of this.smoke) {
       const x = s.x * T - ox, y = (s.y + 1) * T - oy, w = s.w * T;
-      if (x > RW || x + w < 0 || y < -20 || y - 24 > RH) continue;
-      const off = ((time * 7 + s.ph * 40) % tw + tw) % tw;
-      for (let k = 0; k < w; k += tw) {
-        const ww = Math.min(tw, w - k);
-        const a = Math.min(ww, tw - off);
-        ctx.drawImage(tex, off, 0, a, tex.height, x + k, y - tex.height + 4, a, tex.height);
-        if (a < ww) ctx.drawImage(tex, 0, 0, ww - a, tex.height, x + k + a, y - tex.height + 4, ww - a, tex.height);
+      if (x > RW || x + w < 0 || y < -20 || y - th - 6 > RH) continue;
+      // the strip is laid on its own canvas and feathered at both ends, so a run never ends in a hard edge
+      const sc = this.smokeCv || (this.smokeCv = makeCanvas(RW + 64, th + 6)), sx = sc.getContext('2d'), cw = Math.min(w, sc.width), sx0 = Math.max(x, -32);
+      const vis = Math.min(cw, x + w - sx0);
+      if (vis <= 0) continue;
+      sx.globalCompositeOperation = 'source-over'; sx.clearRect(0, 0, sc.width, sc.height);
+      for (let j = 0; j < 2; j++) {
+        sx.globalAlpha = j ? 0.14 / 0.2 : 1;
+        const off = ((time * (j ? -11 : 6) + s.ph * 40 + j * 97 + (sx0 - x)) % tw + tw) % tw, by = 5 - j * 5;
+        for (let k = 0; k < vis; k += tw) {
+          const ww = Math.min(tw, vis - k);
+          const a = Math.min(ww, tw - off);
+          sx.drawImage(tex, off, 0, a, th, k, by, a, th);
+          if (a < ww) sx.drawImage(tex, 0, 0, ww - a, th, k + a, by, ww - a, th);
+        }
       }
+      sx.globalAlpha = 1; sx.globalCompositeOperation = 'destination-in';
+      const fade = Math.min(28, w / 3), g = sx.createLinearGradient(x - sx0, 0, x - sx0 + w, 0);
+      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(fade / w, 'rgba(0,0,0,1)'); g.addColorStop(1 - fade / w, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      sx.fillStyle = g; sx.fillRect(0, 0, vis, sc.height);
+      ctx.globalAlpha = 0.2; ctx.drawImage(sc, 0, 0, vis, th + 5, sx0, y - th - 1, vis, th + 5);
     }
     ctx.globalAlpha = 1;
   }

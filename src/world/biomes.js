@@ -450,21 +450,22 @@ for (const b of Object.values(BIOMES)) if (!b.rest && !b.boss && b.depth > 0) b.
 // Level dressing per biome (src/world/decor.js), inside the kit's measured ranges: floor junk density
 // (p25-p75 0.45-0.8), wall junk density (0.25-0.5), vegetation (0-0.45, up to 0.9), floor stamps (0.7-1),
 // the wall-stamp noise threshold (0.34 base, 0.5-1 per biome), the junk mode, weather, and holeEvery: the
-// back wall is broken open in every nth combat room (every one when unset).
+// back wall is broken open in every nth combat room (every one when unset); puddles: shallow standing
+// water in the floor's hollows (a picture only); windows: a high window per room for the god rays.
 const VISUALS = {
   undercroft: { holeEvery: 2, floorJunk: 0.6, wallJunk: 0.22, vegetation: 0.3, floorStamps: 1, wallStamp: 0.34 },
   rookery: { floorJunk: 0.45, wallJunk: 0.14, vegetation: 0.45, floorStamps: 1, wallStamp: 0.34, junkMode: 'insideOutside' },
-  sump: { floorJunk: 0.5, wallJunk: 0.22, vegetation: 0.6, floorStamps: 1, wallStamp: 0.34 },
+  sump: { floorJunk: 0.5, wallJunk: 0.22, vegetation: 0.6, floorStamps: 1, wallStamp: 0.34, puddles: true },
   founder: { floorJunk: 0.45, wallJunk: 0.14, vegetation: 0, floorStamps: 0.7, wallStamp: 0.34 },
   foundry: { floorJunk: 0.8, wallJunk: 0.28, vegetation: 0.05, floorStamps: 0.7, wallStamp: 0.34 },
   reliquary: { floorJunk: 0.6, wallJunk: 0.28, vegetation: 0.15, floorStamps: 0.85, wallStamp: 0.34 },
   chandlery: { floorJunk: 0.75, wallJunk: 0.25, vegetation: 0.05, floorStamps: 0.8, wallStamp: 0.34 },
   gallows: { floorJunk: 0.45, wallJunk: 0.14, vegetation: 0.35, floorStamps: 1, wallStamp: 0.34, junkMode: 'insideOutside' },
-  weir: { floorJunk: 0.5, wallJunk: 0.22, vegetation: 0.5, floorStamps: 1, wallStamp: 0.34 },
-  scriptorium: { floorJunk: 0.7, wallJunk: 0.28, vegetation: 0.1, floorStamps: 0.85, wallStamp: 0.34 },
+  weir: { floorJunk: 0.5, wallJunk: 0.22, vegetation: 0.5, floorStamps: 1, wallStamp: 0.34, puddles: true },
+  scriptorium: { floorJunk: 0.7, wallJunk: 0.28, vegetation: 0.1, floorStamps: 0.85, wallStamp: 0.34, windows: true },
   gaol: { holeEvery: 2, floorJunk: 0.45, wallJunk: 0.17, vegetation: 0, floorStamps: 0.7, wallStamp: 0.34 },
-  bellframe: { floorJunk: 0.55, wallJunk: 0.19, vegetation: 0.1, floorStamps: 0.8, wallStamp: 0.34 },
-  crown: { floorJunk: 0.45, wallJunk: 0.14, vegetation: 0.2, floorStamps: 1, wallStamp: 0.34, junkMode: 'insideOutside', weather: 'storm' },
+  bellframe: { floorJunk: 0.55, wallJunk: 0.19, vegetation: 0.1, floorStamps: 0.8, wallStamp: 0.34, windows: true },
+  crown: { floorJunk: 0.45, wallJunk: 0.14, vegetation: 0.2, floorStamps: 1, wallStamp: 0.34, junkMode: 'insideOutside', weather: 'storm', windows: true },
   lull: { floorJunk: 0.45, wallJunk: 0.14, vegetation: 0.45, floorStamps: 1, wallStamp: 0.34 },
 };
 for (const [id, v] of Object.entries(VISUALS)) if (BIOMES[id]) BIOMES[id].visuals = v;

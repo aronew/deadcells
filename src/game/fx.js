@@ -1,7 +1,7 @@
 // Transient effects: particles, slash arcs, blade trails, impact flashes, rings, floating numbers,
 // camera shake, hit-stop.
 import { TAU, rnd, rndSign, clamp } from '../core/util.js';
-import { T, isSolidTile } from '../world/tiles.js';
+import { T, isSolidTile, F_BACK } from '../world/tiles.js';
 
 const MAX_PARTICLES = 900;
 
@@ -94,11 +94,20 @@ export class Fx {
   }
 }
 
-// Ambient motes drifting through the view (dust, embers, spores, feathers).
+// The air of a biome: motes drifting on planes around the play (dust, spores, feathers, or embers rising
+// and flickering, added onto the scene), a few big soft lens-dust discs on a plane right by the camera,
+// and rain in a storm, falling only where there is open sky above (each screen column stops at the
+// first rock or roofed back wall), so it never falls inside a room.
+const AIR = { dust: 90, spores: 70, feathers: 22, embers: 120 };
+const sprite = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); return c; };
 export class Ambience {
-  constructor(kind, color) { this.kind = kind; this.color = color; this.p = []; }
+  constructor(kind, color, opts = {}) {
+    this.kind = kind; this.color = color; this.p = []; this.bokeh = [];
+    this.level = opts.level || null; this.rain = opts.rain ? [] : null; this.glow = opts.glow || color;
+    this.floor = null; this.disc = null;
+  }
   update(dt, cam, vw, vh) {
-    const want = this.kind === 'embers' ? 46 : this.kind === 'feathers' ? 14 : 34;
+    const want = AIR[this.kind] || 60;
     while (this.p.length < want) this.p.push(this.spawn(cam, vw, vh, true));
     for (const m of this.p) {
       m.t += dt;
@@ -106,18 +115,97 @@ export class Ambience {
       const sx = m.x - cam.x * m.z, sy = m.y - cam.y * m.z;
       if (sx < -20 || sx > vw + 20 || sy < -20 || sy > vh + 20) Object.assign(m, this.spawn(cam, vw, vh, false));
     }
+    // lens dust: slow, big, nearly transparent, on a plane 1.3-1.7 times nearer than the play
+    const wantB = this.kind === 'feathers' ? 4 : 8;
+    while (this.bokeh.length < wantB) this.bokeh.push(this.spawnBokeh(cam, vw, vh, true));
+    for (const b of this.bokeh) {
+      b.t += dt; b.x += (b.vx + Math.sin(b.t * b.f) * 2) * dt; b.y += b.vy * dt;
+      const sx = b.x - cam.x * b.z, sy = b.y - cam.y * b.z;
+      if (sx < -40 || sx > vw + 40 || sy < -40 || sy > vh + 40) Object.assign(b, this.spawnBokeh(cam, vw, vh, false));
+    }
+    if (this.rain) {
+      while (this.rain.length < 140) this.rain.push(this.spawnRain(cam, vw, vh, true));
+      for (const r of this.rain) {
+        r.x += r.vx * dt; r.y += r.vy * dt;
+        const sx = r.x - cam.x * r.z, sy = r.y - cam.y * r.z;
+        if (sy > vh + 12 || sx < -30 || sx > vw + 30) Object.assign(r, this.spawnRain(cam, vw, vh, false));
+      }
+    }
   }
   spawn(cam, vw, vh, anywhere) {
     const z = rnd(0.6, 1.15);
     const k = this.kind;
-    const m = { z, t: rnd(0, 10), f: rnd(0.5, 2), sway: rnd(4, 14), size: rnd(0.8, 2), a: rnd(0.15, 0.6) };
+    const m = { z, t: rnd(0, 10), f: rnd(0.5, 2), sway: rnd(4, 14), size: rnd(0.8, 2), a: rnd(0.15, 0.6), ph: rnd(0, TAU) };
     m.vx = k === 'feathers' ? rnd(-26, -8) : rnd(-6, 6);
-    m.vy = k === 'embers' ? rnd(-34, -10) : k === 'spores' ? rnd(-8, 4) : k === 'feathers' ? rnd(8, 22) : rnd(-3, 8);
+    m.vy = k === 'embers' ? rnd(-40, -12) : k === 'spores' ? rnd(-8, 4) : k === 'feathers' ? rnd(8, 22) : rnd(-3, 8);
+    if (k === 'embers') { m.a = rnd(0.35, 0.95); m.size = Math.random() < 0.15 ? rnd(2, 3) : rnd(0.8, 1.6); m.sway = rnd(6, 22); m.hot = Math.random() < 0.4; }
     let sx = rnd(0, vw), sy = rnd(0, vh);
     if (!anywhere) {
       if (m.vy < -6) sy = vh + 10; else if (m.vy > 6) sy = -10; else sx = m.vx > 0 ? -10 : vw + 10;
     }
     m.x = sx + cam.x * z; m.y = sy + cam.y * z;
     return m;
+  }
+  spawnBokeh(cam, vw, vh, anywhere) {
+    const z = rnd(1.3, 1.7), b = { z, t: rnd(0, 10), f: rnd(0.2, 0.6), r: rnd(5, 11), a: rnd(0.05, 0.12), vx: rnd(-5, 5), vy: rnd(-4, 4) };
+    const sx = anywhere ? rnd(0, vw) : (Math.random() < 0.5 ? -30 : vw + 30), sy = rnd(0, vh);
+    b.x = sx + cam.x * z; b.y = sy + cam.y * z;
+    return b;
+  }
+  spawnRain(cam, vw, vh, anywhere) {
+    const z = rnd(0.9, 1.25), r = { z, len: rnd(7, 14) * z, a: rnd(0.18, 0.42), vx: -70 * z, vy: rnd(520, 680) * z };
+    const sx = rnd(-20, vw + 40), sy = anywhere ? rnd(0, vh) : rnd(-40, -8);
+    r.x = sx + cam.x * z; r.y = sy + cam.y * z;
+    return r;
+  }
+  // where rain stops in each 8-px column of the view: the first rock, or back wall with a roof over it
+  rainFloor(cam, vw, vh) {
+    const L = this.level, n = Math.ceil(vw / 8) + 1, f = this.floor && this.floor.length === n ? this.floor : (this.floor = new Float32Array(n));
+    for (let i = 0; i < n; i++) {
+      const cx = Math.floor((cam.x + i * 8 + 4) / T);
+      let y = vh + 20;
+      for (let cy = Math.floor(cam.y / T) - 1, cy1 = Math.floor((cam.y + vh) / T) + 1; cy <= cy1; cy++) {
+        if (cx < 0 || cx >= L.w || cy < 0) continue;
+        if (cy >= L.h) { y = cy * T - cam.y; break; }
+        const i2 = cy * L.w + cx;
+        if (isSolidTile(L.tiles[i2]) || (L.flags[i2] & F_BACK)) { y = cy * T - cam.y; break; }
+      }
+      f[i] = y;
+    }
+    return f;
+  }
+  draw(ctx, cam, vw, vh) {
+    const add = this.kind === 'embers' || this.kind === 'spores';
+    ctx.save();
+    if (add) ctx.globalCompositeOperation = 'lighter';
+    for (const m of this.p) {
+      const sx = Math.round(m.x - cam.x * m.z), sy = Math.round(m.y - cam.y * m.z), s = Math.ceil(m.size);
+      const fl = add ? 0.55 + 0.45 * Math.sin(m.t * m.f * 5 + m.ph) : 1;
+      ctx.globalAlpha = Math.max(0, m.a * 0.75 * fl);
+      ctx.fillStyle = m.hot ? '#ffe2a0' : this.color;
+      ctx.fillRect(sx, sy, s, s);
+      if (this.kind === 'embers' && s > 1) { ctx.globalAlpha *= 0.3; ctx.fillStyle = this.glow; ctx.fillRect(sx - 1, sy - 1, s + 2, s + 2); }
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    if (!this.disc) this.disc = sprite(32, 32, (x) => { const g = x.createRadialGradient(16, 16, 2, 16, 16, 16); g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.55, 'rgba(255,255,255,0.5)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 32, 32); });
+    if (!this.tinted) this.tinted = sprite(32, 32, (x) => { x.drawImage(this.disc, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = this.kind === 'embers' ? this.glow : this.color; x.fillRect(0, 0, 32, 32); });
+    for (const b of this.bokeh) {
+      const sx = b.x - cam.x * b.z, sy = b.y - cam.y * b.z;
+      ctx.globalAlpha = b.a * (0.7 + 0.3 * Math.sin(b.t * 0.8));
+      ctx.drawImage(this.tinted, Math.round(sx - b.r), Math.round(sy - b.r), Math.round(b.r * 2), Math.round(b.r * 2));
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    if (this.rain && this.level) {
+      const fl = this.rainFloor(cam, vw, vh);
+      ctx.fillStyle = '#d8e4ff';
+      for (const r of this.rain) {
+        const sx = r.x - cam.x * r.z, sy = r.y - cam.y * r.z, i = Math.max(0, Math.min(fl.length - 1, Math.floor(sx / 8)));
+        if (sy > fl[i]) continue;
+        const end = Math.min(sy + r.len, fl[i]), dx = r.vx / r.vy;
+        ctx.globalAlpha = r.a;
+        for (let y = sy; y < end; y += 2) ctx.fillRect(Math.round(sx + (y - sy) * dx), Math.round(y), 1, 2);
+      }
+    }
+    ctx.restore();
   }
 }

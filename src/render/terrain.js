@@ -149,7 +149,7 @@ const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
 // how far the coloured kit is pulled onto the level's ramp (the kit's props grade is 0.2; ours are painted
 // grey, so they take most of their colour from it), and how dark the unlit pieces in front are kept
 // how far the view through a hole in the back wall is dimmed toward the deep shadow, at its darkest-lit middle
-const HOLE_DIM = 0.58, HOLE_VISTA = 0.85;
+const HOLE_DIM = 0.58, HOLE_VISTA = 0.5;
 // the rock's core: how far its deep colour is taken toward black, and how strongly its faint inner courses show
 const ROCK_CORE_DARK = 0.3, ROCK_CORE_TEX = 0.26;
 // how far the rock sinks into the biome's fog at its deepest (px into it: from FOG_NEAR to FOG_FAR from

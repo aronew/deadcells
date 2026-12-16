@@ -12,6 +12,10 @@ const artAlias = (biome) => (biome.visuals || {}).art || null;
 // How far each layer slides with the camera: the kit's scroll factors (far 0.02-0.3, mid 0.4-0.7,
 // near 0.8-0.95). Vertical travel is compressed, as the kit's scrollY is lower than its scrollX.
 const DEPTH = { far: { z: 0.12 }, mid: { z: 0.45 }, near: { z: 0.8 } };
+// Weather by biome, over the biome's own visuals.weather: the Gallows Walk is out on the walls in a storm
+// (rain falling in front and behind, lightning washing the sky); the Crown's storm is seen through its
+// windows and holes, its flashes lighting the room through the light map.
+const WEATHER = { gallows: 'storm' };
 
 // The kit's colour grading: a 256-entry ramp indexed by luma (0.299 R + 0.587 G + 0.114 B), its stops
 // running dark to light from luma 0.10 to 0.59, blended with the original by the layer's scale
@@ -363,7 +367,9 @@ export class Background {
     this.vis = biome.visuals || {};
     this.ramp = biomeRamp(p, this.vis);
     // weather: lightning bursts of 3-7 flashes every 3-7 s, 0.1-0.3 s apart
-    this.storm = this.vis.weather === 'storm' ? { next: 2 + Math.random() * 3, flashes: [], last: 0 } : null;
+    this.weather = WEATHER[biome.id] || this.vis.weather || null;
+    this.open = !!biome.outdoor;
+    this.storm = this.weather === 'storm' ? { next: 2 + Math.random() * 3, flashes: [], last: 0, bolt: null } : null;
     this.flash = 0;
     const seed = biome.id.length * 131 + (biome.depth + 1) * 17 + 7;
     this.fog = layerCanvas(512, 96, (x) => {
@@ -457,7 +463,7 @@ export class Background {
   draw(ctx, camX, camY, t, levelH, levelW = 4000) {
     const vw = this.vw, vh = this.vh;
     const depth = Math.max(1, levelH - vh), fy = Math.min(1, Math.max(0, camY / depth));
-    if (this.art) { this.drawArt(ctx, camX, camY, t, fy); this.drawFog(ctx, camX, t); this.drawStorm(ctx, t); this.keep(ctx); return; }
+    if (this.art) { this.drawArt(ctx, camX, camY, t, fy); this.drawFog(ctx, camX, t); this.drawRain(ctx, camX, t); this.drawStorm(ctx, t); this.keep(ctx, camX, fy); return; }
     ctx.drawImage(this.sky, 0, -Math.round((this.sky.height - vh) * fy));
     if (this.stars) { const ox = -((camX * 0.02) % LW); ctx.drawImage(this.stars, ox, 0); ctx.drawImage(this.stars, ox + LW, 0); }
     if (this.orb) ctx.drawImage(this.orb, Math.round(vw * (this.stars ? 0.64 : 0.24) - camX * 0.012), Math.round((this.stars ? 6 : 96) - fy * 50));
@@ -475,16 +481,48 @@ export class Background {
       }
     }
     this.drawFog(ctx, camX, t);
+    this.drawRain(ctx, camX, t);
     this.drawStorm(ctx, t);
-    this.keep(ctx);
+    this.keep(ctx, camX, fy);
   }
   // The backdrop as drawn, before the light map darkens it: what the holes in the back wall show
-  // (Terrain.drawHoles). Only kept where a level has holes (wantSnap).
-  keep(ctx) {
+  // (Terrain.drawHoles). Only kept where a level has holes (wantSnap). Indoors a nearer plane of the
+  // biome's own architecture (the kit's middle silhouettes: arcades and gears, pipework, cranes and
+  // crucibles, clustered piers) is added at z 0.62, so a hole looks out over a hall beyond the wall.
+  keep(ctx, camX, fy) {
     if (!this.wantSnap) return;
     const c = ctx.canvas;
     if (!this.snap || this.snap.width !== c.width || this.snap.height !== c.height) this.snap = makeCanvas(c.width, c.height);
     const x = this.snap.getContext('2d'); x.clearRect(0, 0, c.width, c.height); x.drawImage(c, 0, 0);
+    const V = this.vistaLayer();
+    if (!V) return;
+    let ox = -((camX * 0.62) % LW); if (ox > 0) ox -= LW;
+    const oy = Math.round(this.vh - V.height + 70 + (0.5 - fy) * 480 * 0.3);
+    x.globalAlpha = 0.9;
+    for (let sx = ox; sx < this.vw; sx += LW) x.drawImage(V, Math.round(sx), oy);
+    x.globalAlpha = 1;
+  }
+  vistaLayer() {
+    if (this.vista !== undefined) return this.vista;
+    const p = this.pal;
+    if (p.kit === 'ruins' || !KITS[p.kit]) return (this.vista = null);
+    const kit = KITS[p.kit], seed = p.kit.length * 977 + 31, col = mixHex(p.layers[2], p.deep, 0.35);
+    this.vista = layerCanvas(LW, this.vh + 160, (x, w, h) => {
+      const lit = [];
+      for (const dx of [-w, 0, w]) { x.save(); x.translate(dx, 0); x.fillStyle = col; x.strokeStyle = col; kit(x, w, h, 1, seed, dx === 0 ? lit : []); x.restore(); }
+      x.globalCompositeOperation = 'source-atop';
+      const g = x.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, rgba(p.deep, 0.35)); g.addColorStop(0.5, rgba(p.haze, 0.05)); g.addColorStop(1, rgba(p.haze, 0.4));
+      x.fillStyle = g; x.fillRect(0, 0, w, h);
+      x.globalCompositeOperation = 'lighter';
+      for (const dx of [-w, 0, w]) for (const l of lit) {
+        const lx = l.x + dx, rg = x.createRadialGradient(lx, l.y, 1, lx, l.y, l.r);
+        rg.addColorStop(0, rgba(p.torch, 0.7)); rg.addColorStop(0.3, rgba(p.torch, 0.22)); rg.addColorStop(1, rgba(p.torch, 0));
+        x.fillStyle = rg; x.fillRect(lx - l.r, l.y - l.r, l.r * 2, l.r * 2);
+      }
+      x.globalCompositeOperation = 'source-over';
+    });
+    return this.vista;
   }
 
   // A flash washes over the backdrop only, so the rock and the actors stand out black against it.
@@ -494,6 +532,7 @@ export class Background {
     const dt = Math.min(0.1, Math.max(0, t - S.last)); S.last = t;
     S.next -= dt;
     if (S.next <= 0) {
+      S.bolt = this.makeBolt();
       let at = 0;
       for (let i = 0, n = 3 + Math.floor(Math.random() * 5); i < n; i++) { S.flashes.push({ at, power: 0.5 + Math.random() * 0.5, fade: 0.2 + Math.random() * 0.2 }); at += 0.1 + Math.random() * 0.2; }
       S.next = at + 3 + Math.random() * 4;
@@ -502,11 +541,47 @@ export class Background {
     for (const f of S.flashes) { f.at -= dt; if (f.at <= 0) a = Math.max(a, f.power * Math.max(0, 1 + f.at / f.fade)); }
     S.flashes = S.flashes.filter((f) => f.at > -f.fade);
     this.flash = a;
-    // with the kit's lighting the flash is a flat wash in the light map (depth -1), not drawn here
-    if (a <= 0.01 || this.flashToLight) return;
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.45;
+    // indoors the flash is a flat wash in the light map (depth -1); out on the walls, where the light map is
+    // at full day and a wash there shows nothing, the sky itself flashes and the bolt is drawn on it
+    if (a <= 0.01 || (this.flashToLight && !this.open)) return;
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.4;
     ctx.fillStyle = mixHex(this.pal.sky[2], '#ffffff', 0.6); ctx.fillRect(0, 0, this.vw, this.vh);
+    if (S.bolt && a > 0.15) {
+      const B = S.bolt;
+      for (const [w, al] of [[5, 0.18], [2, 0.9]]) {
+        ctx.globalAlpha = Math.min(1, a * 1.3) * al; ctx.strokeStyle = '#eef4ff'; ctx.lineWidth = w; ctx.lineJoin = 'round';
+        for (const line of B) { ctx.beginPath(); ctx.moveTo(line[0][0], line[0][1]); for (const q of line) ctx.lineTo(q[0], q[1]); ctx.stroke(); }
+      }
+    }
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  }
+  // a forked bolt across the sky, in screen space
+  makeBolt() {
+    const vw = this.vw, vh = this.vh, x0 = vw * (0.15 + Math.random() * 0.7), lines = [];
+    const run = (x, y, len, spread) => {
+      const pts = [[x, y]];
+      for (let k = 0; k < len; k++) { x += (Math.random() - 0.5) * spread; y += 8 + Math.random() * 14; pts.push([Math.round(x), Math.round(y)]); if (y > vh * 0.75) break; }
+      return pts;
+    };
+    const main = run(x0, -4, 22, 26); lines.push(main);
+    for (let k = 0; k < 2; k++) { const q = main[2 + ((Math.random() * (main.length - 4)) | 0)]; if (q) lines.push(run(q[0], q[1], 5 + ((Math.random() * 5) | 0), 30)); }
+    return lines;
+  }
+  // rain on the backdrop: two sheets of fine streaks sliding down at their own speeds
+  drawRain(ctx, camX, t) {
+    if (this.weather !== 'storm') return;
+    if (!this.rainTex) this.rainTex = layerCanvas(256, 256, (x) => {
+      x.fillStyle = '#dfe8ff';
+      for (let k = 0; k < 120; k++) { const rx = (hash2(k, 1, 77) * 256) | 0, ry = (hash2(k, 2, 77) * 256) | 0, len = 6 + ((hash2(k, 3, 77) * 10) | 0); x.globalAlpha = 0.25 + hash2(k, 4, 77) * 0.35; for (let y = 0; y < len; y += 2) { x.fillRect((rx - (y >> 3) + 256) % 256, (ry + y) % 256, 1, 2); } }
+    });
+    for (let k = 0; k < 2; k++) {
+      const sp = k ? 520 : 340, z = k ? 0.5 : 0.25;
+      let ox = -((camX * z + t * (k ? 60 : 40)) % 256); if (ox > 0) ox -= 256;
+      let oy = (t * sp) % 256; oy -= 256;
+      ctx.globalAlpha = k ? 0.35 : 0.22;
+      for (let y = oy; y < this.vh; y += 256) for (let x = ox; x < this.vw; x += 256) ctx.drawImage(this.rainTex, Math.round(x), Math.round(y));
+    }
+    ctx.globalAlpha = 1;
   }
 
   drawFog(ctx, camX, t) {
@@ -542,6 +617,33 @@ export class Background {
       this.art.layers.push({ c: mirrored(c), z: DEPTH[k].z, lamps: [...lamps, ...lamps.map((l) => ({ ...l, x: 2 * w - l.x }))] });
     }
     this.shafts = this.outdoor ? null : this.makeShafts(p, seed, vh);
+    // out on the walls, more planes between the paintings: a drifting cloud band behind the middle
+    // painting, and a hazy line of far battlements and towers in front of it (z 0.62)
+    if (this.open) {
+      this.clouds = layerCanvas(LW, 200, (x) => {
+        for (const dx of [-LW, 0, LW]) for (let k = 0; k < 16; k++) {
+          const cx = hash2(k, 4, seed) * LW + dx, cy = 16 + hash2(k, 5, seed) * 150, w = 70 + hash2(k, 6, seed) * 170;
+          x.fillStyle = rgba(mixHex(p.sky[2], '#ffffff', 0.3 + hash2(k, 8, seed) * 0.3), 0.16 + hash2(k, 9, seed) * 0.14);
+          for (let j = 0; j < 5; j++) { x.beginPath(); x.ellipse(cx + (j - 2) * w * 0.2, cy + (j % 2) * 5, w * 0.28, 6 + hash2(k, 7 + j, seed) * 7, 0, 0, TAU); x.fill(); }
+        }
+        // soft, as cloud is
+        if (HAS_FILTER) { const c = x.canvas, t = makeCanvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); x.clearRect(0, 0, c.width, c.height); x.filter = 'blur(4px)'; x.drawImage(t, 0, 0); x.filter = 'none'; }
+      });
+      const col = mixHex(p.layers[1], p.haze, 0.45);
+      this.ridge = layerCanvas(LW, 220, (x, w, h) => {
+        x.fillStyle = col;
+        for (const dx of [-w, 0, w]) {
+          x.save(); x.translate(dx, 0);
+          for (let i = 0; i < 7; i++) tower(x, i * 150 + hash2(i, 1, seed + 5) * 60, h, 16 + hash2(i, 2, seed + 5) * 18, 60 + hash2(i, 3, seed + 5) * 110, seed + 40 + i, true);
+          R(x, 0, h - 46, w, 46);
+          for (let k = 0; k < w; k += 12) R(x, k, h - 52, 7, 6);
+          x.restore();
+        }
+        x.globalCompositeOperation = 'source-atop';
+        const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, rgba(p.haze, 0)); g.addColorStop(1, rgba(p.haze, 0.55));
+        x.fillStyle = g; x.fillRect(0, 0, w, h); x.globalCompositeOperation = 'source-over';
+      });
+    }
   }
 
   drawArt(ctx, camX, camY, t, fy) {
@@ -566,6 +668,16 @@ export class Background {
         let sx = -((camX * 0.12) % 512); if (sx > 0) sx -= 512;
         for (let x = sx; x < vw; x += 512) ctx.drawImage(this.shafts, Math.round(x), 0);
         ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+      }
+      if (i === 0 && this.clouds) {
+        let cx = -((camX * 0.06 + t * (this.weather === 'storm' ? 14 : 6)) % LW); if (cx > 0) cx -= LW;
+        for (let x = cx; x < vw; x += LW) ctx.drawImage(this.clouds, Math.round(x), Math.round(20 - fy * 40));
+      }
+      if (i === 1 && this.ridge) {
+        let rx = -((camX * 0.62) % LW); if (rx > 0) rx -= LW;
+        ctx.globalAlpha = 0.75;
+        for (let x = rx; x < vw; x += LW) ctx.drawImage(this.ridge, Math.round(x), Math.round(vh - this.ridge.height + 40 + (0.5 - fy) * 60));
+        ctx.globalAlpha = 1;
       }
       if (i < A.length - 1) ctx.drawImage(this.mist, 0, 0, vw, vh);
     }
