@@ -94,6 +94,9 @@ function makeNoise(seed) {
   return { n2, n1 };
 }
 
+// the biomes out on the walls, where gallows stand along the floors
+const GALLOWS = new Set(['gallows']);
+
 export function dressLevel(level, biome, seed = level.seed) {
   const W = level.w, H = level.h, rng = new ParkMiller(((seed * 7919) ^ 0x5eed) >>> 0 || 1);
   const N = makeNoise(rng.int(1, 1e6));
@@ -437,27 +440,80 @@ export function dressLevel(level, biome, seed = level.seed) {
       if (!ok && x0 >= 0) { if (x - x0 >= KIT.smokeMinRun) out.smoke.push({ x: x0, y, w: x - x0, ph: rng.next() * 6.28 }); x0 = -1; }
     }
   }
-  // water: the surface cells of each pool, each with its own light
+  // water: the surface cells of each pool, each with its own light (softer than the old one in two, as
+  // there are twice as many)
   for (let y = 1; y < H; y++) for (let x = 0; x < W; x++) {
     if ((f(x, y) & K.Water) && !(f(x, y - 1) & K.Water)) {
       out.water.push({ x, y });
-      if ((x & 1) === 0) out.lights.push({ x: (x + 0.5) * T, y: y * T + 6, r: 44, i: 0.5, a: 0.32, depth: 0.9, color: pal.liquid || pal.glow, why: 'water' });
+      out.lights.push({ x: (x + 0.5) * T, y: y * T + 6, r: 44, i: 0.3, a: 0.22, depth: 0.9, color: pal.liquid || pal.glow, flicker: false, why: 'water' });
     }
   }
-  // shallow standing water in the drains (visuals.puddles): every floor hollow 2-16 cells wide with rock
-  // rising on both sides holds a few px of it, drawn over the floor's lip; only a picture, so the floor,
-  // its collision and everything standing on it stay as they are. Its own rng, so nothing else moves.
+  // shallow standing water in the drains (visuals.puddles): every floor hollow 2-24 cells wide with rock
+  // rising on both sides fills with it, deeper the wider the hollow; and on the long flat floors a thin
+  // film lies here and there, 3-7 cells long, tapering to nothing at its ends. Drawn over the floor; only
+  // a picture, so the floor, its collision and everything standing on it stay as they are. Each surface
+  // cell has a soft light in the liquid's colour. Its own rng, so nothing else moves.
   if (V.puddles) {
     const pr = new ParkMiller(((seed * 6151) ^ 0x7d1e) >>> 0 || 1);
+    const wet = (x, y) => x >= 0 && x < W && solid(x, y) && !solid(x, y - 1) && !isOneWayTile(tile(x, y - 1)) && tile(x, y - 1) !== SPIKE && !isLadderTile(tile(x, y - 1))
+      && !(f(x, y - 1) & (K.Door | K.Water | K.Secret | K.NoDeco | K.LadderTop));
+    const add = (q) => {
+      out.puddles.push(q);
+      for (let x = q.x0; x <= q.x1; x++) out.lights.push({ x: (x + 0.5) * T, y: q.y * T - Math.max(2, q.depth - 2), r: 40, i: 0.26, a: 0.2, depth: 0.9, color: pal.liquid || pal.glow, flicker: false, why: 'water' });
+    };
     for (let y = 2; y < H; y++) {
       let x0 = -1;
       for (let x = 0; x <= W; x++) {
-        const ok = x < W && solid(x, y) && !solid(x, y - 1) && !isOneWayTile(tile(x, y - 1)) && tile(x, y - 1) !== SPIKE && !isLadderTile(tile(x, y - 1))
-          && !(f(x, y - 1) & (K.Door | K.Water | K.Secret | K.NoDeco));
+        const ok = x < W && wet(x, y);
         if (ok && x0 < 0) x0 = x;
         if (!ok && x0 >= 0) {
           const n = x - x0;
-          if (n >= 2 && n <= 16 && solid(x0 - 1, y - 1) && solid(x, y - 1) && pr.chance(0.85)) out.puddles.push({ x0, x1: x - 1, y, depth: 5 + pr.int(0, 4), ph: pr.next() * 6.28 });
+          if (n >= 2 && n <= 24 && solid(x0 - 1, y - 1) && solid(x, y - 1)) add({ x0, x1: x - 1, y, depth: Math.min(11, 5 + pr.int(0, 3) + (n >> 3)), ph: pr.next() * 6.28 });
+          else if (n >= 10) {
+            // a long flat floor: a film every dozen cells or so, clear of the run's ends
+            for (let a = x0 + 2 + pr.int(0, 4); a + 3 <= x - 2; ) {
+              const len = 3 + pr.int(0, 4), b = Math.min(x - 3, a + len - 1);
+              if (b - a >= 2 && pr.chance(0.7)) add({ x0: a, x1: b, y, depth: 4 + pr.int(0, 1), ph: pr.next() * 6.28, flat: true });
+              a = b + 8 + pr.int(0, 8);
+            }
+          }
+          x0 = -1;
+        }
+      }
+    }
+    // the films on the open floors first (a spot you can walk up to from either side), the longest first
+    out.puddles.sort((a, b) => (b.flat ? 1 : 0) - (a.flat ? 1 : 0) || (b.x1 - b.x0) - (a.x1 - a.x0));
+  }
+  // gallows out on the walls (GALLOWS biomes): a post 5-7 cells high on an open floor, an arm 2.5-3.5
+  // cells out with a brace under it, and a lantern hung from the arm's end, every 9-13 cells along the
+  // long floors so a screen holds two or three; they stand behind the play (render/gallows.js), and
+  // their lanterns are lamps like any other (a quarter flicker). Its own rng, so nothing else moves.
+  out.gallows = [];
+  if (GALLOWS.has(biome.id)) {
+    const gr = new ParkMiller(((seed * 2789) ^ 0x3a61) >>> 0 || 1);
+    const clear = (x, y) => inside(x, y) && !solid(x, y) && !isOneWayTile(tile(x, y)) && !isLadderTile(tile(x, y))
+      && !(f(x, y) & (K.Collision | K.NoDeco | K.Door | K.Ladder | K.LadderTop | K.Secret | K.Water));
+    const floor = (x, y) => solid(x, y) && clear(x, y - 1);
+    for (let y = 8; y < H; y++) {
+      let x0 = -1;
+      for (let x = 0; x <= W; x++) {
+        const ok = x < W && floor(x, y);
+        if (ok && x0 < 0) x0 = x;
+        if (!ok && x0 >= 0) {
+          for (let a = x0 + 1 + gr.int(0, 3); a <= x - 2; ) {
+            const hc = 5 + gr.int(0, 2), dir = gr.chance(0.5) ? 1 : -1, arm = 2.5 + gr.next(), len = 26 + gr.int(0, 20);
+            const ac = Math.ceil(arm), lx = a + dir * Math.round(arm * 0.85);
+            let fits = lx >= x0 && lx < x;
+            for (let k = 1; k <= hc + 1 && fits; k++) fits = clear(a, y - k);
+            for (let k = 1; k <= ac && fits; k++) fits = clear(a + dir * k, y - hc) && clear(a + dir * k, y - hc - 1) && clear(a + dir * k, y - hc + 1);
+            for (let k = 1; k < hc && fits; k++) fits = clear(lx, y - k);
+            if (fits) {
+              const px = (a + 0.5) * T, top = y * T - hc * T, lxp = px + dir * arm * T * 0.85, ly = top + 6 + len;
+              out.gallows.push({ x: px, y: y * T, top, dir, arm: arm * T, lantern: { x: lxp, top: top + 6, y: ly }, seed: gr.int(0, 1e6) });
+              out.lights.push({ x: lxp, y: ly - 8, ...lightOf('lantern', pal.torch), why: 'gallows lantern', flicker: gr.chance(KIT.flickerShare) });
+              a += 9 + gr.int(0, 4);
+            } else a += 2;
+          }
           x0 = -1;
         }
       }

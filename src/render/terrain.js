@@ -148,8 +148,8 @@ function rockLut(C) {
 const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
 // how far the coloured kit is pulled onto the level's ramp (the kit's props grade is 0.2; ours are painted
 // grey, so they take most of their colour from it), and how dark the unlit pieces in front are kept
-// how far the view through a hole in the back wall is dimmed toward the deep shadow, at its darkest-lit middle
-const HOLE_DIM = 0.58, HOLE_VISTA = 0.5;
+// the ring of rim stones round a hole in the back wall (px deep at most; each stone is 6 px shallower or not)
+const RIM_W = 22;
 // the rock's core: how far its deep colour is taken toward black, and how strongly its faint inner courses show
 const ROCK_CORE_DARK = 0.3, ROCK_CORE_TEX = 0.26;
 // how far the rock sinks into the biome's fog at its deepest (px into it: from FOG_NEAR to FOG_FAR from
@@ -246,7 +246,36 @@ export class Terrain {
     if (this.dec) this.fileDecor(this.dec);
     this.breakers = this.planBreakers();
     this.hasHoles = !!(this.dec && this.dec.hole && this.dec.hole.some((v) => v));
+    if (this.hasHoles) this.findHoles();
   }
+
+  // the holes in the back wall as openings: the cells of each (4-connected, as marching squares joins
+  // them), its middle and box in px, and how many rim stones go round it
+  findHoles() {
+    const L = this.level, Wt = L.w, H = this.dec.hole, lab = this.holeLab = new Int32Array(Wt * L.h).fill(-1);
+    const comps = this.holeComps = [];
+    for (let i0 = 0; i0 < H.length; i0++) {
+      if (!H[i0] || lab[i0] >= 0) continue;
+      const id = comps.length, st = [i0];
+      let n = 0, sx = 0, sy = 0, x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      lab[i0] = id;
+      while (st.length) {
+        const i = st.pop(), x = i % Wt, y = (i / Wt) | 0;
+        n++; sx += x; sy += y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy, k = ny * Wt + nx;
+          if (nx < 0 || ny < 0 || nx >= Wt || ny >= L.h || !H[k] || lab[k] >= 0) continue;
+          lab[k] = id; st.push(k);
+        }
+      }
+      const r = Math.sqrt(n / Math.PI) * T + RIM_W * 0.5;
+      comps.push({
+        cx: (sx / n + 0.5) * T, cy: (sy / n + 0.5) * T, x0: x0 * T, y0: y0 * T, x1: (x1 + 1) * T, y1: (y1 + 1) * T, cells: n,
+        n: Math.max(7, Math.round(TAU * r / 19)), ph: hash2(x0, y0, this.seed + 65), seed: (x0 * 73856093) ^ (y0 * 19349663),
+      });
+    }
+  }
+  holeCompAt(gx, gy) { const v = this.holeLab[gy * this.level.w + gx]; return v < 0 ? 0 : v; }
 
   fileDecor(D) {
     const add = (kind, it, x0, y0, x1, y1) => {
@@ -423,13 +452,12 @@ export class Terrain {
   // shadowed foot, chips, cracks and specks; a slow grime field darkens whole patches. Every 8-12 cells
   // a breaker stands floor to ceiling (buttress, column, girder, post, bookcase), and where two share a
   // ceiling a span joins them (a blind arch over a recessed bay, a timber truss, iron cross-bracing), so a
-  // long wall reads as built rather than as wallpaper. Holes from the decor pass are left open piece by
-  // piece, so their edges are ragged, and the wall's thickness shades the top and sides of each opening.
-  // The light map lights all of it (lighting.applyBack).
+  // long wall reads as built rather than as wallpaper. Holes from the decor pass are cut through it
+  // last, hard-edged and ringed with rim stones (holeCut). The light map lights all of it (lighting.applyBack).
   masonry(b, x0, y0, ox, oy, mask) {
     const L = this.level, S = this.wallStyle, Wt = L.w, D = this.dec;
     const hole = D ? D.hole : null, seed = this.seed;
-    // wall here, holes and all: whether a block survives a hole is the hole field's call (below)
+    // wall here, holes and all (the openings are cut through it afterwards, holeCut)
     const wallAt = (gx, gy) => {
       if (gx < 0 || gy < 0 || gx >= Wt || gy >= L.h) return false;
       const i = gy * Wt + gx;
@@ -442,21 +470,8 @@ export class Terrain {
       }
       return false;
     };
-    // The holes as a smooth field over the wall, so an opening is a rounded, ragged shape rather than
-    // whole cells: each cell's hole mark softened with its neighbours, read between cell centres, and
-    // broken up by noise. Small pieces whose middle is well inside fall out whole (so the edge follows the
-    // mortar, the way a wall breaks); pieces on the rim, and big ones, are broken off where the field says.
+    // the decor pass's hole cells; the openings themselves are cut after the wall is laid (holeCut)
     const hv = (gx, gy) => (hole && gx >= 0 && gy >= 0 && gx < Wt && gy < L.h && hole[gy * Wt + gx]) ? 1 : 0;
-    const hb = (gx, gy) => hv(gx, gy) * 0.44 + (hv(gx - 1, gy) + hv(gx + 1, gy) + hv(gx, gy - 1) + hv(gx, gy + 1)) * 0.14;
-    const field = (wx, wy) => {
-      if (!hole) return 0;
-      const fx = wx / T - 0.5, fy = wy / T - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
-      const a = hb(x0, y0), b2 = hb(x0 + 1, y0), c = hb(x0, y0 + 1), d2 = hb(x0 + 1, y0 + 1);
-      if (!(a || b2 || c || d2)) return 0;
-      const v = (a * (1 - tx) + b2 * tx) * (1 - ty) + (c * (1 - tx) + d2 * tx) * ty;
-      return v + (smooth(wx / 16, wy / 12, seed + 40) - 0.5) * 0.34 + (hash2(wx >> 2, wy >> 2, seed + 41) - 0.5) * 0.08;
-    };
-    const HOLE = 0.42;
     // quick out: no wall anywhere in this chunk
     let any = false;
     for (let gy = y0 - 1; gy <= y0 + CHUNK && !any; gy++) for (let gx = x0 - 1; gx <= x0 + CHUNK && !any; gx++) any = wallAt(gx, gy);
@@ -465,7 +480,6 @@ export class Terrain {
     if (hole) for (let gy = y0 - 2; gy <= y0 + CHUNK + 1 && !hasHole; gy++) for (let gx = x0 - 2; gx <= x0 + CHUNK + 1 && !hasHole; gx++) hasHole = hv(gx, gy) === 1;
     const C = this.wallCols, rows = this.wallRows, cyc = this.wallCycle, nR = rows.length, brick = !S.pattern || S.pattern === 'brick';
     const grime = (wx, wy) => smooth(wx / 150, wy / 110, seed + 5) * 0.65 + smooth(wx / 47, wy / 39, seed + 6) * 0.35;
-    const broken = [];
     for (let k = Math.floor((oy - 2) / cyc), k1 = Math.floor((oy + CPX + 2) / cyc); k <= k1; k++) {
       let by = k * cyc;
       for (let i = 0; i < nR; i++) {
@@ -491,13 +505,6 @@ export class Terrain {
               if (corners.some((c) => !c) && hash2(bx, ry, seed + 19) < 0.55) continue;
             } else if (!wallAt(cx, cy) && !(big && (wallAt(Math.floor((bx + 3) / T), Math.floor((ry + 3) / T)) || wallAt(Math.floor((bx + bw - 4) / T), Math.floor((ry + 3) / T))
               || wallAt(Math.floor((bx + 3) / T), Math.floor((ry + bh - 4) / T)) || wallAt(Math.floor((bx + bw - 4) / T), Math.floor((ry + bh - 4) / T))))) continue;
-            // in a hole: gone if its middle is well inside, broken off afterwards if it is on the rim
-            if (hasHole) {
-              let fm = field(bx + bw / 2, ry + bh / 2);
-              if (big) for (let sy = ry + 2; sy < ry + bh; sy += 18) for (let sx2 = bx + 2; sx2 < bx + bw; sx2 += 18) fm = Math.max(fm, field(sx2, sy));
-              if (!big && fm > 0.6) continue;
-              if (fm > 0.2) broken.push(bx, ry, bw, bh);
-            }
             const u = hash2(bx, ry, seed + 20), g = grime(bx + bw / 2, ry);
             // the piece's tone: its own shade, darkened in grimy patches
             const tone = Math.max(0, Math.min(1, 0.55 + (u - 0.5) * S.vary - (g - 0.5) * 1.4));
@@ -513,91 +520,161 @@ export class Terrain {
     for (const s of B.spans) if (s.x1 > ox - 8 && s.x0 < ox + CPX + 8 && s.bot > oy && s.top - 16 < oy + CPX) this.wallSpan(b, s, ox, oy);
     for (const p of B.posts) if (p.x + p.w + 40 > ox && p.x - 40 < ox + CPX && p.bot + 12 > oy && p.top - 16 < oy + CPX) this.wallBreaker(b, p, ox, oy);
     if (D) for (const s of this.bucket(Math.floor(x0 / CHUNK), Math.floor(y0 / CHUNK)).stamps || []) this.stamp(b, s, ox, oy);
-    if (!hasHole) return;
-    // the rim pieces, broken off along the field, a row of pixels at a time
-    for (let k = 0; k < broken.length; k += 4) {
-      const bx = broken[k], by = broken[k + 1], bw = broken[k + 2], bh = broken[k + 3];
-      for (let y = Math.max(by, oy); y < Math.min(by + bh, oy + CPX); y++) {
-        let run = -1;
-        for (let x = Math.max(bx, ox - 1), xe = Math.min(bx + bw, ox + CPX); x <= xe; x++) {
-          const out = x < xe && field(x, y) > HOLE;
-          if (out && run < 0) run = x;
-          if (!out && run >= 0) { b.clearRect(run - ox, y - oy, x - run, 1); run = -1; }
+    if (!hasHole) return null;
+    return this.holeCut(b, x0, y0, ox, oy, mask, wallAt, hv);
+  }
+
+  // The openings, hard-edged on the pixel grid: marching squares over the hole cells, sampled at the cell
+  // centres, so the edge runs along the cell borders and a corner is cut at 45 degrees (a 4-bit mask of
+  // the four cells round each point picks the case). Round each opening a ring of rim stones a cell deep,
+  // voussoirs set round its middle, each with its own shade, a lit top edge and mortar between them;
+  // inside it, a 4-px shadow the rim throws on the view beyond (deepest under the top edge). Returns the
+  // mask of the opening (Terrain.drawHoles lays the vista into it); the shadow is kept on the chunk.
+  holeCut(b, x0, y0, ox, oy, mask, wallAt, hv) {
+    const C = this.wallCols, M = RIM_W + 2, N = CPX + M * 2, comps = this.holeComps;
+    const comp = (gx, gy) => this.holeCompAt(gx, gy);
+    // which cells of the 4 round a pixel are holes, and is the pixel inside the contour
+    const openAt = (wx, wy) => {
+      const u = (wx + 0.5) / T - 0.5, v = (wy + 0.5) / T - 0.5, i = Math.floor(u), j = Math.floor(v), fx = u - i, fy = v - j;
+      const a = hv(i, j), bb = hv(i + 1, j), c = hv(i, j + 1), d = hv(i + 1, j + 1), code = a | (bb << 1) | (c << 2) | (d << 3);
+      if (!code) return 0;
+      const ka = fx + fy < 0.5, kb = 1 - fx + fy < 0.5, kc = fx + 1 - fy < 0.5, kd = 2 - fx - fy < 0.5;
+      let inside;
+      switch (code) {
+        case 15: inside = true; break;
+        case 1: inside = ka; break; case 2: inside = kb; break; case 4: inside = kc; break; case 8: inside = kd; break;
+        case 3: inside = fy < 0.5; break; case 12: inside = fy >= 0.5; break; case 5: inside = fx < 0.5; break; case 10: inside = fx >= 0.5; break;
+        case 9: inside = ka || kd; break; case 6: inside = kb || kc; break;
+        case 14: inside = !ka; break; case 13: inside = !kb; break; case 11: inside = !kc; break; case 7: inside = !kd; break;
+      }
+      if (!inside) return 0;
+      return 1 + (a ? comp(i, j) : bb ? comp(i + 1, j) : c ? comp(i, j + 1) : comp(i + 1, j + 1));
+    };
+    // the opening over the chunk and a margin round it, and each wall pixel's distance from it (chamfer
+    // 3-4), carrying which opening is nearest
+    const op = new Int32Array(N * N), dist = new Uint16Array(N * N), lab = new Int32Array(N * N);
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const k = j * N + i, o = openAt(ox - M + i, oy - M + j);
+      op[k] = o; lab[k] = o; dist[k] = o ? 0 : 65000;
+    }
+    const relax = (k, n, w) => { const v = dist[n] + w; if (v < dist[k]) { dist[k] = v; lab[k] = lab[n]; } };
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const k = j * N + i;
+      if (i > 0) relax(k, k - 1, 3);
+      if (j > 0) { relax(k, k - N, 3); if (i > 0) relax(k, k - N - 1, 4); if (i < N - 1) relax(k, k - N + 1, 4); }
+    }
+    for (let j = N - 1; j >= 0; j--) for (let i = N - 1; i >= 0; i--) {
+      const k = j * N + i;
+      if (i < N - 1) relax(k, k + 1, 3);
+      if (j < N - 1) { relax(k, k + N, 3); if (i < N - 1) relax(k, k + N + 1, 4); if (i > 0) relax(k, k + N - 1, 4); }
+    }
+    // the rim stones: the ring round each opening cut into voussoirs by angle round its middle
+    const stoneAt = (wx, wy, l) => {
+      const H = comps[l - 1]; if (!H) return null;
+      const dx = wx + 0.5 - H.cx, dy = wy + 0.5 - H.cy, r = Math.hypot(dx, dy), ang = Math.atan2(dy, dx) + Math.PI;
+      const f = (ang / TAU) * H.n + H.ph, idx = Math.floor(f), fr = f - idx, arc = Math.min(fr, 1 - fr) * TAU * r / H.n;
+      return { idx: ((idx % H.n) + H.n) % H.n, arc, depth: RIM_W - 8 + hash2(idx, l, this.seed + 61) * 8 };
+    };
+    // which stone each pixel of the chunk (and a row either side) belongs to: 0 none, -1 mortar, else 1 + its index
+    const SW = CPX, SH2 = CPX + 2, sid = new Int32Array(SW * SH2);
+    let any = false;
+    for (let j = -1; j <= CPX; j++) for (let i = 0; i < CPX; i++) {
+      const k = (j + M) * N + i + M;
+      if (op[k]) { if (j >= 0 && j < CPX) any = true; continue; }
+      if (dist[k] > RIM_W * 3) continue;
+      if (!wallAt(Math.floor((ox + i) / T), Math.floor((oy + j) / T))) continue;
+      const st = stoneAt(ox + i, oy + j, lab[k]);
+      if (!st || dist[k] > st.depth * 3) continue;
+      sid[(j + 1) * SW + i] = st.arc < 1 || dist[k] > st.depth * 3 - 3 ? -1 : 1 + st.idx + lab[k] * 64;
+    }
+    const img = b.getImageData(0, 0, CPX, CPX), d = img.data;
+    const R5 = C.ramp.map(hexToRgb), top = hexToRgb(C.hi2), top2 = hexToRgb(C.hi), mort = hexToRgb(C.mortar), foot = hexToRgb(C.lo);
+    for (let j = 0; j < CPX; j++) for (let i = 0; i < CPX; i++) {
+      const o = (j * CPX + i) * 4, k = (j + M) * N + i + M;
+      if (op[k]) { d[o + 3] = 0; continue; }
+      const v = sid[(j + 1) * SW + i];
+      if (!v) continue;
+      let c;
+      if (v < 0) c = mort;
+      else {
+        const up = sid[j * SW + i], dn = sid[(j + 2) * SW + i], h = hash2(v, this.seed, 63);
+        if (up !== v) c = h < 0.5 ? top : top2;                 // the stone's lit top edge
+        else if (dn !== v || (i + 1 < CPX && sid[(j + 1) * SW + i + 1] !== v)) c = foot;   // its shadowed foot and right side
+        else {
+          const ti = 2 + Math.floor(h * 2.99), n = hash2(ox + i, oy + j, this.seed + 64);
+          c = R5[n < 0.08 ? ti - 1 : n > 0.95 ? Math.min(4, ti + 1) : ti];
         }
       }
-    }
-    // The wall's thickness and the dark behind it. Every pixel of an opening is dimmed toward the
-    // biome's deep shadow, so the painting beyond reads as far and dark rather than a bright patch;
-    // more under the top edge (the wall's soffit) and beside the sides. The broken top of each block
-    // below an opening catches the light; the underside of each block above it is in shadow.
-    const img = b.getImageData(0, 0, CPX, CPX), d = img.data, sh = hexToRgb(C.inner), hi = hexToRgb(C.hi), lo = hexToRgb(C.mortar);
-    const op = (x, y) => x >= 0 && y >= 0 && x < CPX && y < CPX && d[(y * CPX + x) * 4 + 3] === 255;
-    const inHole = (x, y) => { const gx = Math.floor((x + ox) / T), gy = Math.floor((y + oy) / T); return wallAt(gx, gy) && (hv(gx, gy) || hv(gx - 1, gy) || hv(gx + 1, gy) || hv(gx, gy - 1) || hv(gx, gy + 1)); };
-    const add = [], rim = [];
-    for (let y = 0; y < CPX; y++) for (let x = 0; x < CPX; x++) {
-      if (d[(y * CPX + x) * 4 + 3]) {
-        // a block's face against an opening
-        if (y > 0 && !d[((y - 1) * CPX + x) * 4 + 3] && inHole(x, y - 1)) rim.push(x, y, 1);
-        else if (y < CPX - 1 && !d[((y + 1) * CPX + x) * 4 + 3] && inHole(x, y + 1)) rim.push(x, y, 0);
-        else if ((x > 0 && !d[(y * CPX + x - 1) * 4 + 3] && inHole(x - 1, y)) || (x < CPX - 1 && !d[(y * CPX + x + 1) * 4 + 3] && inHole(x + 1, y))) rim.push(x, y, 0);
-        continue;
-      }
-      if (!inHole(x, y)) continue;
-      let a = HOLE_DIM;
-      for (let k = 1; k <= 12; k++) if (op(x, y - k)) { a = Math.max(a, 1 - (k - 1) / 12 * (1 - HOLE_DIM)); break; }
-      for (let k = 1; k <= 6; k++) if (op(x - k, y) || op(x + k, y)) { a = Math.max(a, 0.85 - (k - 1) / 6 * (0.85 - HOLE_DIM)); break; }
-      add.push(x, y, a);
-    }
-    for (let i = 0; i < add.length; i += 3) {
-      const o = (add[i + 1] * CPX + add[i]) * 4;
-      d[o] = sh[0]; d[o + 1] = sh[1]; d[o + 2] = sh[2]; d[o + 3] = Math.round(add[i + 2] * 240);
-    }
-    // the rim: two pixels of broken stone, the lower lit where the opening is above it
-    const hi2 = hexToRgb(C.hi2), mid = hexToRgb(C.ramp[3]);
-    for (let i = 0; i < rim.length; i += 3) {
-      const x = rim[i], y = rim[i + 1], o = (y * CPX + x) * 4, up = rim[i + 2];
-      const c = up ? hi2 : lo;
-      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2];
-      const o2 = up ? o + CPX * 4 : o - CPX * 4;
-      if (up ? y + 1 < CPX : y > 0) { if (d[o2 + 3] === 255) { const c2 = up ? hi : mid; d[o2] = c2[0]; d[o2 + 1] = c2[1]; d[o2 + 2] = c2[2]; } }
+      d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
     }
     b.putImageData(img, 0, 0);
-    // where the vista beyond shows through at full strength (renderer: Terrain.drawHoles): the middle of
-    // each opening, fading out toward its rim so the soffit and the sides stay in their shadow
-    if (!add.length) return null;
+    if (!any) return null;
+    // the mask of the opening, and the rim's shadow on what shows through it
     if (!mask) mask = makeCanvas(CPX, CPX);
     const mx = mask.getContext('2d'), mi = mx.createImageData(CPX, CPX), md = mi.data;
-    for (let i = 0; i < add.length; i += 3) {
-      const o = (add[i + 1] * CPX + add[i]) * 4, m = Math.max(0, Math.min(1, (1 - add[i + 2]) / (1 - HOLE_DIM)));
-      md[o] = 255; md[o + 1] = 255; md[o + 2] = 255; md[o + 3] = Math.round(255 * m * m);
+    const sh = hexToRgb(C.inner), SH = [0.62, 0.46, 0.3, 0.15];
+    const shade = makeCanvas(CPX, CPX), sx = shade.getContext('2d'), si = sx.createImageData(CPX, CPX), sd = si.data;
+    const isOp = (i, j) => op[(j + M) * N + i + M] !== 0;
+    for (let j = 0; j < CPX; j++) for (let i = 0; i < CPX; i++) {
+      if (!isOp(i, j)) continue;
+      const o = (j * CPX + i) * 4;
+      md[o] = md[o + 1] = md[o + 2] = md[o + 3] = 255;
+      let up = 9, side = 9, dn = 9;
+      for (let q = 1; q <= 4; q++) { if (up > 4 && !isOp(i, j - q)) up = q; if (dn > 4 && !isOp(i, j + q)) dn = q; if (side > 4 && (!isOp(i - q, j) || !isOp(i + q, j))) side = q; }
+      const a = Math.max(up <= 4 ? SH[up - 1] : 0, side <= 4 ? SH[side - 1] * 0.7 : 0, dn <= 4 ? SH[dn - 1] * 0.35 : 0);
+      if (a > 0) { sd[o] = sh[0]; sd[o + 1] = sh[1]; sd[o + 2] = sh[2]; sd[o + 3] = Math.round(a * 255); }
     }
-    mx.putImageData(mi, 0, 0);
+    mx.putImageData(mi, 0, 0); sx.putImageData(si, 0, 0);
+    mask.shade = shade;
     return mask;
   }
 
-  // The vista through the holes in the back wall: the backdrop as it was before the light map darkened
-  // it (bg.snap), laid back over the middle of each opening, so a hole reads as a view out into bright far
-  // space rather than a dark patch. Called right after the back wall is lit.
-  drawHoles(ctx, ox, oy, vw, vh, bg) {
-    if (!bg || !bg.snap || !this.hasHoles) return;
-    const L = this.level;
+  // The view through the holes in the back wall, after the props and the lamps' wash (which lights the
+  // wall, not the space beyond it): the masks of the openings in view, less what stands in front of
+  // them (the props, the hot cores of the flames), the vista painted into them by the backdrop
+  // (Background.paintVista: a void, a hall beyond, a lit pier just behind the wall), then the shadow the
+  // rim stones throw on it.
+  drawHoles(ctx, ox, oy, vw, vh, bg, front, lights) {
+    if (!bg || !this.hasHoles) return;
+    const list = [];
+    for (const H of this.holeComps) if (H.x1 + RIM_W > ox && H.x0 - RIM_W < ox + vw && H.y1 + RIM_W > oy && H.y0 - RIM_W < oy + vh) list.push(H);
+    if (!list.length) return;
+    const L = this.level, cw = ctx.canvas.width, chh = ctx.canvas.height;
     const c0 = Math.max(0, Math.floor(ox / CPX)), c1 = Math.min(Math.ceil(L.w / CHUNK) - 1, Math.floor((ox + vw) / CPX));
     const r0 = Math.max(0, Math.floor(oy / CPX)), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((oy + vh) / CPX));
-    let sx = null;
+    const fit = (c) => { if (!c || c.width !== cw || c.height !== chh) c = makeCanvas(cw, chh); return c; };
+    this.holeCv = fit(this.holeCv); this.vistaCv = fit(this.vistaCv);
+    const mx = this.holeCv.getContext('2d'), vx = this.vistaCv.getContext('2d');
+    mx.setTransform(1, 0, 0, 1, 0, 0); mx.clearRect(0, 0, cw, chh);
+    let any = false;
     for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
       const ch = this.chunks.get(cx + ',' + cy);
-      if (!ch || !ch.holes) continue;
-      if (!sx) {
-        if (!this.holeCv || this.holeCv.width !== bg.snap.width || this.holeCv.height !== bg.snap.height) this.holeCv = makeCanvas(bg.snap.width, bg.snap.height);
-        sx = this.holeCv.getContext('2d'); sx.globalCompositeOperation = 'source-over'; sx.clearRect(0, 0, this.holeCv.width, this.holeCv.height);
-      }
-      sx.drawImage(ch.holes, cx * CPX - ox, cy * CPX - oy);
+      if (ch && ch.holes) { mx.drawImage(ch.holes, cx * CPX - ox, cy * CPX - oy); any = true; }
     }
-    if (!sx) return;
-    sx.globalCompositeOperation = 'source-in'; sx.drawImage(bg.snap, 0, 0);
-    sx.globalCompositeOperation = 'source-over';
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = HOLE_VISTA; ctx.drawImage(this.holeCv, 0, 0); ctx.restore();
+    if (!any) return;
+    vx.setTransform(1, 0, 0, 1, 0, 0); vx.globalAlpha = 1; vx.globalCompositeOperation = 'source-over'; vx.clearRect(0, 0, cw, chh);
+    bg.paintVista(vx, ox, oy, vw, vh, list, this.wallCols);
+    vx.globalCompositeOperation = 'destination-in'; vx.drawImage(this.holeCv, 0, 0);
+    vx.globalCompositeOperation = 'source-over';
+    for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+      const ch = this.chunks.get(cx + ',' + cy);
+      if (ch && ch.holes && ch.holes.shade) vx.drawImage(ch.holes.shade, cx * CPX - ox, cy * CPX - oy);
+    }
+    if (front) { vx.globalCompositeOperation = 'destination-out'; vx.drawImage(front, 0, 0); }
+    // a flame hung in front of an opening still glows over it
+    vx.globalCompositeOperation = 'source-atop';
+    if (lights) for (const l of lights) {
+      if (!l.flame || !(l.i > 0) || !l.color) continue;
+      const x = l.x - ox, y = l.y - oy, R = 26;
+      if (x + R < 0 || y + R < 0 || x - R > vw || y - R > vh) continue;
+      const [r, gg, b] = hexToRgb(mixHex(l.color, '#ffffff', 0.3)), g = vx.createRadialGradient(x, y, 0, x, y, R);
+      g.addColorStop(0, `rgba(${r},${gg},${b},0.5)`); g.addColorStop(0.35, `rgba(${r},${gg},${b},0.16)`); g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+      vx.fillStyle = g; vx.fillRect(x - R, y - R, R * 2, R * 2);
+    }
+    vx.globalCompositeOperation = 'source-over';
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.vistaCv, 0, 0); ctx.restore();
   }
+
 
   // Where the breakers stand: every 8-12 cells along the level, on a run of open back wall at least 4
   // cells tall with a floor under it, nudged a cell or two to miss doors, ladders and the wall's dressing;
