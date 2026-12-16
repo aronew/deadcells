@@ -17,6 +17,7 @@ export const RAMP = {
   stone: ['#24262d', '#3a3d46', '#575a65', '#7f828e'],
   clay: ['#38200f', '#5a3622', '#7e5236', '#a8774f'],
   bronze: ['#3a240e', '#6a4818', '#a07a30', '#e4bf66'],
+  gold: ['#4a2a06', '#9a6612', '#e2a82c', '#ffe48c'],
   straw: ['#4a3814', '#77602a', '#a6893e', '#d6bc62'],
   cloth: ['#2a282e', '#47444c', '#6a666f', '#99949e'],
   wax: ['#5c5240', '#8e8268', '#c6ba96', '#f2e8c8'],
@@ -532,10 +533,10 @@ const PIECES = {
     for (const x of [30, 60, 90]) P.rect(x, 9, 2, 3, 'iron.0');
   } },
   // A few coins and a gem on the treasure room's floor.
-  hoard: { w: 34, h: 11, at: 'ground', dither: 0, draw(P, r) {
-    P.rows(3, 11, (y) => [13 - (y - 3) * 1.6, 21 + (y - 3) * 1.6], 'bronze');
-    for (let k = 0; k < 7; k++) { const x = 1 + Math.round(r(k) * 28), y = 7 + Math.round(r(10 + k) * 2); P.rect(x, y, 4, 2, 'bronze.2'); P.put(x + 1, y, 'bronze.3'); P.put(x + 3, y + 1, 'bronze.0'); }
-    for (let k = 0; k < 5; k++) P.put(11 + Math.round(r(20 + k) * 12), 4 + Math.round(r(30 + k) * 3), 'bronze.3');
+  hoard: { w: 34, h: 11, at: 'ground', dither: 0, glint: [[17, 3], [8, 7], [25, 8]], draw(P, r) {
+    P.rows(3, 11, (y) => [13 - (y - 3) * 1.6, 21 + (y - 3) * 1.6], 'gold');
+    for (let k = 0; k < 7; k++) { const x = 1 + Math.round(r(k) * 28), y = 7 + Math.round(r(10 + k) * 2); P.rect(x, y, 4, 2, 'gold.2'); P.put(x + 1, y, 'gold.3'); P.put(x + 3, y + 1, 'gold.0'); }
+    for (let k = 0; k < 5; k++) P.put(11 + Math.round(r(20 + k) * 12), 4 + Math.round(r(30 + k) * 3), 'gold.3');
     const gx = r(30) < 0.5 ? 4 : 26;
     P.put(gx + 1, 4, '#ffb0c0'); P.rect(gx, 5, 3, 3, '#c8203a'); P.put(gx, 5, '#ff8a9a'); P.put(gx + 2, 7, '#801028'); P.put(gx + 1, 8, '#801028');
   } },

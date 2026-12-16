@@ -764,6 +764,15 @@ const PROP_TYPES = {
         const k = 0.75 + Math.sin(p.t * 3.1) * 0.15 + Math.sin(p.t * 7.3) * 0.08;
         glowDisc(ctx, p.ax, p.ay + G.y, 9, '#ffb050', 0.16 * k);
       }
+      // a coin catching the light now and then
+      const GL = a.spec.glint;
+      if (GL) {
+        const ph = (p.t * 0.45 + p.seed * 0.37) % 1, k = Math.floor(p.t * 0.45 + p.seed * 0.37) % GL.length;
+        if (ph < 0.09) {
+          const [gx, gy] = GL[k], sx = x + (p.flip ? a.w - 1 - gx : gx), sy = y + gy, l = ph < 0.03 || ph > 0.06 ? 1 : 2;
+          ctx.fillStyle = '#fff4c8'; ctx.fillRect(sx, sy - l, 1, 2 * l + 1); ctx.fillRect(sx - l, sy, 2 * l + 1, 1);
+        }
+      }
       for (const d of p.drips) { ctx.fillStyle = '#b8e0ee'; ctx.globalAlpha = 0.85; ctx.fillRect(d.x, Math.round(d.y), 1, d.hang > 0 ? 1 : 2); ctx.globalAlpha = 1; }
     },
     light: (p) => { const G = p.spec && p.spec.glow; return G ? { x: p.ax, y: p.ay + G.y, r: G.r, color: G.color, i: flicker(G.i, p.t, p.seed), flame: true } : null; },
