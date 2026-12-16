@@ -118,6 +118,7 @@ function mirrored(img) {
 
 const LW = 1024;                       // layers repeat every 1024px
 
+function hexToRgbB(hex) { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
 function layerCanvas(w, h, draw) { const c = makeCanvas(w, h); draw(c.getContext('2d'), w, h); return c; }
 const R = (x, a, b, c, d) => x.fillRect(Math.round(a), Math.round(b), Math.round(c), Math.round(d));
 const cut = (x, fn) => { x.save(); x.globalCompositeOperation = 'destination-out'; x.fillStyle = '#000'; x.strokeStyle = '#000'; fn(); x.restore(); };
@@ -514,6 +515,13 @@ export class Background {
         for (let k = mx + bx; k < bx + bw; k += 512) x.drawImage(this.fog, Math.round(k), Math.round(hy - 40 + fy));
         x.globalAlpha = 1;
       }
+      // the biome's own backdrop, two planes deep
+      for (const A of V.arch) {
+        const c = A.c, cw = c.width;
+        let ax = -((ox * A.z + r(20 + A.z * 10) * cw) % cw); if (ax > 0) ax -= cw;
+        const ay = Math.round(hy - c.height * (0.5 + r(21) * 0.15) + py(A.z));
+        for (let k = ax; k < bx + bw; k += cw) if (k + cw > bx) x.drawImage(c, Math.round(k), ay);
+      }
       // mid: the hall beyond in two values
       if (V.mid) {
         const MW = V.mid.width;
@@ -596,6 +604,35 @@ export class Background {
     { const sx = shape.getContext('2d'), im = sx.getImageData(0, 0, HW, HH), d = im.data; for (let o = 3; o < d.length; o += 4) d[o] = d[o] > 110 ? 255 : 0; sx.putImageData(im, 0, 0); }
     const tint = (c) => layerCanvas(HW, HH, (x, w, h) => { x.drawImage(shape, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = c; x.fillRect(0, 0, w, h); });
     V.mid = layerCanvas(HW, HH, (x) => { const l = tint(lit); x.drawImage(l, -1, -1); x.drawImage(l, 0, -1); x.drawImage(l, -1, 0); x.drawImage(tint(body), 0, 0); });
+    // two more planes from the biome's own painted backdrop (its far and middle layers), sunk into the
+    // void's haze: the far one barely above it, the middle one a little darker with its lights kept, so a
+    // hole looks out over the biome's own halls, towers or works and not only the kit's piers
+    V.arch = [];
+    const src = this.art ? this.art.layers : [];
+    const [vr, vg, vb] = hexToRgbB(V.void[1]);
+    // each painting's values are remapped into the vista's own (luma lo at l0, rising k a step), keeping a
+    // little of its own colour about the void's hue
+    const fl = Math.max(1, 0.299 * vr + 0.587 * vg + 0.114 * vb);
+    for (const P of [{ k: 0, z: 0.55, lo: 10, hi: 64 * wk, sat: 0.4 }, { k: 1, z: 0.7, lo: 5, hi: 54 * wk, sat: 0.45 }]) {
+      const L = src[P.k]; if (!L || !L.c) continue;
+      const w = L.c.width, h = L.c.height, c = makeCanvas(w, h), x = c.getContext('2d');
+      x.drawImage(L.c, 0, 0);
+      const im = x.getImageData(0, 0, w, h), d = im.data, f = [vr, vg, vb];
+      // the painting's own range (its 4th to 97th percentile of luma) is stretched over lo..hi, so its
+      // structure reads even where it was painted pale and hazy
+      const hist = new Uint32Array(256); let tot = 0;
+      for (let o = 0; o < d.length; o += 16) if (d[o + 3] > 200) { hist[Math.round(0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2])]++; tot++; }
+      let l0 = 0, l1 = 255;
+      for (let i = 0, acc = 0; i < 256; i++) { acc += hist[i]; if (acc < tot * 0.04) l0 = i; if (acc < tot * 0.97) l1 = i; }
+      const kk = (P.hi - P.lo) / Math.max(20, l1 - l0);
+      for (let o = 0; o < d.length; o += 4) {
+        if (!d[o + 3]) continue;
+        const l = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2], tl = Math.min(P.hi * 1.3, P.lo + Math.max(0, l - l0) * kk), sk = tl / Math.max(1, l), hk = tl / fl;
+        for (let q = 0; q < 3; q++) { const hue = f[q] * hk; d[o + q] = Math.min(255, hue + (d[o + q] * sk - hue) * P.sat); }
+      }
+      x.putImageData(im, 0, 0);
+      V.arch.push({ c, z: P.z });
+    }
     return (this.vistaV = V);
   }
 
