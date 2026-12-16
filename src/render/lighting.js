@@ -99,12 +99,27 @@ export const LIGHT = {
   // the hue pass after the light ('color', at `back` over the back walls, `props` over the props), laid at the
   // wall's expected luma (its measured albedo times the light): a lit wall takes the light's hue rather than
   // its painted hue times the lamp's. The hue is the ambient's where the ambient carries the light and
-  // the lamps' where they do (their chroma times `lamp`, undoing the white they were mixed with), eased
-  // between at the lamps' share of the light `share` [from, to], its saturation kept on the way (up to `keep`
-  // times the blend's own, less `dip` of it half way: so a warm
-  // pool meets a cold wall through violet and rose, not through grey or green). Outside the Sump the light
-  // may not take a hue in `band` (deg): there it goes to grey, fully `soft` deg inside the band's edges.
-  hue: { back: 0.92, props: 0.5, lamp: 2.8, amb: 1.8, share: [0.08, 0.75], keep: 6, dip: 0.45, band: [90, 170], soft: 16 },
+  // the lamps' where they do (their chroma times `lamp`, undoing the white they were mixed with), mixed
+  // between at the lamps' share of the light `share` [from, to] as light mixes: the two chromas are summed,
+  // never rotated, so a warm pool fades into a cold wall through a low-chroma grey and its brightness carries
+  // the edge (round 4: keeping the saturation on the way made a pink-mauve ring round every pool). Where both
+  // carry (the overlap, 4w(1 - w)) the summed chroma is capped at saturation `cap`, and a hue in `rose` (deg)
+  // that neither end has goes to grey. Outside the Sump the light may not take a hue in `band` (deg): there it
+  // goes to grey, fully `soft` deg inside the band's edges.
+  hue: { back: 0.92, props: 0.5, lamp: 2.8, amb: 1.8, share: [0.08, 0.75], cap: 0.25, rose: [280, 350], band: [90, 170], soft: 16 },
+  // the back walls take this share of the ambient (round 4: so the walls recede into the dark and the lamps'
+  // pools carve them); the props and the characters keep all of it
+  wallAmbient: 0.55,
+  // how much of a lamp's light cuts through the fog, as a share of its intensity: the fog thins as the light
+  // grows rather than vanishing at the pool's rim (which left a dark ring round each pool, then a bright one)
+  fogCut: 0.4,
+  // The rock in front (the front terrain, its lips and the one-ways): lit at the props' depth by the light map,
+  // baked x (base + k x the lamps' light), base 1 out in the open (daylight); the light that falls on the air
+  // beside the rock carries into it, `decay` a light-map pixel (3 px), so a lip and a wall edge take a lamp's
+  // light and rock deeper than about 2 cells keeps its baked value x base. Every top edge in a lamp's light
+  // takes a 1-px highlight of the light's tint (`edge` of it, the rest white... `edgeWhite`), at the light's
+  // strength x `edgeK`, at most `edgeA`.
+  front: { base: 0.74, k: 0.7, decay: 0.87, edgeK: 0.55, edgeA: 0.8, edgeWhite: 0.4 },
   // the walls' exposure: the back wall's measured albedo (its mean luma before the light) is brought to
   // `target`, within [min, max], so a dark-painted wall still shows its texture in the ambient (about 0.1)
   exposure: { target: 0.22, min: 1, max: 2 },
@@ -156,6 +171,26 @@ export function hueSat(hex) {
   if (!d) return [0, 0];
   const h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return [h * 60, d / mx];
+}
+
+// The light's grading ramp: the biome's stops set on the luma line as makeRamp sets them, but blended as light
+// blends. Between two stops whose hues sit more than `turn` deg apart (an indigo shadow and a candle gold) the
+// first one's chroma fades out and the second's fades in, so the ramp passes through a grey of the right value
+// instead of through the rose or mauve a straight RGB blend of blue and orange makes.
+export function lightRamp(stops, turn = 70) {
+  const lum = (c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+  const base = makeRamp(stops), n = stops.length, pts = [];
+  for (let i = 0; i < n; i++) { const j = Math.round(255 * i / (n - 1)) * 3; pts.push([base[j], base[j + 1], base[j + 2]]); }
+  const hue = (c) => { const mx = Math.max(...c), mn = Math.min(...c), d = mx - mn; if (d < 6) return null; const h = mx === c[0] ? ((c[1] - c[2]) / d + 6) % 6 : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4; return h * 60; };
+  const out = new Uint8ClampedArray(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = (i / 255) * (n - 1), a = Math.min(n - 2, Math.floor(t)), f = t - a, A = pts[a], B = pts[a + 1];
+    const ha = hue(A), hb = hue(B), dh = ha == null || hb == null ? 0 : Math.min(Math.abs(ha - hb), 360 - Math.abs(ha - hb));
+    if (dh <= turn) { for (let c = 0; c < 3; c++) out[i * 3 + c] = A[c] + (B[c] - A[c]) * f; continue; }
+    const la = lum(A), lb = lum(B), l = la + (lb - la) * f, ka = Math.max(0, 1 - 2 * f), kb = Math.max(0, 2 * f - 1);
+    for (let c = 0; c < 3; c++) out[i * 3 + c] = l + (A[c] - la) * ka * (l / Math.max(1, la)) + (B[c] - lb) * kb * (l / Math.max(1, lb));
+  }
+  return out;
 }
 
 // ---- pure helpers (also used by the tests)
@@ -266,7 +301,13 @@ export class Lighting {
     this.tintCv = canvas(this.lw, this.lh); this.tic = this.tintCv.getContext('2d');  // the pools' hue, likewise
     this.outImg = this.cc.createImageData(this.lw, this.lh); this.glowImg = this.gc.createImageData(this.lw, this.lh); this.dodgeImg = this.dgc.createImageData(this.lw, this.lh);
     this.propImg = this.pc.createImageData(this.lw, this.lh); this.tintImg = this.tic.createImageData(this.lw, this.lh);
-    for (const im of [this.outImg, this.glowImg, this.propImg, this.dodgeImg]) for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255;
+    // the rock in front: its light (at half strength) and its top edges' highlight colour, and the lamps' light
+    // alone per map pixel (carried into the rock before either is written)
+    this.frontCv = canvas(this.lw, this.lh); this.frc = this.frontCv.getContext('2d'); this.frontImg = this.frc.createImageData(this.lw, this.lh);
+    this.edgeCv = canvas(this.lw, this.lh); this.edc = this.edgeCv.getContext('2d'); this.edgeImg = this.edc.createImageData(this.lw, this.lh);
+    this.lampR = new Float32Array(this.lw * this.lh); this.lampG = new Float32Array(this.lw * this.lh); this.lampB = new Float32Array(this.lw * this.lh);
+    this.rockM = new Uint8Array(this.lw * this.lh);
+    for (const im of [this.outImg, this.glowImg, this.propImg, this.dodgeImg, this.frontImg]) for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255;
     for (let i = 3; i < this.tintImg.data.length; i += 4) this.tintImg.data[i] = Math.round(LIGHT.hue.back * 255);
     this.expo = 2; this.expoDone = false; this.ox = 0; this.oy = 0;
     // the tone curve by a stored byte (for the bloom), and the ramp's tint by map brightness (setLevel)
@@ -299,7 +340,7 @@ export class Lighting {
     // the light's grade: the ramp (or the biome's own light ramp) as a tint of unit luma, kept at sat, and
     // how far a pixel of that brightness goes to it (lo in the dark, easing to hi in the brightest pools)
     {
-      const lr = v.lightRamp ? makeRamp(v.lightRamp) : this.ramp, G = this.gradeLut, K = this.gradeW, sat = v.lightSat ?? LIGHT.grade.sat;
+      const lr = v.lightRamp ? lightRamp(v.lightRamp) : v.ramp ? lightRamp(v.ramp) : null, G = this.gradeLut, K = this.gradeW, sat = v.lightSat ?? LIGHT.grade.sat;
       const lo = v.lightGrade ?? LIGHT.grade.lo, hi = v.lightGradeHi ?? LIGHT.grade.hi;
       this.gradeK = lr && (lo > 0 || hi > 0) ? 1 : 0;
       if (lr) for (let j = 0; j < 256; j++) {
@@ -318,9 +359,14 @@ export class Lighting {
     a = a.map((c) => c * want / la);
     this.ambient = a; this.ambientLuma = 0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2];
     // a boss arena's own, brighter ambient (cells of a boss room)
-    const bk = (v.bossAmbient ?? LIGHT.bossAmbient) / this.ambientLuma, ab = a.map((c) => c * bk), bossRoom = new Set();
-    (L.rooms || []).forEach((r, i) => { if (r.kind === 'boss') bossRoom.add(i); });
+    const bk = (v.bossAmbient ?? LIGHT.bossAmbient) / this.ambientLuma, ab = a.map((c) => c * bk), bossRoom = new Set(), warmRoom = new Set();
+    (L.rooms || []).forEach((r, i) => { if (r.kind === 'boss') bossRoom.add(i); if (r.role === 'treasure') warmRoom.add(i); });
     this.bossRooms = bossRoom; this.bossLuma = this.ambientLuma * bk;
+    // a treasure room is graded warm only: its ambient a dim warm grey (the chest's gold, never a cool term
+    // round it, so it does not sit in a pool's cool rim); the tone pass leaves its light off the ramp
+    const wt = hexToRgb(mixHex(v.warm || p.torch || '#ffb060', '#8a8a8a', 0.55)).map((c) => c / 255), wl = 0.299 * wt[0] + 0.587 * wt[1] + 0.114 * wt[2];
+    const aw = wt.map((c) => c * this.ambientLuma * 0.9 / wl);
+    this.warmRooms = warmRoom; this.cellK = this.cellKinds(L);
     // One pixel a cell, at half strength: inside a back wall the biome's ambient, out in the open the
     // sky's (unlit). A second canvas holds only the open cells, laid back over the finished map, so no
     // lamp lights the sky.
@@ -335,7 +381,7 @@ export class Lighting {
       let indoor = inside(cx, cy);
       if (isSolidTile(L.tiles[i])) for (let k = 0; k < 9 && !indoor; k++) indoor = inside(cx + (k % 3) - 1, cy + ((k / 3) | 0) - 1);
       const dark = L.flags[i] & F_DARK ? 0.6 : 1, o = i * 4;
-      const A = bossRoom.size && L.roomAt && bossRoom.has(L.roomAt[i]) ? ab : a;
+      const A = bossRoom.size && L.roomAt && bossRoom.has(L.roomAt[i]) ? ab : warmRoom.size && L.roomAt && warmRoom.has(L.roomAt[i]) ? aw : a;
       for (let k = 0; k < 3; k++) d[o + k] = half(indoor ? A[k] * dark : this.outdoor);
       d[o + 3] = 255;
       if (!indoor) { for (let k = 0; k < 3; k++) { d2[o + k] = half(this.outdoor); d3[o + k] = Math.min(255, Math.round(this.outdoor * 255)); } d2[o + 3] = d3[o + 3] = 255; open++; }
@@ -344,6 +390,19 @@ export class Lighting {
     // (the props' map holds the sky at half strength, the walls' at full: no dodge there)
     this.amb = c; this.open = open ? o2 : null; this.openW = open ? o3 : null;
     this.fogTint = this.fogHex;
+  }
+
+  // Each cell of the level, for the rock in front's light: 1 drawn rock (a hidden pocket counts), 2 open air out
+  // of doors (no back wall: daylight), 4 a warm-only room (the treasure room).
+  cellKinds(L) {
+    const W = L.w, H = L.h, k = new Uint8Array(W * H), wr = this.warmRooms;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, t = L.tiles[i];
+      let v = isDrawnSolid(t) || (L.flags[i] & F_SECRET) ? 1 : (L.flags[i] & F_BACK ? 0 : 2);
+      if (wr && wr.size && L.roomAt && wr.has(L.roomAt[i])) v |= 4;
+      k[i] = v;
+    }
+    return k;
   }
 
   // ambient light at a world point (luma), for the toon bands
@@ -460,7 +519,7 @@ export class Lighting {
   // (map: the colour it goes on the map in, lightColour(color); color stays the lamp's own, for its flame)
   // (wall: how much of the light falls on the walls and props, 0 for a light that is the characters' alone)
   build(lights, ox, oy, flash, time) {
-    if (this.L.version !== this.ver) { this.ver = this.L.version; this.S = shadowSegments(this.L); this.cache.clear(); }
+    if (this.L.version !== this.ver) { this.ver = this.L.version; this.S = shadowSegments(this.L); this.cache.clear(); this.cellK = this.cellKinds(this.L); }
     const cc = this.cc, pc = this.pc, ac = this.ac, s = this.s, lw = this.lw, lh = this.lh, Q = 1 / LIGHT.tone.store;
     this.ox = ox; this.oy = oy;
     // the ambient under this view, at half strength
@@ -487,7 +546,7 @@ export class Lighting {
       const e = knee(l.i) * LIGHT.gain * wk, dc = l.fill ? mc : l.bloom === false ? bc : adc;
       let v = e * Q * (l.fill ? LIGHT.tone.store * HALF : 1);
       while (v > 0.002) { dc.globalAlpha = Math.min(1, v); dc.drawImage(col, x0, y0, d, d); v -= 1; }
-      ac.globalAlpha = Math.min(1, e); ac.drawImage(mask, x0, y0, d, d);
+      ac.globalAlpha = Math.min(1, e * LIGHT.fogCut); ac.drawImage(mask, x0, y0, d, d);
     }
     adc.globalAlpha = 1; bc.globalAlpha = 1; mc.globalAlpha = 1; bc.globalCompositeOperation = 'source-over'; adc.globalCompositeOperation = 'source-over'; mc.globalCompositeOperation = 'source-over';
     this.tonePass();
@@ -518,21 +577,28 @@ export class Lighting {
   // they are faint, fading out under a pool as L reaches luma `hide`: a pool takes its lamp's colour, the
   // ambient's hue is left to the shadows and the two mix only in between. Then the tone curve (on the
   // brightest channel, a share channel by channel), then the grade: the result leaned toward the ramp's
-  // colour at its brightness, and any green it is left with (hue in LIGHT.hue.band) taken to grey. Written
-  // for the walls at exposure (to 1 on the multiply map, past it on the dodge map), for the props at half
-  // strength; and the hue pass (LIGHT.hue). The bloom is the lamps' share alone through the same
-  // curve, squared (so the glow gathers round the lamps rather than veiling every lit wall), its tint
-  // brought back from the half white the lights are mixed with; bloom() lays it on at its wash.
+  // colour at its brightness (lightRamp: it crosses hue through grey), and any green it is left with (hue in
+  // LIGHT.hue.band) taken to grey. Written for the walls at exposure, their ambient at LIGHT.wallAmbient (to 1
+  // on the multiply map, past it on the dodge map), for the props at half strength; and the hue pass
+  // (LIGHT.hue). The bloom is the lamps' share alone through the same curve, squared (so the glow gathers
+  // round the lamps rather than veiling every lit wall), its tint brought back from the half white the lights
+  // are mixed with; bloom() lays it on at its wash. Last, the rock in front (frontPass).
   tonePass() {
     const lw = this.lw, lh = this.lh;
     const mi = this.mc.getImageData(0, 0, lw, lh).data, bi = this.bc.getImageData(0, 0, lw, lh).data, ai = this.adc.getImageData(0, 0, lw, lh).data;
     const od = this.outImg.data, pd = this.propImg.data, gd = this.glowImg.data, td = this.tintImg.data, TL = this.toneLut, G = this.gradeLut, K = this.gradeW, graded = this.gradeK, gs = 255 / LIGHT.grade.top;
-    const n = lw * lh * 4, E = this.expo, dd = this.dodgeImg.data, HP = 255 * HALF, HY = 255 * (this.albedo || 0.13) * this.expo, KA = LIGHT.hue.amb, KL = LIGHT.hue.lamp, KM = LIGHT.hue.keep, DIP = 4 * LIGHT.hue.dip, w0 = LIGHT.hue.share[0], wk = 1 / (LIGHT.hue.share[1] - LIGHT.hue.share[0]), wt = LIGHT.tone.white, ht = 1 - wt, st = LIGHT.tone.store / 255, sa = 2 / 255, sh = LIGHT.tone.shoulder, hide = 1 / LIGHT.tone.hide;
-    const guard = this.guard, h0 = LIGHT.hue.band[0], h1 = LIGHT.hue.band[1], hs = LIGHT.hue.soft;
+    const n = lw * lh * 4, E = this.expo, dd = this.dodgeImg.data, HP = 255 * HALF, HY = 255 * (this.albedo || 0.13) * this.expo, KA = LIGHT.hue.amb, KL = LIGHT.hue.lamp, w0 = LIGHT.hue.share[0], wk = 1 / (LIGHT.hue.share[1] - LIGHT.hue.share[0]), wt = LIGHT.tone.white, ht = 1 - wt, st = LIGHT.tone.store / 255, sa = 2 / 255, sh = LIGHT.tone.shoulder, hide = 1 / LIGHT.tone.hide;
+    const guard = this.guard, h0 = LIGHT.hue.band[0], h1 = LIGHT.hue.band[1], hs = LIGHT.hue.soft, CAP = LIGHT.hue.cap, r0 = LIGHT.hue.rose[0], r1 = LIGHT.hue.rose[1], WC = 1 - LIGHT.wallAmbient;
+    const LR = this.lampR, LG = this.lampG, LB = this.lampB, RK = this.rockMask();
     const tc = (c) => (c <= 1 ? c : 1 + (c - 1) / (1 + sh * (c - 1)));
-    for (let p = 0; p < n; p += 4) {
-      const ar = ai[p], ag = ai[p + 1], ab = ai[p + 2];
+    // the hue of a chroma (a colour less its grey), deg, or -1 for none
+    const hueOf = (x, y, z) => { const mx = x > y ? (x > z ? x : z) : (y > z ? y : z), mn = x < y ? (x < z ? x : z) : (y < z ? y : z), d = mx - mn; if (d < 1e-3) return -1; const h = mx === x ? (y - z) / d : mx === y ? (z - x) / d + 2 : (x - y) / d + 4; return ((h * 60) + 360) % 360; };
+    const inRose = (h) => h >= r0 && h <= r1;
+    for (let p = 0, q = 0; p < n; p += 4, q++) {
+      const ar = ai[p], ag = ai[p + 1], ab = ai[p + 2], rk = RK[q], warm = rk & 4;
       let r = (bi[p] + ar) * st, g = (bi[p + 1] + ag) * st, b = (bi[p + 2] + ab) * st;
+      // the lamps' light alone, for the rock in front (frontPass)
+      { const m0 = r > g ? (r > b ? r : b) : (g > b ? g : b), k0 = m0 > 1 ? tc(m0) / m0 : 1; LR[q] = r * k0; LG[q] = g * k0; LB[q] = b * k0; }
       // (the hue takes the lamps that bloom: the glints and pools off the bloom map add light, not hue)
       const ll = 0.299 * r + 0.587 * g + 0.114 * b, lr = ar * st, lg2 = ag * st, lb = ab * st, lp = 0.299 * lr + 0.587 * lg2 + 0.114 * lb, lo = ll - lp;
       let u = 1 - ll * hide; if (u < 0) u = 0;
@@ -544,7 +610,7 @@ export class Lighting {
         const k = tc(m) / m * ht;
         r = r * k + tc(r) * wt; g = g * k + tc(g) * wt; b = b * k + tc(b) * wt;
       }
-      if (graded) {
+      if (graded && !warm) {
         const l = 0.299 * r + 0.587 * g + 0.114 * b;
         let j = (l * gs) | 0; if (j > 255) j = 255;
         const w = K[j]; j *= 3;
@@ -556,30 +622,40 @@ export class Lighting {
         let k = h < h0 ? (h - h0 + hs) / hs : h > h1 ? (h1 + hs - h) / hs : 1;
         if (k > 0) { if (k > 1) k = 1; const y = 0.299 * r + 0.587 * g + 0.114 * b; r += (y - r) * k; g += (y - g) * k; b += (y - b) * k; }
       }
-      // the walls' light at exposure: to 1 on the multiply map, past it on the dodge map (Cb / (1 - Cs))
-      { const er = r * E, eg = g * E, eb = b * E;
+      // the walls' light at exposure, their ambient turned down: to 1 on the multiply map, past it on the dodge map
+      { const wa = E * (1 - WC * la / (ll + la + 1e-4)), er = r * wa, eg = g * wa, eb = b * wa;
         od[p] = er < 1 ? er * 255 : 255; od[p + 1] = eg < 1 ? eg * 255 : 255; od[p + 2] = eb < 1 ? eb * 255 : 255;
         dd[p] = er > 1 ? 255 - 255 / er : 0; dd[p + 1] = eg > 1 ? 255 - 255 / eg : 0; dd[p + 2] = eb > 1 ? 255 - 255 / eb : 0; }
       pd[p] = r * HP; pd[p + 1] = g * HP; pd[p + 2] = b * HP;
-      // the hue: the ambient's chroma and the lamps' (each relative to its own luma), eased between by the
-      // lamps' share of the light, the chroma's size kept on the way; laid at the wall's expected luma
+      // the hue: the ambient's chroma and the lamps' (each relative to its own luma), mixed by the lamps' share
+      // of the light as light mixes (summed, so the edge of a pool goes through grey, never round the wheel);
+      // laid at the wall's expected luma
       const y = 0.299 * r + 0.587 * g + 0.114 * b, sh2 = lp / (lp + la + lo + 1e-4);
       let w = (sh2 - w0) * wk; w = w < 0 ? 0 : w > 1 ? 1 : w; w = w * w * (3 - 2 * w);
-      let cr = 0, cg = 0, cb = 0, ma = 0, ml = 0;
+      let cr = 0, cg = 0, cb = 0, ha = -1, hl = -1;
       if (la > 1e-4) {
-        // (the ambient's own chroma half, the ramp's at this light's value half: the biome's colour script)
+        // (the ambient's own chroma half, the ramp's at this light's value half: the biome's colour script; in a
+        // warm-only room the ambient's alone)
         let j = (y * gs) | 0; if (j > 255) j = 255; j *= 3;
-        const k = KA * 0.5 / la, xr = Ar * k + KA * 0.5 * G[j] - KA, xg = Ag * k + KA * 0.5 * G[j + 1] - KA, xb = Ab * k + KA * 0.5 * G[j + 2] - KA;
+        const kr = warm ? 0 : 0.5, k = KA * (1 - kr) / la, xr = Ar * k + KA * kr * G[j] - KA, xg = Ag * k + KA * kr * G[j + 1] - KA, xb = Ab * k + KA * kr * G[j + 2] - KA;
         cr = xr * (1 - w); cg = xg * (1 - w); cb = xb * (1 - w);
-        ma = (xr > xg ? (xr > xb ? xr : xb) : (xg > xb ? xg : xb)) - (xr < xg ? (xr < xb ? xr : xb) : (xg < xb ? xg : xb));
+        if (w > 0 && w < 1) ha = hueOf(xr, xg, xb);
       }
       if (lp > 1e-4) {
         const k = KL / lp, xr = lr * k - KL, xg = lg2 * k - KL, xb = lb * k - KL;
         cr += xr * w; cg += xg * w; cb += xb * w;
-        ml = (xr > xg ? (xr > xb ? xr : xb) : (xg > xb ? xg : xb)) - (xr < xg ? (xr < xb ? xr : xb) : (xg < xb ? xg : xb));
+        if (w > 0 && w < 1) hl = hueOf(xr, xg, xb);
       }
-      const cm = (cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb)) - (cr < cg ? (cr < cb ? cr : cb) : (cg < cb ? cg : cb)), want = (ma + (ml - ma) * w) * (1 - DIP * w * (1 - w));
-      if (cm > 1e-3) { let k = want / cm; if (k > KM) k = KM; cr *= k; cg *= k; cb *= k; }
+      // where both carry: the summed chroma capped, and no rose or mauve that neither end has
+      if (w > 0 && w < 1) {
+        const ov = 4 * w * (1 - w), mx = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb), mn = cr < cg ? (cr < cb ? cr : cb) : (cg < cb ? cg : cb);
+        const S = (mx - mn) / (1 + mx), cap = CAP + (1 - ov) * (1 - CAP);
+        if (S > cap) { const k = cap / Math.max(1e-4, (mx - mn) - cap * mx); cr *= k; cg *= k; cb *= k; }
+        if (!(ha >= 0 && inRose(ha)) && !(hl >= 0 && inRose(hl))) {
+          const h = hueOf(cr, cg, cb);
+          if (h >= r0 - hs && h <= r1 + hs) { let k = h < r0 ? (h - r0 + hs) / hs : h > r1 ? (r1 + hs - h) / hs : 1; k = 1 - Math.min(1, k) * Math.min(1, ov * 2); cr *= k; cg *= k; cb *= k; }
+        }
+      }
       // no green: a hue of 90-170 deg (green on top) goes to grey, easing out past the band's edges
       if (guard && cg > cr && cg > cb) {
         const mn = cr < cb ? cr : cb, h = 120 + 60 * (cb - cr) / (cg - mn);
@@ -594,6 +670,106 @@ export class Lighting {
       gd[p] = (2 * br - bm) * 63.75; gd[p + 1] = (2 * bg - bm) * 63.75; gd[p + 2] = (2 * bb - bm) * 63.75;
     }
     this.cc.putImageData(this.outImg, 0, 0); this.pc.putImageData(this.propImg, 0, 0); this.gc.putImageData(this.glowImg, 0, 0); this.tic.putImageData(this.tintImg, 0, 0); this.dgc.putImageData(this.dodgeImg, 0, 0);
+    this.frontDue = true;
+  }
+
+  // The map's pixels over the level's cells (cellKinds), this frame: 1 rock, 2 open air out of doors, 4 warm-only.
+  rockMask() {
+    const lw = this.lw, lh = this.lh, L = this.L, K = this.cellK, M = this.rockM, d = this.div, W = L.w, H = L.h;
+    const cols = this.rmCols || (this.rmCols = new Int32Array(lw));
+    for (let x = 0; x < lw; x++) { const cx = Math.floor((this.ox + (x + 0.5) * d) / T); cols[x] = cx < 0 || cx >= W ? -1 : cx; }
+    for (let y = 0, q = 0; y < lh; y++) {
+      const cy = Math.floor((this.oy + (y + 0.5) * d) / T), row = cy < 0 || cy >= H ? -1 : cy * W;
+      for (let x = 0; x < lw; x++, q++) { const cx = cols[x]; M[q] = row < 0 || cx < 0 ? 1 : K[row + cx]; }
+    }
+    return M;
+  }
+
+  // The rock in front's light. The lamps' light on the air beside the rock is carried into it, falling off by
+  // LIGHT.front.decay a map pixel (four sweeps, keeping the brightest), so a lip, a wall's edge and the face
+  // of a platform take the light of the lamp they face and deep rock keeps none. Then: the rock's light (base
+  // + k x that, at half strength, base 1 in the open), and its top edges' highlight (the light's tint, alpha by
+  // its strength).
+  frontPass(RK, A) {
+    const lw = this.lw, lh = this.lh, LR = this.lampR, LG = this.lampG, LB = this.lampB, F = LIGHT.front, D = F.decay, n = lw * lh;
+    // the rock: a solid cell, or drawn (a corner's fill, a bulge over the air); the light starts at none in it
+    const M = this.frontM || (this.frontM = new Uint8Array(n));
+    for (let q = 0; q < n; q++) { const k = (RK[q] & 1) || A[q * 4 + 3] > 127 ? 1 : 0; M[q] = k; if (k) { LR[q] = 0; LG[q] = 0; LB[q] = 0; } }
+    RK = M;
+    for (let y = 0; y < lh; y++) {
+      const o = y * lw;
+      for (const [a, e, s] of [[0, lw, 1], [lw - 1, -1, -1]]) {
+        let cr = 0, cg = 0, cb = 0;
+        for (let x = a; x !== e; x += s) {
+          const q = o + x;
+          if (!(RK[q] & 1)) { cr = LR[q]; cg = LG[q]; cb = LB[q]; continue; }
+          cr *= D; cg *= D; cb *= D;
+          if (cr > LR[q]) LR[q] = cr; else cr = LR[q];
+          if (cg > LG[q]) LG[q] = cg; else cg = LG[q];
+          if (cb > LB[q]) LB[q] = cb; else cb = LB[q];
+        }
+      }
+    }
+    for (let x = 0; x < lw; x++) {
+      for (const [a, e, s] of [[0, lh, 1], [lh - 1, -1, -1]]) {
+        let cr = 0, cg = 0, cb = 0;
+        for (let y = a; y !== e; y += s) {
+          const q = y * lw + x;
+          if (!(RK[q] & 1)) { cr = LR[q]; cg = LG[q]; cb = LB[q]; continue; }
+          cr *= D; cg *= D; cb *= D;
+          if (cr > LR[q]) LR[q] = cr; else cr = LR[q];
+          if (cg > LG[q]) LG[q] = cg; else cg = LG[q];
+          if (cb > LB[q]) LB[q] = cb; else cb = LB[q];
+        }
+      }
+    }
+    const fd = this.frontImg.data, ed = this.edgeImg.data, B = F.base, Kf = F.k, EK = F.edgeK, EA = F.edgeA, EW = F.edgeWhite, OUT = this.rockM;
+    for (let q = 0, p = 0; q < n; q++, p += 4) {
+      const r = LR[q], g = LG[q], b = LB[q], base = OUT[q] & 2 ? 1 : B;
+      const fr = base + Kf * r, fg = base + Kf * g, fb = base + Kf * b;
+      fd[p] = fr >= 2 ? 255 : fr * 127.5; fd[p + 1] = fg >= 2 ? 255 : fg * 127.5; fd[p + 2] = fb >= 2 ? 255 : fb * 127.5;
+      const l = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (l < 0.03) { ed[p + 3] = 0; continue; }
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b), k = (1 - EW) * 255 / mx, wv = EW * 255;
+      ed[p] = r * k + wv; ed[p + 1] = g * k + wv; ed[p + 2] = b * k + wv;
+      const a = l * EK; ed[p + 3] = (a > EA ? EA : a) * 255;
+    }
+    this.frc.putImageData(this.frontImg, 0, 0); this.edc.putImageData(this.edgeImg, 0, 0);
+  }
+
+  // The rock in front (drawn on `layer`, a canvas the size of the screen), lit: multiplied by its light (at half
+  // strength, then doubled), its top edges (each pixel with air above it) given the light's highlight, laid on.
+  applyFront(ctx, layer) {
+    const W = this.lw * this.div, H = this.lh * this.div, w = layer.width, h = layer.height;
+    if (!this.ftCv || this.ftCv.width !== w || this.ftCv.height !== h) {
+      this.ftCv = canvas(w, h); this.ftc = this.ftCv.getContext('2d');
+      this.egCv = canvas(w, h); this.egc = this.egCv.getContext('2d');
+    }
+    const t = this.ftc, e = this.egc;
+    if (this.frontDue) {
+      // the drawn rock at the map's size: shrunk on a canvas of its own first, so only that small one is read back
+      const lw = this.lw, lh = this.lh;
+      if (!this.fsCv) { this.fsCv = canvas(lw, lh); this.fsc = this.fsCv.getContext('2d'); [this.frCv, this.frx] = readable(lw, lh); }
+      this.fsc.globalCompositeOperation = 'copy'; this.fsc.imageSmoothingEnabled = true; this.fsc.drawImage(layer, 0, 0, W, H, 0, 0, lw, lh);
+      this.frx.globalCompositeOperation = 'copy'; this.frx.drawImage(this.fsCv, 0, 0);
+      this.frontPass(this.rockM, this.frx.getImageData(0, 0, lw, lh).data);
+      this.frontDue = false;
+    }
+    t.globalAlpha = 1; t.imageSmoothingEnabled = false;
+    t.globalCompositeOperation = 'copy'; t.drawImage(layer, 0, 0);
+    t.imageSmoothingEnabled = true; t.globalCompositeOperation = 'multiply'; t.drawImage(this.frontCv, 0, 0, W, H);
+    t.imageSmoothingEnabled = false; t.globalCompositeOperation = 'lighter'; t.drawImage(this.ftCv, 0, 0);
+    // the top edges: the layer less itself one pixel lower, in the highlight's colour
+    e.globalAlpha = 1; e.imageSmoothingEnabled = false;
+    e.globalCompositeOperation = 'copy'; e.drawImage(layer, 0, 0);
+    e.globalCompositeOperation = 'destination-out'; e.drawImage(layer, 0, 1);
+    e.imageSmoothingEnabled = true; e.globalCompositeOperation = 'source-in'; e.drawImage(this.edgeCv, 0, 0, W, H);
+    t.globalCompositeOperation = 'source-over'; t.drawImage(this.egCv, 0, 0);
+    t.globalCompositeOperation = 'destination-in'; t.drawImage(layer, 0, 0);
+    t.globalCompositeOperation = 'source-over';
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    ctx.drawImage(this.ftCv, 0, 0);
+    ctx.restore();
   }
 
   // The walls' exposure, measured once a level: the mean luma of the back wall as painted (the frame so far,

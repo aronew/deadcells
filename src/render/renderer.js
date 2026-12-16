@@ -440,9 +440,13 @@ export class Renderer {
     if (this.critters) this.critters.draw(ctx, time, x0, y0, x1, y1);
     ctx.restore();
 
-    // ---- the rock in front of it all: coloured when baked, unlit
+    // ---- the rock in front of it all, its lips and the one-ways: drawn on a layer of its own and lit there in
+    // one pass at the props' depth (lighting.applyFront), so a lamp lights the ledge it hangs over
     this.heroLayer.snap(this.cv, 0, ox, oy);
-    this.terrain.draw(ctx, 'front', ox, oy, RW, RH);
+    const fc = this.frontCtx || (this.frontCtx = (this.frontCv = makeCanvas(RW, RH)).getContext('2d'));
+    fc.setTransform(1, 0, 0, 1, 0, 0); fc.globalAlpha = 1; fc.globalCompositeOperation = 'source-over'; fc.imageSmoothingEnabled = false; fc.clearRect(0, 0, RW, RH);
+    this.terrain.draw(fc, 'front', ox, oy, RW, RH);
+    this.lighting.applyFront(ctx, this.frontCv);
     this.bossShadows(ctx, g, LS, ox, oy, vis, true);
     this.terrain.prewarm(ox, oy, RW, RH);
     // blood lying on the floors, over the rock's top edge
