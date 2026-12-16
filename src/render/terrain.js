@@ -129,9 +129,10 @@ function rockColours(p) {
 }
 // The rock's colours packed for direct 32-bit writes (little-endian RGBA), with 32-step ramps from the
 // core to the stone and to the edge.
+const pack = (c) => (255 << 24 | (Math.round(c[2]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[0])) >>> 0;
+const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 function rockLut(C) {
-  const pack = (c) => (255 << 24 | (Math.round(c[2]) << 16) | (Math.round(c[1]) << 8) | Math.round(c[0])) >>> 0;
-  const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  const mix = mix3;
   const ramp = (a, b) => { const r = new Uint32Array(32); for (let i = 0; i < 32; i++) r[i] = pack(mix(a, b, i / 31)); return r; };
   // the fill: 32 tones of the rock by 8 steps of fog
   const fill = new Uint32Array(32 * 8);
@@ -145,6 +146,52 @@ function rockLut(C) {
     plant: pack(C.plant), plantHi: pack(C.plantHi), toMid: ramp(C.core, C.mid), toEdge: ramp(C.core, C.edge),
   };
 }
+
+// ---------------------------------------------------------------- the rock's material, per biome
+// The face of the rock (biomes.js `surface.rock`): its two tones, a dark and a light, become a five-stop
+// ramp (mortar, dark, mid, light, a lit top leaning to the biome's light); the face pattern picks a place on
+// it per pixel. The deeper the rock, the more the ramp sinks toward its dark stop and the less it varies, so
+// the band along every face reads as built stone and the mass behind it as quieter rock, never black,
+// until the cut-away (DEEP) where the depth beyond shows through. Lips (the tops you stand on) have their
+// own small palettes by kind: stone slabs, planks, an iron band, a soldier course of bricks, marble and gilt.
+const LIP_WOOD = ['#1e1208', '#3e2814', '#5e4024', '#8a6238', '#c49462'];
+const LIP_IRON = ['#14181c', '#2a3036', '#4a545c', '#7a8690', '#c4ccd2'];
+const LIP_MARBLE = ['#3a4448', '#6e7a7c', '#a4aca8', '#cacec6', '#f0eee2'];
+const GILT = '#d8a84a', SLAG_CORE = '#ff8a2a', SLAG_HOT = '#ffd28a', SLAG_CRUST = '#6a1a08';
+function rockMaterial(p, R) {
+  const grey = (hex, k) => { const [r, g, b] = hexToRgb(hex), l = Math.round(0.299 * r + 0.587 * g + 0.114 * b); return mixHex(hex, '#' + [l, l, l].map((v) => v.toString(16).padStart(2, '0')).join(''), k); };
+  const t = R.tones || [mixHex(p.deep, p.wallLo || p.wall, 0.5), mixHex(p.wallHi || p.wall, p.haze, 0.25)];
+  // the rock sits a step under the lit back wall: its light tone is held down and both are greyed a little
+  const lo = grey(t[0], 0.2), hi = grey(mixHex(t[0], t[1], 0.78), 0.28), mid = mixHex(lo, hi, 0.5), rim = p.rim || '#ffffff';
+  const mortar = R.mortarTone || mixHex(lo, '#000000', 0.45);
+  const top = mixHex(mixHex(hi, rim, 0.3), '#ffffff', 0.12);
+  const C = (h) => hexToRgb(h), stops = [mortar, lo, mid, hi, top].map(C);
+  const at = (v) => { const s = v * 4, i = Math.min(3, Math.floor(s)); return mix3(stops[i], stops[i + 1], s - i); };
+  // the face: 32 places on the ramp by 8 steps of depth (deeper: toward a dim, flat stone, keeping a
+  // little texture; the floor of it stays well above black)
+  const dim = mix3(C(lo), C(mid), 0.22), face = new Uint32Array(32 * 8), quiet = R.quiet ?? ({ hewn: 0.72, strata: 0.66, rubble: 0.66 }[R.face] || 0.58);
+  for (let f = 0; f < 8; f++) for (let k = 0; k < 32; k++) face[f * 32 + k] = pack(mix3(at(k / 31), dim, (f / 7) * quiet));
+  const lipPal = (L) => L.map((h) => pack(C(h)));
+  const stone = [mixHex(lo, '#000000', 0.35), mixHex(lo, mid, 0.4), mixHex(mid, hi, 0.4), mixHex(hi, rim, 0.38), mixHex(mixHex(hi, rim, 0.7), '#ffffff', 0.12)];
+  const tint = (L, k) => L.map((h) => mixHex(h, mid, k));
+  const lips = {
+    slab: stone, capstone: stone, wet: stone, moulding: stone,
+    plank: tint(LIP_WOOD, 0.12), iron: tint(LIP_IRON, 0.1), marble: tint(LIP_MARBLE, 0.08),
+    soldier: [mixHex(mortar, '#000000', 0.2), lo, mid, hi, mixHex(hi, rim, 0.45)],
+  };
+  return {
+    face, ramp: stops,
+    edge: pack(C(mixHex(mixHex(hi, rim, 0.22), '#ffffff', 0.06))), edge2: pack(C(mixHex(hi, lo, 0.3))), edgeDark: pack(C(mixHex(lo, '#000000', 0.4))),
+    // the back of the rock band, where it stops against the depth beyond: a dark line, then a lighter rim
+    backLine: pack(C(mixHex(lo, '#000000', 0.5))), backRim: pack(C(mixHex(mid, hi, 0.35))), backRim2: pack(C(mixHex(lo, mid, 0.6))),
+    // the shadow the band throws on the depth beyond, in three steps
+    backShade: [0.55, 0.36, 0.18].map((a) => { const [r, g, b] = C(mixHex(p.deep || lo, '#000000', 0.4)); return ((Math.round(a * 255) << 24) | (b << 16) | (g << 8) | r) >>> 0; }),
+    ceilEdge: pack(C(mixHex(mid, rim, 0.18))), ceilBody: pack(C(mixHex(lo, mid, 0.35))), ceilSeam: pack(C(mixHex(lo, '#000000', 0.35))),
+    lip: lipPal(lips[R.lip] || stone), lipKind: R.lip || 'slab',
+    gilt: pack(C(GILT)), crust: pack(C(SLAG_CRUST)), core: pack(C(SLAG_CORE)), hot: pack(C(SLAG_HOT)),
+    rivet: pack(C(mixHex(hi, '#ffffff', 0.35))), wet: pack(C(mixHex(mixHex(hi, '#ffffff', 0.5), rim, 0.2))),
+  };
+}
 const FRONT = new Set(['grass', 'fern', 'reeds', 'thorns']);
 // how far the coloured kit is pulled onto the level's ramp (the kit's props grade is 0.2; ours are painted
 // grey, so they take most of their colour from it), and how dark the unlit pieces in front are kept
@@ -155,6 +202,10 @@ const ROCK_CORE_DARK = 0.3, ROCK_CORE_TEX = 0.26;
 // how far the rock sinks into the biome's fog at its deepest (px into it: from FOG_NEAR to FOG_FAR from
 // the nearest face); the band of hewn stones at its faces (px)
 const ROCK_FOG = 0.34, FOG_NEAR = 26, FOG_FAR = 190, FACE_BAND = 15;
+// the cut-away: past this far into the rock (px from the nearest open cell, pushed in and out by DEEP_WOB)
+// the rock is not drawn and the depth beyond shows through it (Terrain.drawDeep); the face's texture
+// quietens over FACE_NEAR..DEEP
+const DEEP = 80, DEEP_WOB = 14, FACE_NEAR = 18;
 const KIT_GRADE = 0.45, FRONT_DARK = 0.55, BACK_DARK = 0.7, SPIKE_DARK = 0.95;
 const PAD = T, CPX = CHUNK * T;        // margin so every chunk sees the rock around it
 const W = CPX + PAD * 2;               // the work canvas, chunk plus margin
@@ -213,6 +264,7 @@ export class Terrain {
     this.tctx = this.tmp.getContext('2d', { willReadFrequently: true });
     this.tmp2 = makeCanvas(W, W); this.tctx2 = this.tmp2.getContext('2d', { willReadFrequently: true });
     this.rock = new Uint8Array(W * W); this.dist = new Uint8Array(W * W);
+    this.deepMask = new Uint8Array(W * W); this.glowMask = new Uint8Array(W * W);
     this.runU = new Uint8Array(W * W); this.runD = new Uint8Array(W * W); this.runL = new Uint8Array(W * W); this.runR = new Uint8Array(W * W);
     this.tileDepth = new Float32Array((W / T + (Math.ceil(FOG_FAR / T) + 1) * 2) ** 2);
     this.field = new Float32Array(W * W); this.work = new Float32Array(W * W);
@@ -225,11 +277,16 @@ export class Terrain {
     this.backInk = mixHex(palette.deep, INK, 0.3);
     // the back wall: the kit's brick (course height, slot width, how often a slot splits in two, how much
     // the blocks' shades vary, moss), then the biome's own material, breaker and span over it
-    this.wallStyle = { ...(WALL_STYLE[kit] || WALL_STYLE.hall), ...(BIOME_WALL[(level.biomeDef && level.biomeDef.id) || level.biome] || {}), ...((level.biomeDef && level.biomeDef.visuals || {}).wall || {}) };
+    // what the biome is built of (biomes.js `surface`): the back wall, the rock's face and lip, the platforms
+    const surf = this.surf = (level.biomeDef && level.biomeDef.surface) || {};
+    this.wallStyle = { ...(WALL_STYLE[kit] || WALL_STYLE.hall), ...(BIOME_WALL[(level.biomeDef && level.biomeDef.id) || level.biome] || {}), ...(surf.wall || {}), ...((level.biomeDef && level.biomeDef.visuals || {}).wall || {}) };
     this.wallRows = wallRows(this.wallStyle); this.wallCycle = this.wallRows.reduce((n, r) => n + r.h, 0);
     this.wallCols = wallColours(palette, this.wallStyle);
     this.rockCols = rockColours(palette);
-    this.ink = this.rockCols.fill;
+    this.rockStyle = { face: 'hewn', lip: 'slab', ...(surf.rock || {}) };
+    this.rockMat = rockMaterial(palette, this.rockStyle);
+    this.deckKind = surf.deck || null;
+    this.ink = mixHex(...(this.rockStyle.tones || [this.rockCols.fill, this.rockCols.fill]), 0.15);
     this.tinted = new Map();
     // the coloured kit is painted in neutral greys; each level tints it along a ramp of its own colours
     this.graded = new Map();
@@ -362,18 +419,76 @@ export class Terrain {
     const L = this.level;
     const c0 = Math.max(0, Math.floor(camX / CPX)), c1 = Math.min(Math.ceil(L.w / CHUNK) - 1, Math.floor((camX + vw) / CPX));
     const r0 = Math.max(0, Math.floor(camY / CPX)), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((camY + vh) / CPX));
-    if (layer === 'front') {
-      // beyond the level's edge the rock goes on
-      ctx.fillStyle = this.ink;
-      if (camX < 0) ctx.fillRect(0, 0, Math.ceil(-camX), vh);
-      if (camY < 0) ctx.fillRect(0, 0, vw, Math.ceil(-camY));
-      if (camX + vw > L.pxW) ctx.fillRect(Math.floor(L.pxW - camX), 0, vw, vh);
-      if (camY + vh > L.pxH) ctx.fillRect(0, Math.floor(L.pxH - camY), vw, vh);
-    }
+    if (layer === 'front') for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) this.chunk(cx, cy);
+    // the depth beyond the rock, where it is cut away and past the level's edge, under the rock itself
+    if (layer === 'front') this.drawDeep(ctx, camX, camY, vw, vh, c0, c1, r0, r1);
     for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
       const ch = this.chunk(cx, cy);
       ctx.drawImage(layer === 'back' ? ch.back : ch.front, cx * CPX - camX, cy * CPX - camY);
     }
+    if (layer === 'front') this.drawGlow(ctx, camX, camY, c0, c1, r0, r1, 'glowF');
+  }
+
+  // The depth beyond the rock: where the rock is cut away (colourRock, past DEEP) and beyond the level's
+  // edges, the biome's own backdrop shows, darkened, greyed and sliding at the near backdrop's rate
+  // (Background.drawDeep), the way Dead Cells cuts its rock away to the scenery behind it. The masks of the
+  // chunks in view are gathered on a canvas the size of the screen and the backdrop is painted into them.
+  drawDeep(ctx, camX, camY, vw, vh, c0, c1, r0, r1) {
+    const L = this.level, cw = ctx.canvas.width, chh = ctx.canvas.height;
+    if (!this.deepCv || this.deepCv.width !== cw || this.deepCv.height !== chh) this.deepCv = makeCanvas(cw, chh);
+    const dx = this.deepCv.getContext('2d');
+    dx.setTransform(1, 0, 0, 1, 0, 0); dx.globalCompositeOperation = 'source-over'; dx.globalAlpha = 1; dx.clearRect(0, 0, cw, chh);
+    let any = false;
+    dx.fillStyle = '#ffffff';
+    if (camX < 0) { dx.fillRect(0, 0, Math.ceil(-camX), vh); any = true; }
+    if (camY < 0) { dx.fillRect(0, 0, vw, Math.ceil(-camY)); any = true; }
+    if (camX + vw > L.pxW) { dx.fillRect(Math.floor(L.pxW - camX), 0, vw, vh); any = true; }
+    if (camY + vh > L.pxH) { dx.fillRect(0, Math.floor(L.pxH - camY), vw, vh); any = true; }
+    for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+      const ch = this.chunks.get(cx + ',' + cy);
+      if (ch && ch.deep) { dx.drawImage(ch.deep, cx * CPX - camX, cy * CPX - camY); any = true; }
+    }
+    if (!any) return;
+    const bg = this.bgRef;
+    if (bg && bg.drawDeep) bg.drawDeep(dx, camX, camY, cw, chh, L.pxW, L.pxH);
+    else { dx.globalCompositeOperation = 'source-in'; dx.fillStyle = this.ink; dx.fillRect(0, 0, cw, chh); }
+    dx.globalCompositeOperation = 'source-over'; dx.globalAlpha = 1;
+    ctx.drawImage(this.deepCv, 0, 0);
+  }
+
+  // The back wall's slag seams, glowing over the light map, less what stands in front of them (the props).
+  drawWallGlow(ctx, ox, oy, vw, vh, front) {
+    if (!this.wallStyle.slag) return;
+    const L = this.level;
+    const c0 = Math.max(0, Math.floor(ox / CPX)), c1 = Math.min(Math.ceil(L.w / CHUNK) - 1, Math.floor((ox + vw) / CPX));
+    const r0 = Math.max(0, Math.floor(oy / CPX)), r1 = Math.min(Math.ceil(L.h / CHUNK) - 1, Math.floor((oy + vh) / CPX));
+    let any = false;
+    for (let cy = r0; cy <= r1 && !any; cy++) for (let cx = c0; cx <= c1; cx++) { const ch = this.chunks.get(cx + ',' + cy); if (ch && ch.glowB) { any = true; break; } }
+    if (!any) return;
+    const cw = ctx.canvas.width, chh = ctx.canvas.height;
+    if (!this.glowCv || this.glowCv.width !== cw || this.glowCv.height !== chh) this.glowCv = makeCanvas(cw, chh);
+    const gx = this.glowCv.getContext('2d');
+    gx.setTransform(1, 0, 0, 1, 0, 0); gx.globalCompositeOperation = 'source-over'; gx.globalAlpha = 1; gx.clearRect(0, 0, cw, chh);
+    this.drawGlow(gx, ox, oy, c0, c1, r0, r1, 'glowB', 1.6);
+    if (front) { gx.globalCompositeOperation = 'destination-out'; gx.globalAlpha = 1; gx.drawImage(front, 0, 0); gx.globalCompositeOperation = 'source-over'; }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(this.glowCv, 0, 0); ctx.restore();
+  }
+
+  // The slag's glowing core, breathing slowly (0.7 to 1 over about 1.5 s, each chunk a little out of step),
+  // added over what is already drawn: in the rock (glowF, after the rock) and in the back wall's seams
+  // (glowB, after the light map, which would otherwise dim it).
+  drawGlow(ctx, camX, camY, c0, c1, r0, r1, key, gain = 1) {
+    const t = (this.bgRef && this.bgRef.t) || 0;
+    let saved = false;
+    for (let cy = r0; cy <= r1; cy++) for (let cx = c0; cx <= c1; cx++) {
+      const ch = this.chunks.get(cx + ',' + cy), g = ch && ch[key];
+      if (!g) continue;
+      if (!saved) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; saved = true; }
+      const ph = hash2(cx, cy, 977) * TAU;
+      ctx.globalAlpha = Math.min(1, gain * (0.42 + 0.16 * Math.sin(t * 4.2 + ph) + 0.1 * Math.sin(t * 1.3 + ph * 2)));
+      ctx.drawImage(g, cx * CPX - camX, cy * CPX - camY);
+    }
+    if (saved) ctx.restore();
   }
 
   // Bake one stale chunk in the ring just outside the view, so walking never pays for a bake mid-stride.
@@ -635,6 +750,8 @@ export class Terrain {
   // (Background.paintVista: a void, a hall beyond, a lit pier just behind the wall), then the shadow the
   // rim stones throw on it.
   drawHoles(ctx, ox, oy, vw, vh, bg, front, lights) {
+    if (bg) this.bgRef = bg;
+    this.drawWallGlow(ctx, ox, oy, vw, vh, front);
     if (!bg || !this.hasHoles) return;
     const list = [];
     for (const H of this.holeComps) if (H.x1 + RIM_W > ox && H.x0 - RIM_W < ox + vw && H.y1 + RIM_W > oy && H.y0 - RIM_W < oy + vh) list.push(H);
@@ -1333,7 +1450,9 @@ export class Terrain {
     }
     for (const [xs, y, n] of ledges) if (!this.ledgeArt(xs, y)) this.ledge(t2, xs, y, n, ox, oy, true);
     // 5. one hard edge (whatever the paths half-covered becomes solid or nothing), then the colour
-    this.colourRock(t, ox, oy);
+    const got = this.colourRock(t, ox, oy);
+    ch.deep = got.deep ? this.maskCanvas(ch.deep, this.deepMask, '#ffffff', 0) : null;
+    ch.glowF = got.glow ? this.maskCanvas(ch.glowF, this.glowMask, SLAG_CORE, 0.45) : null;
     this.colourTimber(t2);
     // the coloured pieces go on after the silhouettes are coloured: platforms, braces and foliage
     for (const [xs, y, n] of ledges) if (this.ledgeArt(xs, y)) this.ledge(t2, xs, y, n, ox, oy);
@@ -1366,22 +1485,41 @@ export class Terrain {
     f.drawImage(this.tmp, -PAD, -PAD);
   }
 
-  // The rock's colour, pixel by pixel. Distance to the open air (a chamfer pass, capped) sets how much of
-  // the stone shows: a pale worn edge one pixel deep, courses of blocks fading out over a dozen pixels,
-  // then the dark core. A top you can stand on gets a lit lip two or three pixels deep. Anything opaque
-  // that is not rock (grass, roots, moss, ivy) is a plant: dark, with its upper edges caught by the light.
-  // The rock's colour, pixel by pixel, in four parts, none of them the back wall's brick:
-  // - a ground lip on every top you can stand on: 4-6 px of stone blocks, the top two lit in the biome's
-  //   light colour, a seam between blocks and a dark underside, wrapping down the side as an end cap
-  //   where the top turns into a drop;
+  // A mask of the work canvas (W x W, a byte a pixel) cut to the chunk as a canvas in one colour, with a
+  // halo of `halo` alpha one pixel round it; null when none of it falls inside the chunk.
+  maskCanvas(c, mask, col, halo) {
+    let any = false;
+    for (let y = PAD; y < PAD + CPX && !any; y++) for (let x = PAD, i = y * W + PAD; x < PAD + CPX; x++, i++) if (mask[i]) { any = true; break; }
+    if (!any) return null;
+    if (!c) c = makeCanvas(CPX, CPX);
+    const x = c.getContext('2d'), img = x.createImageData(CPX, CPX), d = img.data, [r, g, b] = hexToRgb(col), ha = Math.round(halo * 255);
+    for (let y = 0; y < CPX; y++) for (let xx = 0; xx < CPX; xx++) {
+      const i = (y + PAD) * W + xx + PAD, o = (y * CPX + xx) * 4;
+      let a = mask[i];
+      if (!a && ha && (mask[i - 1] || mask[i + 1] || mask[i - W] || mask[i + W])) a = ha;
+      if (!a) continue;
+      d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = a;
+    }
+    x.putImageData(img, 0, 0);
+    return c;
+  }
+
+  // The rock's colour, pixel by pixel, in the biome's own material (biomes.js surface.rock), in five parts:
+  // - a ground lip on every top you can stand on, by kind (stone slabs or capstones, planks, a riveted iron
+  //   band, a soldier course of bricks, marble with a gilt line, a moulded slab, wet stone with a sheen),
+  //   wrapping down the side as an end cap where the top turns into a drop;
   // - a ceiling strip under every overhang: an edge catching a little bounce light, darker stones above;
-  // - a band of hewn stones (irregular, from a cellular noise) along every face, fading into
-  // - the fill: dark stone in slow patches, meandering cracks with a lit lip under them, sinking into the
-  //   biome's fog the deeper it lies from the nearest face (measured on the tile grid, so chunks agree).
+  // - a worn edge along every other face, and the material's face behind it: hewn stones, courses of
+  //   blocks (rough granite, brick in Flemish bond, ashlar, wet with drips), strata, flint cobbles, iron
+  //   plates (with slag running in some seams), rubble or stacked timber, each piece in two values with a
+  //   lit top, quietening the deeper it lies (measured on the tile grid, so chunks agree);
+  // - past DEEP into the rock (pushed about by a slow noise) the rock stops: a dark line and a lighter rim
+  //   on the back of the band, then nothing, so the depth beyond shows through (Terrain.drawDeep). The
+  //   cut-away is written to this.deepMask, the slag's glowing core to this.glowMask; returns which it has.
   // Anything opaque that is not rock (grass, roots, moss, ivy) is a plant: dark, its upper edges lit.
   colourRock(t, ox, oy) {
     const im = t.getImageData(0, 0, W, W), q = im.data, q32 = new Uint32Array(q.buffer), RK = this.rock, Dd = this.dist, seed = this.seed;
-    const n = W * W, P = this.rockLut || (this.rockLut = rockLut(this.rockCols));
+    const n = W * W, P = this.rockLut || (this.rockLut = rockLut(this.rockCols)), M = this.rockMat, R = this.rockStyle;
     // distance to the air (a chamfer pass, capped), from the rock alone, so grass does not push the lip down
     for (let i = 0; i < n; i++) Dd[i] = RK[i] ? 40 : 0;
     for (let y = 1; y < W; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (Dd[i]) { let v = Dd[i]; const a = Dd[i - 1] + 1, b = Dd[i - W] + 1, c = Dd[i - W - 1] + 1, d = Dd[i - W + 1] + 1; if (a < v) v = a; if (b < v) v = b; if (c < v) v = c; if (d < v) v = d; Dd[i] = v; } }
@@ -1410,10 +1548,15 @@ export class Terrain {
       const a = TD[o] + (TD[o + 1] - TD[o]) * tx, b = TD[o + nm] + (TD[o + nm + 1] - TD[o + nm]) * tx;
       return a + (b - a) * ty - T / 2;
     };
-    // the fill's noise: slow patches, fine grain, and the cracks (stretched, so they run more across than down)
-    const nb = lattice(ox, oy, 61, seed + 30), ng = lattice(ox, oy, 6, seed + 31), nc = lattice(ox, oy, 29, seed + 32, 15), nm2 = lattice(ox, oy, 41, seed + 34);
-    const SC = 15;                                   // the hewn stones' cell, px
-    const lipSeg = (wx) => { let k = Math.floor(wx / 13); if (wx < k * 13 + ((hash2(k, 5, seed) * 5) | 0)) k--; return k; };
+    const DM = this.deepMask, GM = this.glowMask; DM.fill(0); GM.fill(0);
+    let anyDeep = false, anyGlow = false;
+    // the line of the cut-away, wandering like a broken edge
+    const nw = lattice(ox, oy, 53, seed + 70), nw2 = lattice(ox, oy, 13, seed + 71);
+    const face = this.facePattern(R, ox, oy), lip = this.lipPattern(R, M);
+    const LIPD = { slab: [4, 3], capstone: [6, 2], wet: [4, 3], plank: [5, 1], iron: [6, 1], soldier: [9, 1], marble: [6, 1], moulding: [7, 1] }[M.lipKind] || [4, 3];
+    const SEG = { capstone: 27, plank: 26, iron: 46, soldier: 7, marble: 41, moulding: 33 }[M.lipKind] || 13, SEGJ = SEG > 10 ? 5 : 0;
+    const lipSeg = (wx) => { let k = Math.floor(wx / SEG); if (wx < k * SEG + ((hash2(k, 5, seed) * SEGJ) | 0)) k--; return k; };
+    const LP = M.lip;
     for (let y = 0; y < W; y++) {
       const wy = y + oy;
       for (let x = 0, i = y * W; x < W; x++, i++) {
@@ -1424,63 +1567,263 @@ export class Terrain {
         }
         const dd = Dd[i], u = U[i], dn = Dn[i], sd = Lf[i] < Rt[i] ? Lf[i] : Rt[i], wx = x + ox;
         // ---- the ground lip, and its end cap where the top turns down into a drop
-        if (u <= 8) {
-          const k = lipSeg(wx), depth = 4 + ((hash2(k, 6, seed) * 3) | 0), tone = hash2(k, 7, seed);
+        if (u <= 10) {
+          const k = lipSeg(wx), depth = LIPD[0] + ((hash2(k, 6, seed) * LIPD[1]) | 0);
           if (sd <= 2 && u <= depth + 5) {
-            q32[i] = u <= 1 ? P.lipTop[31] : u >= depth + 4 ? P.lipUnder : sd === 1 ? (u === 2 ? P.lipTop2 : P.capSide) : (u === 2 ? P.lipTop[26] : P.lipBody[24]);
+            q32[i] = u <= 1 ? LP[4] : u >= depth + 4 ? LP[0] : sd === 1 ? LP[3] : LP[2];
             continue;
           }
           if (u <= depth + 1) {
-            const seam = sd > 6 && (wx === k * 13 + ((hash2(k, 5, seed) * 5) | 0));
-            if (u === 1) q32[i] = P.lipTop[seam ? 22 : 27 + ((tone * 4.9) | 0)];
-            else if (u === 2) q32[i] = seam ? P.lipSeam : P.lipTop2;
-            else if (u < depth) q32[i] = seam ? P.lipSeam : P.lipBody[18 + ((tone * 9) | 0) + (u === 3 ? 4 : 0) - (hash2(wx, wy, seed + 8) < 0.06 ? 9 : 0)];
-            else q32[i] = P.lipUnder;
+            const s0 = k * SEG + ((hash2(k, 5, seed) * SEGJ) | 0), v = lip(u, depth, wx, wx - s0, k, sd);
+            if (v >= 0) q32[i] = LP[v];
+            else if (v === -1) q32[i] = M.crust;
+            else if (v === -2) { q32[i] = M.core; GM[i] = 255; anyGlow = true; }
+            else if (v === -3) q32[i] = M.gilt;
+            else q32[i] = v === -5 ? M.wet : M.rivet;
             continue;
           }
         }
         // ---- the strip under a ceiling
-        if (dn <= 4 && u > 8) {
-          if (dn === 1) { q32[i] = P.ceilEdge; continue; }
+        if (dn <= 3 && u > 10) {
+          if (dn === 1) { q32[i] = M.ceilEdge; continue; }
           const k = Math.floor((wx + (hash2(Math.floor(wx / 10), 9, seed) * 3 | 0)) / 10);
-          q32[i] = dn === 4 || ((wx - k * 10) === 0 && sd > 3) ? P.ceilSeam : P.ceilBody[14 + ((hash2(k, 10, seed) * 12) | 0)];
+          q32[i] = dn === 3 || ((wx - k * 10) === 0 && sd > 3) ? M.ceilSeam : M.ceilBody;
           continue;
         }
-        if (dd <= 1) { q32[i] = P.edge; continue; }
-        // ---- hewn stones along the faces
-        if (dd <= FACE_BAND) {
+        if (dd <= 1) { q32[i] = M.edge; continue; }
+        // ---- the cut-away: past DEEP the rock is not drawn
+        let dep = depthAt(x, y); if (dd > dep) dep = dd;
+        const D = dep - DEEP - (sample(nw, wx, wy) * 0.75 + sample(nw2, wx, wy) * 0.25) * DEEP_WOB;
+        if (D > 0) { q32[i] = D < 9 ? M.backShade[D < 3 ? 0 : D < 6 ? 1 : 2] : 0; DM[i] = 255; anyDeep = true; continue; }
+        if (D > -1.5) { q32[i] = M.backLine; continue; }
+        if (D > -3.5) { q32[i] = M.backRim; continue; }
+        if (D > -5) { q32[i] = M.backRim2; continue; }
+        if (dd === 2) { q32[i] = M.edge2; continue; }
+        // ---- the face, quietening with depth
+        const v = face(wx, wy, dd);
+        if (v < 0) { if (v === -2) { q32[i] = M.core; GM[i] = 255; anyGlow = true; } else q32[i] = v === -3 ? M.rivet : M.crust; continue; }
+        let fz = (dep - FACE_NEAR) / (DEEP - FACE_NEAR); fz = fz <= 0 ? 0 : fz >= 1 ? 7 : ((fz * (2 - fz)) * 7 + 0.5) | 0;
+        q32[i] = M.face[fz * 32 + (v <= 0 ? 0 : v >= 1 ? 31 : (v * 31 + 0.5) | 0)];
+      }
+    }
+    t.putImageData(im, 0, 0);
+    return { deep: anyDeep, glow: anyGlow };
+  }
+
+  // The rock's face pattern for a chunk: (wx, wy, dd) -> a place on the material's ramp, 0 (mortar) to 1
+  // (a lit top), or a special: -1 slag crust, -2 slag core, -3 a rivet head.
+  facePattern(R, ox, oy) {
+    const seed = this.seed + 400, H = hash2;
+    const ng = lattice(ox, oy, 5, seed + 1), nb = lattice(ox, oy, 47, seed + 2);
+    // two values inside every piece: small patches a step lighter or darker
+    const two = (wx, wy) => { const m = sample(ng, wx, wy); return m > 0.42 ? 0.11 : m < -0.5 ? -0.12 : 0; };
+    const big = (wx, wy) => sample(nb, wx, wy) * 0.08;
+    const clamp01 = (v) => (v < 0.06 ? 0.06 : v > 1 ? 1 : v);
+    switch (R.face) {
+      case 'courses': {
+        const bw = R.bw || 32, bh = R.bh || 16, mw = R.mortar ?? 1, flem = R.bond === 'flemish', wet = R.wet || 0, rough = R.rough || 0;
+        return (wx, wy) => {
+          const r = Math.floor(wy / bh), ly = wy - r * bh;
+          const shift = ((r & 1) * bw * (flem ? 0.75 : 0.5) + (H(r, 3, seed) - 0.5) * 8) | 0;
+          let j, lx, w;
+          if (flem) { const unit = bw * 1.5, k = Math.floor((wx - shift) / unit), lu = wx - shift - k * unit; if (lu < bw) { j = k * 2; lx = lu; w = bw; } else { j = k * 2 + 1; lx = lu - bw; w = bw / 2; } }
+          else {
+            j = Math.floor((wx - shift) / bw); lx = wx - shift - j * bw; w = bw;
+            if (H(j, r, seed + 17) < 0.28) { const cut = Math.round(bw * (0.38 + H(j, r, seed + 18) * 0.24)); if (lx >= cut) { lx -= cut; w = bw - cut; j += 7919; } else w = cut; }
+          }
+          // rough blocks: the joints wander a pixel, corners chip off
+          let m = mw;
+          if (rough) { const e = H(wx >> 2, r, seed + 41); m = mw + (e < 0.25 ? 1 : 0); if (lx < 3 && ly < 3 && lx + ly < 3 + (H(j, r, seed + 42) < 0.5 ? 1 : 0)) return 0; if (lx > w - 3 && ly > bh - 3 && H(j, r, seed + 43) < 0.4) return 0; }
+          if (ly < m || lx < m) return 0;
+          const hj = H(j, r, seed + 20);
+          let v = 0.38 + (hj - 0.5) * 0.34 + big(wx, wy);
+          if (flem && w < bw) v -= 0.12;                                   // the headers burnt darker
+          if (ly < m + 1) v += 0.3; else if (ly < m + 2) v += 0.1;          // a lit top
+          if (lx < m + 1) v += 0.1;
+          if (ly >= bh - 1) v -= 0.2; if (lx >= w - 1) v -= 0.14;           // a shadowed foot and right side
+          v += two(wx, wy);
+          if (rough && H(wx, wy, seed + 44) < 0.05) v += 0.16;              // the granite's sparkle
+          if (wet) {
+            // drips down from the joint above, and the stone darker and wet toward its foot
+            const c = wx >> 1, hd = H(c, r, seed + 50);
+            if (hd < 0.1 * wet && ly < 2 + H(c, r, seed + 51) * bh) v -= 0.2;
+            if (ly > bh - 4) v -= 0.08;
+            if (ly === m + 1 && H(wx >> 3, r, seed + 52) < 0.5) v += 0.14;    // a wet sheen on its top
+          }
+          return clamp01(v);
+        };
+      }
+      case 'strata': {
+        // layers of soft stone laid down level, bending gently, split by joints, each layer lit on its top
+        const nS = lattice(ox, oy, 90, seed + 5);
+        return (wx, wy) => {
+          const yy = wy + sample(nS, wx, wy) * 12, b = Math.floor(yy / 11), lb = yy - b * 11;
+          if (lb < 1) return 0.02;
+          const jw = 36 + ((H(b, 9, seed) * 40) | 0), jo = (H(b, 10, seed) * jw) | 0, jx = (wx + jo) % jw;
+          if (jx < 1 && H(Math.floor((wx + jo) / jw), b, seed + 11) < 0.7) return 0.04;
+          let v = 0.36 + (H(b, 7, seed) - 0.5) * 0.36 + big(wx, wy) + two(wx, wy);
+          if (lb < 2) v += 0.28; else if (lb > 9) v -= 0.14;
+          if (jx < 2) v += 0.08;
+          return clamp01(v);
+        };
+      }
+      case 'cobble': {
+        // knapped flints set in a pale lime mortar: dark, glossy, rounded, each with a glint on its shoulder
+        const SC = 11;
+        return (wx, wy) => {
+          const gx = Math.floor(wx / SC), gy = Math.floor(wy / SC);
+          let d1 = 1e9, id = 0, fxB = 0, fyB = 0, rB = 0;
+          for (let jy = -1; jy <= 1; jy++) for (let jx = -1; jx <= 1; jx++) {
+            const cx = gx + jx, cy = gy + jy, fx = (cx + 0.2 + H(cx, cy, seed + 60) * 0.6) * SC - wx, fy = (cy + 0.2 + H(cx, cy, seed + 61) * 0.6) * SC - wy;
+            const rr = 4.2 + H(cx, cy, seed + 62) * 1.8, d = Math.sqrt(fx * fx * 0.85 + fy * fy) / rr;
+            if (d < d1) { d1 = d; id = cx * 7919 + cy; fxB = fx; fyB = fy; rB = rr; }
+          }
+          if (d1 > 1) return two(wx, wy) > 0 ? 0.04 : 0;
+          let v = 0.3 + H(id, 3, seed) * 0.3;
+          if (fyB > rB * 0.35 && fxB > -rB * 0.2 && d1 > 0.45) v += 0.42;    // the glint up on its shoulder (light from above)
+          else if (fyB < -rB * 0.4) v -= 0.14;
+          if (d1 > 0.85) v -= 0.1;
+          return clamp01(v);
+        };
+      }
+      case 'plates': {
+        // riveted iron plates in staggered rows; some seams run with slag
+        const bw = R.bw || 44, bh = R.bh || 30, slag = !!R.slag;
+        return (wx, wy, dd) => {
+          const r = Math.floor(wy / bh), ly = wy - r * bh, shift = (r & 1) * (bw >> 1), j = Math.floor((wx - shift) / bw), lx = wx - shift - j * bw;
+          // a channel of slag along the foot of some plates (a plate's width long), now and then down a side
+          if (slag && dd < 64) {
+            if (H(j, r, seed + 70) < 0.16 && ly >= bh - 3 && lx >= 1) return ly === bh - 2 ? -2 : -1;
+            if (H(j, r, seed + 71) < 0.07 && lx >= bw - 3 && ly >= 1) return lx === bw - 2 ? -2 : -1;
+          }
+          if (ly < 2 || lx < 2) return ly < 1 || lx < 1 ? 0 : 0.12;
+          const hj = H(j, r, seed + 72);
+          let v = 0.38 + (hj - 0.5) * 0.3 + big(wx, wy);
+          if (ly === 2) v += 0.32; if (lx === 2) v += 0.14; if (ly >= bh - 1) v -= 0.22; if (lx >= bw - 1) v -= 0.16;
+          // rivets every 7 px, 3 px in from the edges
+          if ((ly === 4 || ly === bh - 4) && ((lx - 4) % 7) === 0 && lx < bw - 3) return -3;
+          if ((ly === 5 || ly === bh - 3) && ((lx - 4) % 7) === 0 && lx < bw - 3) return 0.05;
+          // a pressed panel in some, a scar or a streak of rust
+          if (hj > 0.6 && lx > 7 && lx < bw - 7 && ly > 8 && ly < bh - 7) { if (ly === 9 || lx === 8) v -= 0.16; else if (ly === bh - 8 || lx === bw - 8) v += 0.14; }
+          v += two(wx, wy) * 0.8;
+          return clamp01(v);
+        };
+      }
+      case 'rubble': {
+        // rough rubble of all sizes in a deep mortar
+        const SC = 17;
+        return (wx, wy) => {
+          const gx = Math.floor(wx / SC), gy = Math.floor(wy / SC);
+          let d1 = 1e9, d2 = 1e9, id = 0, cyF = 0;
+          for (let jy = -1; jy <= 1; jy++) for (let jx = -1; jx <= 1; jx++) {
+            const cx = gx + jx, cy = gy + jy, fx = (cx + 0.1 + H(cx, cy, seed + 80) * 0.8) * SC - wx, fy = (cy + 0.1 + H(cx, cy, seed + 81) * 0.8) * SC - wy;
+            const d = fx * fx + fy * fy * 1.4;
+            if (d < d1) { d2 = d1; d1 = d; id = cx * 7919 + cy; cyF = fy; } else if (d < d2) d2 = d;
+          }
+          const gap = Math.sqrt(d2) - Math.sqrt(d1);
+          if (gap < 1.8) return 0;
+          let v = 0.26 + H(id, 3, seed) * 0.38 + two(wx, wy);
+          if (gap < 3.2 && cyF > 2) v += 0.26; else if (gap < 3 && cyF < -2) v -= 0.14;
+          return clamp01(v);
+        };
+      }
+      case 'timber': {
+        // squared timbers stacked on their sides: grain along them, butt joints, an iron dog across a joint
+        return (wx, wy) => {
+          let r = Math.floor(wy / 20), ly = wy - r * 20;
+          const len = 70 + ((H(r, 1, seed + 90) * 70) | 0), off = (H(r, 2, seed + 90) * len) | 0, j = Math.floor((wx + off) / len), lx = wx + off - j * len;
+          if (ly < 1 || lx < 1) return 0;
+          let v = 0.38 + (H(j, r, seed + 91) - 0.5) * 0.3;
+          if (ly === 1) v += 0.32; else if (ly === 2) v += 0.1; else if (ly >= 18) v -= 0.22;
+          if (lx >= len - 1) v -= 0.16;
+          // the grain: long thin lines, now darker, now lighter
+          const g = Math.floor((ly + Math.sin((wx + j * 31) / 23) * 1.6) / 2.5);
+          const gh = H(g, j * 13 + r, seed + 92);
+          if (gh < 0.28) v -= 0.12; else if (gh > 0.86) v += 0.08;
+          // a knot now and then
+          const kx = (H(j, r, seed + 93) * (len - 20) + 10) | 0, ky = 6 + ((H(j, r, seed + 94) * 8) | 0);
+          if (H(j, r, seed + 95) < 0.4) { const d = Math.hypot((lx - kx) * 0.7, ly - ky); if (d < 2.5) v -= 0.22; else if (d < 3.5) v += 0.1; }
+          // an iron dog over some joints
+          if (lx < 4 && ly > 4 && ly < 9 && H(j, r, seed + 96) < 0.5) return ly === 5 ? -3 : 0.1;
+          return clamp01(v);
+        };
+      }
+      default: {
+        // hewn stones: irregular, from a cellular noise, lit on their tops
+        const SC = 15;
+        return (wx, wy) => {
           const gx = Math.floor(wx / SC), gy = Math.floor(wy / SC);
           let d1 = 1e9, d2 = 1e9, id = 0, cyF = 0;
           for (let jy = -1; jy <= 1; jy++) for (let jx = -1; jx <= 1; jx++) {
             const cx = gx + jx, cy = gy + jy;
-            const fx = (cx + 0.15 + hash2(cx, cy, seed + 60) * 0.7) * SC - wx, fy = (cy + 0.15 + hash2(cx, cy, seed + 61) * 0.7) * SC - wy;
+            const fx = (cx + 0.15 + H(cx, cy, seed + 60) * 0.7) * SC - wx, fy = (cy + 0.15 + H(cx, cy, seed + 61) * 0.7) * SC - wy;
             const d = fx * fx + fy * fy * 1.6;
             if (d < d1) { d2 = d1; d1 = d; id = cx * 7919 + cy; cyF = fy; } else if (d < d2) d2 = d;
           }
-          const gap = Math.sqrt(d2) - Math.sqrt(d1), band = 1 - (dd - 2) / (FACE_BAND - 1) * 0.75;
-          let kk;
-          if (gap < 1.4) kk = 0.06;                                         // the joint
-          else kk = band * (0.42 + hash2(id, 3, seed) * 0.36) + (gap < 3 && cyF > 2 ? 0.2 : 0) - (gap < 2.6 && cyF < -2 ? 0.1 : 0);
-          kk = Math.max(0.1, Math.min(1, kk));
-          q32[i] = (dd <= 3 ? P.toEdge : P.toMid)[(kk * 31 + 0.5) | 0];
-          continue;
-        }
-        // ---- the fill: dark stone, cracks, and fog with depth
-        let dep = depthAt(x, y); if (dd > dep) dep = dd;
-        let fz = (dep - FOG_NEAR) / (FOG_FAR - FOG_NEAR); fz = fz <= 0 ? 0 : fz >= 1 ? 7 : ((fz * fz * (3 - 2 * fz)) * 7 + 0.5) | 0;
-        // cracks: where one noise crosses zero, and only where a second lets it, so they run in broken
-        // lengths instead of closing into cells; each with a lit lip under it
-        if (sample(nm2, wx, wy) > 0.05) {
-          const c0 = sample(nc, wx, wy);
-          if (c0 > -0.04 && c0 < 0.04) { q32[i] = P.crack[fz]; continue; }
-          const c1 = sample(nc, wx, wy - 1);
-          if (c1 > -0.04 && c1 < 0.04) { q32[i] = P.crackHi[fz]; continue; }
-        }
-        const tone = 0.42 + sample(nb, wx, wy) * 0.42 + sample(ng, wx, wy) * 0.1 + (hash2(wx, wy, seed + 33) < 0.03 ? 0.2 : 0);
-        q32[i] = P.fill[fz * 32 + (tone <= 0 ? 0 : tone >= 1 ? 31 : (tone * 31) | 0)];
+          const gap = Math.sqrt(d2) - Math.sqrt(d1);
+          if (gap < 1.4) return 0.02;
+          let v = 0.28 + H(id, 3, seed) * 0.3 + two(wx, wy) + big(wx, wy);
+          if (gap < 3 && cyF > 2) v += 0.24; else if (gap < 2.6 && cyF < -2) v -= 0.12;
+          return clamp01(v);
+        };
       }
     }
-    t.putImageData(im, 0, 0);
+  }
+
+  // The lip's pattern by kind: (u px down from the top, the lip's depth, wx, x into its segment, the segment,
+  // px from a side) -> an index into the lip's five tones (0 under .. 4 lit top), or a special: -1 slag
+  // crust, -2 slag core, -3 gilt, -4 a rivet or nail head.
+  lipPattern(R, M) {
+    const seed = this.seed + 500, H = hash2, slag = !!R.slag, kind = M.lipKind;
+    switch (kind) {
+      case 'plank': return (u, depth, wx, lx, k) => {
+        if (lx === 0) return u <= 1 ? 2 : 0;                         // the gap between two boards
+        if (u >= depth + 1) return 0; if (u === depth) return 1;
+        if (lx === 2 && u === 3) return -4;                           // a nail at the board's end
+        if (u === 1) return 4; if (u === 2) return 3;
+        const g = H(wx >> 2, u, seed + k) < 0.3;
+        return g ? 1 : (H(k, 3, seed) < 0.5 ? 2 : 3);
+      };
+      case 'iron': return (u, depth, wx, lx, k) => {
+        if (u >= depth + 1) return 0;
+        if (lx === 0 && u > 2) return 0;
+        if (u === 1) return 4; if (u === 2) return 3; if (u === 3) return 1;
+        if (slag && H(k, 2, seed) < 0.22 && u >= 3 && u <= 5 && lx > 3 && lx < 40) return u === 4 ? -2 : -1;
+        if (u === 4 && (lx % 9) === 4) return -4;
+        if (u === 5 && (lx % 9) === 4) return 0;
+        return u === depth ? 1 : 2;
+      };
+      case 'soldier': return (u, depth, wx, lx, k) => {
+        if (u >= depth) return 0;
+        if (lx === 0) return u <= 1 ? 3 : 0;
+        if (u === 1) return 4; if (u === 2) return 3;
+        const h = H(k, 4, seed); let v = h < 0.25 ? 1 : h > 0.8 ? 3 : 2;
+        if (lx === 6 || u === depth - 1) v = Math.max(1, v - 1);
+        return v;
+      };
+      case 'marble': return (u, depth, wx, lx, k) => {
+        if (u >= depth + 1) return 0;
+        if (lx === 0 && u > 1) return 1;
+        if (u === 1) return 4; if (u === 2) return 3; if (u === depth - 1) return -3; if (u === depth) return 1;
+        const vein = Math.abs(Math.sin((wx + u * 3) / 7 + k)) < 0.18;
+        return vein ? 2 : 3;
+      };
+      case 'moulding': return (u, depth, wx, lx) => {
+        if (u >= depth + 1) return 0;
+        if (lx === 0 && u > 2) return 1;
+        return [4, 4, 3, 1, 3, 2, 2, 1][Math.min(7, u)];
+      };
+      default: return (u, depth, wx, lx, k) => {
+        // stone slabs (capstones bigger and rounded at the joints; wet ones with a sheen on top)
+        const seam = lx === 0, cap = kind === 'capstone';
+        if (u >= depth) return 0;
+        if (u === 1) return seam ? 2 : (cap && (lx === 1 || lx === 26) ? 3 : kind === 'wet' && H(wx >> 2, k, seed) < 0.6 ? -5 : 4);
+        if (seam) return 1;
+        if (u === 2) return 3;
+        const tone = H(k, 7, seed);
+        return H(wx, u, seed + 8) < 0.06 ? 1 : (u === 3 ? 3 : tone < 0.45 ? 2 : 3);
+      };
+    }
   }
   // Platforms, braces and spikes: dark timber, a lit top edge and a shadowed underside.
   colourTimber(t2) {

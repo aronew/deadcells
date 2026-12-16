@@ -599,6 +599,51 @@ export class Background {
     return (this.vistaV = V);
   }
 
+  // The depth seen where the rock is cut away and past the level's edges (Terrain.drawDeep): this biome's
+  // own backdrop, its far and middle planes greyed and sunk into a dim haze, at about 35% of their
+  // brightness over a floor that never goes to black, so a slab of rock reads as a slab with the city
+  // beyond it rather than a hole. Made once.
+  deepPlanes() {
+    if (this.deepP) return this.deepP;
+    const p = this.pal, src = this.art ? this.art.layers.map((L) => ({ c: L.c, z: L.z })) : (this.layers || []).map((L) => ({ c: L.c, z: L.z }));
+    const lum = (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b;
+    const [fr, fg, fb] = (() => { const h = mixHex(mixHex(p.deep || p.sky[0], p.haze, 0.22), '#000000', 0.1), n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; })();
+    // the haze it sinks into: the biome's deep colour, lifted to a set brightness (luma ~0.09)
+    const fl = Math.max(1, lum(fr, fg, fb)), fk = 22 / fl, fog = [fr * fk, fg * fk, fb * fk].map((v) => Math.min(255, v));
+    const out = [];
+    // far: the sky or the far hall, a glow over the haze; middle: the biome's architecture as dark shapes
+    // a step under it, their lit edges kept faintly, so the depth has a structure and not a flat fog
+    const plan = [{ k: 0, gain: 0.34, base: 1, sat: 0.35, z: 0.3 }, { k: 1, gain: 0.3, base: 0.9, sat: 0.4, z: 0.55 }];
+    for (const P of plan) {
+      const s = src[P.k]; if (!s) continue;
+      const w = s.c.width, h = s.c.height, c = makeCanvas(w, h), x = c.getContext('2d');
+      x.drawImage(s.c, 0, 0);
+      const im = x.getImageData(0, 0, w, h), d = im.data;
+      for (let o = 0; o < d.length; o += 4) {
+        if (!d[o + 3]) continue;
+        const l = lum(d[o], d[o + 1], d[o + 2]), lo = (o / 4 / w) / h;
+        // haze gathers low in the far plane
+        const hz = P.k ? 1 : 0.9 + lo * 0.25;
+        for (let q = 0; q < 3; q++) { const g = l + (d[o + q] - l) * P.sat; d[o + q] = (fog[q] * P.base + g * P.gain) * hz; }
+      }
+      x.putImageData(im, 0, 0);
+      out.push({ c, z: P.z });
+    }
+    return (this.deepP = { fog: `rgb(${fog.map((v) => Math.round(v)).join(',')})`, layers: out });
+  }
+  // Paint the depth into the masks already on dx (a canvas the size of the view).
+  drawDeep(dx, camX, camY, w, h, levelW, levelH) {
+    const D = this.deepPlanes(), fy = Math.min(1, Math.max(0, camY / Math.max(1, levelH - h)));
+    dx.globalCompositeOperation = 'source-in'; dx.globalAlpha = 1; dx.fillStyle = D.fog; dx.fillRect(0, 0, w, h);
+    dx.globalCompositeOperation = 'source-atop';
+    for (const L of D.layers) {
+      const c = L.c, cw = c.width;
+      let ox = -((camX * L.z) % cw); if (ox > 0) ox -= cw;
+      const oy = Math.round(-(c.height - h) * fy + (h - c.height) * 0.0);
+      for (let x = ox; x < w; x += cw) dx.drawImage(c, Math.round(x), oy);
+    }
+  }
+
   // A flash washes over the backdrop only, so the rock and the actors stand out black against it. Out on
   // the walls with painted layers, the sky behind the first layer flashes hard and the bolt is drawn on
   // it, so the painted silhouettes in front stay dark against the light, then a softer wash goes over
